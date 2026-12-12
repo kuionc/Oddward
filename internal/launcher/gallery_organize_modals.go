@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -65,15 +64,24 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 	}
 
 	ui.Overlay(func() {
-		back := ui.Row().Key("gallery-album-backdrop").Style(
+		backAttrs := []style.Attr{
+			style.Position(style.Absolute),
+			style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			style.Background(shade),
+		}
+		backAttrs = append(backAttrs, s.overlayBackdropMotionAttrs(opaque)...)
+		ui.Box().Key("gallery-album-backdrop").Style(backAttrs...)
+
+		wrapAttrs := []style.Attr{
 			style.Position(style.Absolute),
 			style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
-			style.Background(shade),
-		).Modal()
-		back.OverlayShortcut(0, ui.KeyEscape, closeModal)
-		back.Children(func() {
+		}
+		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrap := ui.Row().Key("gallery-album-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
+		wrap.OverlayShortcut(0, ui.KeyEscape, closeModal)
+		wrap.Children(func() {
 			attrs := []style.Attr{
 				style.Width(func() style.Length {
 					sz := c.Size().Get()
@@ -91,9 +99,6 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 			}
 			if opaque {
 				attrs = append(attrs, style.Background(tint), style.BorderWidth(1), style.BorderColor(muted))
-			}
-			if s.motion() {
-				attrs = append(attrs, style.Enter(style.Y(sheetEnterDistance)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}}))
 			}
 			panel := ui.Column().Key("gallery-album-panel").Style(attrs...).
 				Role(ui.RoleDialog).Label("管理自定义相册").
@@ -323,15 +328,24 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 	}
 
 	ui.Overlay(func() {
-		back := ui.Row().Key("gallery-tag-backdrop").Style(
+		backAttrs := []style.Attr{
+			style.Position(style.Absolute),
+			style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			style.Background(shade),
+		}
+		backAttrs = append(backAttrs, s.overlayBackdropMotionAttrs(opaque)...)
+		ui.Box().Key("gallery-tag-backdrop").Style(backAttrs...)
+
+		wrapAttrs := []style.Attr{
 			style.Position(style.Absolute),
 			style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
-			style.Background(shade),
-		).Modal()
-		back.OverlayShortcut(0, ui.KeyEscape, closeModal)
-		back.Children(func() {
+		}
+		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrap := ui.Row().Key("gallery-tag-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
+		wrap.OverlayShortcut(0, ui.KeyEscape, closeModal)
+		wrap.Children(func() {
 			attrs := []style.Attr{
 				style.Width(func() style.Length {
 					sz := c.Size().Get()
@@ -532,15 +546,24 @@ func (s *Shell) galleryBatchDeleteArchiveConfirm(opaque bool) {
 	}
 
 	ui.Overlay(func() {
-		back := ui.Row().Key("gallery-batch-delete-backdrop").Style(
+		backAttrs := []style.Attr{
+			style.Position(style.Absolute),
+			style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			style.Background(backdrop),
+		}
+		backAttrs = append(backAttrs, s.overlayBackdropMotionAttrs(opaque)...)
+		ui.Box().Key("gallery-batch-delete-backdrop").Style(backAttrs...)
+
+		wrapAttrs := []style.Attr{
 			style.Position(style.Absolute),
 			style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
-			style.Background(backdrop),
-		).Modal()
-		back.OverlayShortcut(0, ui.KeyEscape, cancelBatch)
-		back.Children(func() {
+		}
+		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrap := ui.Row().Key("gallery-batch-delete-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
+		wrap.OverlayShortcut(0, ui.KeyEscape, cancelBatch)
+		wrap.Children(func() {
 			attrs := []style.Attr{
 				style.Width(wishConfirmWidth),
 				style.Padding(wishConfirmPadding),

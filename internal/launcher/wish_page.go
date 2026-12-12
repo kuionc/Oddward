@@ -96,9 +96,8 @@ func (s *Shell) wishPage(data wishPageData) {
 	if narrow {
 		cardsTop += wishNarrowHeaderExtra
 	}
-	surface := s.pageSurface("feature-surface", style.RGBA(8, 11, 20, .54))
+	surface := canvas("wish-surface")
 	surface.Children(func() {
-		s.pageAura()
 		ui.Column().Key("wish-header").Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(wishInset), style.Top(wishHeaderTop), style.Gap(6)).Children(func() {
 			s.pageKicker("WISH ARCHIVE")
 			ui.Row().Style(style.Height(wishHeaderHeight), style.Gap(wishSpaceXL), style.Align(style.Center)).Children(func() {
@@ -748,18 +747,32 @@ func (s *Shell) wishSnapshot(meta gacha.PoolMeta, luckTitle string) {
 
 func (s *Shell) wishConfirmation(confirmation wishPageConfirmation) {
 	c := ui.Current()
+	prefs := c.Preferences()
+	opaque := prefs.HighContrast || prefs.ReduceTransparency
 	ui.Overlay(func() {
-		back := ui.Box().Key("wish-confirm-backdrop").Style(
-			style.Width(style.Fill), style.Height(style.Fill),
+		backAttrs := []style.Attr{
+			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Background(func() style.Color {
-				if prefs := c.Preferences(); prefs.HighContrast || prefs.ReduceTransparency {
+				if p := c.Preferences(); p.HighContrast || p.ReduceTransparency {
 					return ink
 				}
 				return ink.Alpha(wishBackdropOpacity)
 			}),
-		).Modal()
-		back.Children(func() {
-			ui.Column().Key("wish-confirm").Style(style.Position(style.Absolute), style.Left(style.Percent(50)), style.Top(style.Percent(50)), style.X(-wishConfirmWidth/2), style.Y(-wishConfirmOffsetY), style.Width(wishConfirmWidth), style.Padding(wishConfirmPadding), style.Gap(wishSpaceHero), style.Radius(sheetRadius), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 22, Blur: 56, Spread: 0, Color: style.RGBA(0, 0, 0, .50)})).
+		}
+		backAttrs = append(backAttrs, s.overlayBackdropMotionAttrs(opaque)...)
+		ui.Box().Key("wish-confirm-backdrop").Style(backAttrs...)
+
+		wrapAttrs := []style.Attr{
+			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			style.Justify(style.Center), style.Align(style.Center),
+		}
+		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrap := ui.Row().Key("wish-confirm-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
+		wrap.OverlayShortcut(0, ui.KeyEscape, func() {
+			wishInvoke(confirmation.OnCancel)
+		})
+		wrap.Children(func() {
+			ui.Column().Key("wish-confirm").Style(style.Width(wishConfirmWidth), style.Padding(wishConfirmPadding), style.Gap(wishSpaceHero), style.Radius(sheetRadius), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 22, Blur: 56, Spread: 0, Color: style.RGBA(0, 0, 0, .50)})).
 				Material(liquidGlass{Tint: style.RGBA(14, 16, 24, .76), OpaqueFill: s.theme.Surface}).
 				Role(ui.RoleDialog).Label(confirmation.Title).Children(func() {
 				ui.Text(confirmation.Title).Style(style.FontSize(wishTextDialog), style.FontWeight(700))
@@ -769,9 +782,6 @@ func (s *Shell) wishConfirmation(confirmation wishPageConfirmation) {
 					s.wishQuietButton("wish-accept", confirmation.Accept, false).Style(style.Grow(1)).OnClick(func() { wishInvoke(confirmation.OnAccept) })
 				})
 			})
-		})
-		back.OverlayShortcut(0, ui.KeyEscape, func() {
-			wishInvoke(confirmation.OnCancel)
 		})
 	})
 }

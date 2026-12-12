@@ -88,8 +88,10 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 	}
 
 	ui.Overlay(func() {
+		viewerAttrs := []style.Attr{style.Width(style.Fill), style.Height(style.Fill), style.Background(backdrop)}
+		viewerAttrs = append(viewerAttrs, s.overlayBackdropMotionAttrs(opaque)...)
 		back := ui.Box().Key("gallery-viewer-backdrop").
-			Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(backdrop)).
+			Style(viewerAttrs...).
 			Focusable().TabStop(false).FocusRing(false).AutoFocus().
 			Modal().
 			Role(ui.RoleDialog).Label(dialogLabel)

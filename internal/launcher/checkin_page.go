@@ -59,9 +59,8 @@ func (s *Shell) checkInPage(data checkInPageData) {
 	c := ui.Current()
 	width := c.Size().Get().Width
 	bento := width >= 980 && data.Loaded && data.Linked && !data.NeedsRelink
-	surface := s.pageSurface("feature-surface", style.RGBA(8, 11, 20, .54))
+	surface := canvas("checkin-surface")
 	surface.Children(func() {
-		s.pageAura()
 		ui.Column().Key("checkin-header").Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(checkinInset), style.Top(checkinHeaderTop), style.Gap(6)).Children(func() {
 			s.pageKicker("DAILY CHECK-IN")
 			ui.Text("每日签到").Style(style.FontSize(checkinTextTitle), style.FontWeight(700))

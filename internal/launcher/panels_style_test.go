@@ -49,6 +49,8 @@ func TestLauncherSettingsFrostFollowsPosterWithOpaqueFallback(t *testing.T) {
 	if err := tt.Click("启动器设置"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Advance(time.Second)
+	tt.Frame()
 	pixel := func(poster color.RGBA) color.RGBA {
 		s.Poster = ui.NewBitmap(paintBands(32, 18, band{1, poster}))
 		s.markDirty(dirtyStage | dirtySettings)
@@ -76,6 +78,7 @@ func TestCheckInPageLeadsWithALinkedTonePill(t *testing.T) {
 	}
 	// A saved account with no Tajiduo link has exactly one tone action: relink.
 	loadCheckInPage(t, s, state.CheckInPayload{AccountID: "preview-account"})
+	tt.Advance(time.Second)
 	tt.Frame()
 	b, ok := tt.Find("去关联塔吉多")
 	if !ok {

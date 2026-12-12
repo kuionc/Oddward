@@ -4,6 +4,7 @@ package launcher
 
 import (
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -99,7 +100,7 @@ func (s *Shell) navigation() {
 									Position:  true,
 									Size:      true,
 									Colors:    true,
-									Animation: ui.Snappy,
+									Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.12}},
 								}))
 							}
 							ui.Box().Key("nav-active-lens").Style(lensAttrs...).PassThrough(true)
@@ -173,9 +174,10 @@ func (s *Shell) settingsSkyButtonMount() {
 			return style.Of(style.Hover(hoverAttr), style.FocusVisible(hoverAttr))
 		}),
 		style.Pressed(style.Background(style.RGBA(255, 255, 255, .20))),
-	}
-	if tr := s.colorTransition(); tr != (style.Attr{}) {
-		attrs = append(attrs, tr)
+		style.Dynamic(func() style.Attr {
+			_ = sig.chrome.Get()
+			return s.colorTransition()
+		}),
 	}
 	settings := ui.ButtonBase().Key("settings").Label("启动器设置").Tooltip("启动器设置").Style(attrs...)
 	syncCurrent := func(page state.Page) {
@@ -191,8 +193,8 @@ func (s *Shell) settingsSkyButtonMount() {
 	})
 	settings.Children(func() {
 		ui.Show(isSelected, func() {
-			ui.Box().Style(
-				style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Radius(captionSize/2),
+			glowAttrs := []style.Attr{
+				style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Radius(captionSize / 2),
 				style.Dynamic(func() style.Attr {
 					tone := sig.tone.Get()
 					return ui.GradientFill(ui.RadialGradient{
@@ -208,7 +210,15 @@ func (s *Shell) settingsSkyButtonMount() {
 					_ = sig.tone.Get()
 					return s.toneText().Alpha(.55)
 				}),
-			).PassThrough(true)
+			}
+			if s.motion() {
+				glowAttrs = append(glowAttrs,
+					style.Enter(style.Opacity(0), style.Scale(0.84)),
+					style.Exit(style.Opacity(0), style.Scale(0.84)),
+					ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: pageEaseOut}, ExitDuration: 130 * time.Millisecond}),
+				)
+			}
+			ui.Box().Style(glowAttrs...).PassThrough(true)
 		})
 		glyph("\uE713", 15)
 	}).OnClick(func() {

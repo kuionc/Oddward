@@ -37,6 +37,8 @@ const (
 // cross-thread wakes pass through Shell.wake() -> Context.Post.
 type shellSignals struct {
 	page           *ui.Signal[state.Page]
+	pageDir        *ui.Signal[int8]
+	settingsSecDir *ui.Signal[int8]
 	overlay        *ui.Signal[state.Overlay]
 	wishLinking    *ui.Signal[bool]
 	tone           *ui.Signal[style.Color]
@@ -125,6 +127,8 @@ func (s *Shell) ensureSignals() *shellSignals {
 	}
 	sig := &shellSignals{
 		page:           ui.NewSignal(s.Model.Page),
+		pageDir:        ui.NewSignal[int8](0),
+		settingsSecDir: ui.NewSignal[int8](0),
 		overlay:        ui.NewSignal(s.Model.Overlay),
 		wishLinking:    ui.NewSignal(s.Model.Wish.Link.Phase == state.WishLinking),
 		tone:           ui.NewSignal(s.tone()),
@@ -305,6 +309,7 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 	}
 	var mask dirtyMask
 	if prev.Page != next.Page {
+		s.rx.sig.pageDir.Set(pageTransitionDir(prev.Page, next.Page))
 		mask |= dirtyStage | dirtyChrome | dirtyHomeHero | dirtyHomeDock
 		switch next.Page {
 		case state.WishAnalysis:
@@ -357,6 +362,9 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 	}
 	if prev.Gallery != next.Gallery {
 		mask |= dirtyGallery | dirtyGalleryCanvas | dirtyGalleryViewer | dirtyStage | dirtySettings
+	}
+	if prev.SettingsSection != next.SettingsSection {
+		s.rx.sig.settingsSecDir.Set(settingsSectionDir(prev.SettingsSection, next.SettingsSection))
 	}
 	if prev.SettingsSection != next.SettingsSection || prev.CloseToTray != next.CloseToTray ||
 		prev.CheckUpdates != next.CheckUpdates || prev.Network != next.Network || prev.Update != next.Update {

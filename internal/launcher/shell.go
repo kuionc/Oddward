@@ -892,39 +892,62 @@ func (s *Shell) View() {
 	})
 	root.Children(func() {
 		s.stageMount()
-		ui.DynamicOn(sig.page.Get, func(page state.Page) {
-			switch page {
-			case state.Home:
-				s.homePageMount()
-			case state.WishAnalysis:
-				s.wishPageMount()
-			case state.CheckIn:
-				ui.Dynamic(func() {
-					_ = sig.checkin.Get()
-					_ = sig.tone.Get()
-					s.checkInPage(s.checkInProjection())
-					s.footer()
-				})
-			case state.GameData:
-				ui.Dynamic(func() {
-					_ = sig.gameData.Get()
-					_ = sig.tone.Get()
-					s.gameDataPage(s.gameDataProjection())
-					s.footer()
-				})
-			case state.Gallery:
-				s.galleryPageMount()
-			case state.LauncherSettings:
-				s.launcherSettingsPageMount()
+		s.subpageBackdropMount()
+		pageStage := canvas("page-stage")
+		pageStage.ChildExit(style.Dynamic(func() style.Attr {
+			if !s.motion() {
+				return style.Attr{}
 			}
+			return pageExitAttr(sig.pageDir.Get())
+		}))
+		pageStage.Children(func() {
+			ui.DynamicOn(sig.page.Get, func(page state.Page) {
+				dir := ui.Untrack(sig.pageDir.Get)
+				pageWrap := canvas(pageKey(page))
+				if attrs := s.pageTransitionAttrs(dir); len(attrs) > 0 {
+					pageWrap.Style(attrs...)
+				}
+				pageWrap.Children(func() {
+					switch page {
+					case state.Home:
+						s.homePageMount()
+					case state.WishAnalysis:
+						s.wishPageMount()
+					case state.CheckIn:
+						ui.Dynamic(func() {
+							_ = sig.checkin.Get()
+							_ = sig.tone.Get()
+							s.checkInPage(s.checkInProjection())
+							s.footer()
+						})
+					case state.GameData:
+						ui.Dynamic(func() {
+							_ = sig.gameData.Get()
+							_ = sig.tone.Get()
+							s.gameDataPage(s.gameDataProjection())
+							s.footer()
+						})
+					case state.Gallery:
+						s.galleryPageMount()
+					case state.LauncherSettings:
+						s.launcherSettingsPageMount()
+					}
+				})
+			})
 		})
 		s.topbarMount()
 		s.mediaBarMount()
 		ui.Show(sig.locateShown, func() {
-			ui.Dynamic(func() {
-				_ = sig.chrome.Get()
-				_ = sig.tone.Get()
-				s.locateExistingAction()
+			locateWrap := ui.Box().Key("locate-existing-wrap").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0)).PassThrough(true)
+			if attrs := s.fadeTransitionAttrs(pageEnterDuration, pageExitDuration); len(attrs) > 0 {
+				locateWrap.Style(attrs...)
+			}
+			locateWrap.Children(func() {
+				ui.Dynamic(func() {
+					_ = sig.chrome.Get()
+					_ = sig.tone.Get()
+					s.locateExistingAction()
+				})
 			})
 		})
 		ui.Dynamic(func() {

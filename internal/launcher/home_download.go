@@ -86,21 +86,29 @@ func (s *Shell) homeNormalDockMount() {
 		}, func(mode uint8) {
 			switch mode {
 			case 1:
-				ui.Dynamic(func() {
-					_ = sig.homeDock.Get()
-					s.homeTransferSummary(state.PresentDownload(s.Model))
-					ui.Box().Style(style.Height(homeDownloadGap + 2))
+				peekWrap := ui.Column().Key("home-transfer-wrap").Style(s.popupTransitionAttrs()...)
+				peekWrap.Children(func() {
+					ui.Dynamic(func() {
+						_ = sig.homeDock.Get()
+						s.homeTransferSummary(state.PresentDownload(s.Model))
+						ui.Box().Style(style.Height(homeDownloadGap + 2))
+					})
 				})
 			case 2:
-				ui.Dynamic(func() {
+				ui.Show(func() bool {
 					_ = sig.homeDock.Get()
 					m := s.Model
 					primary := state.Present(m)
-					hasAccounts := m.HomeAccounts.Count > 0 && !primary.LocateExisting
-					if hasAccounts && m.HomeAccounts.Open {
-						s.homeAccountsPopup()
-						ui.Box().Style(style.Height(homeDownloadGap))
-					}
+					return m.HomeAccounts.Count > 0 && !primary.LocateExisting && m.HomeAccounts.Open
+				}, func() {
+					accWrap := ui.Column().Key("home-accounts-wrap").Style(s.popupTransitionAttrs()...)
+					accWrap.Children(func() {
+						ui.Dynamic(func() {
+							_ = sig.homeDock.Get()
+							s.homeAccountsPopup()
+							ui.Box().Style(style.Height(homeDownloadGap))
+						})
+					})
 				})
 				// Unified Hethereau Telemetry & Account Ribbon directly above Launch Core.
 				ui.Row().Key("home-command-telemetry").Style(style.Align(style.Center), style.Justify(style.End), style.Gap(8)).Children(func() {

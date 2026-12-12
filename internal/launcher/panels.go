@@ -36,13 +36,15 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 	sig := s.ensureSignals()
 	var title string
 	width := sheetWidth
-	align, leftInset, enterAttr := style.End, float32(sheetInset), style.X(sheetEnterDistance)
+	align, leftInset := style.End, float32(sheetInset)
+	enterPose, exitPose := style.X(sheetEnterDistance), style.X(sheetExitDistance)
 	gameSettings := s.Model.GameSettingsVisible()
 	cancelDownload := ov == state.ConfirmDownloadCancel
 	centered := gameSettings || ov == state.LocateGame || cancelDownload
 	switch ov {
 	case state.Scenarios, state.UpdateDetails:
-		align, leftInset, enterAttr = style.Start, railWidth+sheetInset, style.X(-sheetEnterDistance)
+		align, leftInset = style.Start, railWidth+sheetInset
+		enterPose, exitPose = style.X(-sheetEnterDistance), style.X(-sheetExitDistance)
 	}
 	switch ov {
 	case state.Scenarios:
@@ -66,19 +68,41 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 	}
 	shade, tint := style.RGBA(5, 7, 14, .46), style.RGBA(12, 15, 26, .64)
 	if centered {
-		align, leftInset, enterAttr = style.Center, sheetInset, style.Y(sheetEnterDistance)
+		align, leftInset = style.Center, sheetInset
+		enterPose, exitPose = style.Scale(0.96), style.Scale(0.97)
 		shade, tint = style.RGBA(5, 7, 14, .42), style.RGBA(12, 15, 26, .62)
 	}
+	prefs := c.Preferences()
+	opaque := prefs.HighContrast || prefs.ReduceTransparency
 	ui.Overlay(func() {
 		backAttrs := []style.Attr{
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
-			style.Justify(align), style.Padding(sheetInset, sheetInset, sheetInset, leftInset), style.Background(shade),
+			style.Background(shade),
+		}
+		backAttrs = append(backAttrs, s.overlayBackdropMotionAttrs(opaque)...)
+		ui.Box().Key("modal-backdrop").Style(backAttrs...)
+
+		wrapAttrs := []style.Attr{
+			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			style.Justify(align), style.Padding(sheetInset, sheetInset, sheetInset, leftInset),
 		}
 		if centered {
-			backAttrs = append(backAttrs, style.Align(style.Center))
+			wrapAttrs = append(wrapAttrs, style.Align(style.Center))
 		}
-		back := ui.Row().Key("modal-backdrop").Style(backAttrs...).Modal()
-		back.Children(func() {
+		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(enterPose, exitPose)...)
+		wrap := ui.Row().Key("modal-panel-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
+		wrap.OverlayShortcut(0, ui.KeyEscape, func() {
+			s.Dispatch(state.Event{Kind: state.Dismiss})
+		})
+		if ov == state.Scenarios {
+			wrap.OverlayShortcut(0, ui.KeyF8, func() {
+				if c.ShortcutRepeated() {
+					return
+				}
+				s.Dispatch(state.Event{Kind: state.Dismiss})
+			})
+		}
+		wrap.Children(func() {
 			panelAttrs := []style.Attr{
 				style.Padding(22, 24, 18, 24), style.Gap(sheetGap), style.Radius(sheetRadius), style.Overflow(style.Clip),
 				style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -2, Color: style.RGBA(0, 0, 0, .54)}),
@@ -96,12 +120,6 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 				)
 			default:
 				panelAttrs = append(panelAttrs, style.Width(width), style.Height(style.Fill))
-			}
-			if s.motion() {
-				panelAttrs = append(panelAttrs,
-					style.Enter(enterAttr),
-					ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 220 * time.Millisecond}}),
-				)
 			}
 			panel := ui.Column().Key("panel").Style(panelAttrs...).Role(ui.RoleDialog).Label(title).
 				Material(liquidGlass{Tint: tint, Clarity: .26, Accent: s.toneText(), OpaqueFill: s.theme.Surface}).
@@ -154,17 +172,6 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 					ui.Text("关闭当前面板").Style(style.FontSize(12), style.TextColor(muted))
 				})
 			})
-			back.OverlayShortcut(0, ui.KeyEscape, func() {
-				s.Dispatch(state.Event{Kind: state.Dismiss})
-			})
-			if ov == state.Scenarios {
-				back.OverlayShortcut(0, ui.KeyF8, func() {
-					if c.ShortcutRepeated() {
-						return
-					}
-					s.Dispatch(state.Event{Kind: state.Dismiss})
-				})
-			}
 		})
 	})
 }
@@ -188,9 +195,8 @@ func (s *Shell) settingsGroupCard(key string, fn func()) {
 
 func (s *Shell) launcherSettingsPageMount() {
 	sig := s.ensureSignals()
-	surface := s.pageSurface("launcher-settings", style.RGBA(8, 11, 20, .56))
+	surface := canvas("launcher-settings")
 	surface.Role(ui.RoleGroup).Label("启动器设置内容").Children(func() {
-		s.pageAura()
 		ui.Row().Key("launcher-settings-center").Style(style.Position(style.Absolute), style.Top(launcherSettingsTop), style.Bottom(launcherSettingsInset), style.Left(contentLeft), style.Right(launcherSettingsInset), style.Justify(style.Center), style.Align(style.Stretch)).Children(func() {
 			ui.Row().Key("launcher-settings-layout").Style(style.Grow(1), style.MaxWidth(980), style.Height(style.Fill), style.Align(style.Start), style.Gap(launcherSettingsColumnGap)).Children(func() {
 				ui.Dynamic(func() {
@@ -203,22 +209,27 @@ func (s *Shell) launcherSettingsPageMount() {
 							_ = sig.settings.Get()
 							return s.Model.SettingsSection
 						}, func(section state.LauncherSettingsSection) {
-							if section == state.SettingsNetwork {
-								s.downloadSectionMount()
-								return
-							}
-							ui.Dynamic(func() {
-								_ = sig.settings.Get()
-								switch section {
-								case state.SettingsAppearance:
-									s.appearanceSection()
-								case state.SettingsFiles:
-									s.filesSection()
-								case state.SettingsAbout:
-									s.aboutPanel()
-								default:
-									s.generalSection()
+							dir := ui.Untrack(sig.settingsSecDir.Get)
+							secAttrs := []style.Attr{style.Width(style.Fill), style.Gap(launcherSettingsGap)}
+							secAttrs = append(secAttrs, s.sectionTransitionAttrs(dir)...)
+							ui.Column().Key("settings-section-pane").Style(secAttrs...).Children(func() {
+								if section == state.SettingsNetwork {
+									s.downloadSectionMount()
+									return
 								}
+								ui.Dynamic(func() {
+									_ = sig.settings.Get()
+									switch section {
+									case state.SettingsAppearance:
+										s.appearanceSection()
+									case state.SettingsFiles:
+										s.filesSection()
+									case state.SettingsAbout:
+										s.aboutPanel()
+									default:
+										s.generalSection()
+									}
+								})
 							})
 						})
 					})
@@ -273,7 +284,18 @@ func (s *Shell) launcherSettingsNav() {
 					b := ui.ButtonBase().Key(tab.label).Label(tab.label).Role(ui.RoleTab).Checked(selected).Style(attrs...)
 					b.Children(func() {
 						if selected {
-							ui.Box().Style(style.Position(style.Absolute), style.Left(3), style.Top((launcherSettingsTabHeight-18)/2), style.Width(3), style.Height(18), style.Radius(1.5), style.Background(toneText), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 8, Spread: 0, Color: toneText.Alpha(.85)})).PassThrough(true)
+							barAttrs := []style.Attr{
+								style.Position(style.Absolute), style.Left(3), style.Top((launcherSettingsTabHeight - 18) / 2), style.Width(3), style.Height(18), style.Radius(1.5),
+								style.Background(toneText), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 8, Spread: 0, Color: toneText.Alpha(.85)}),
+							}
+							if s.motion() {
+								barAttrs = append(barAttrs, ui.Animate(&ui.Transition{
+									Match:     settingsTabBarMatch{},
+									Position:  true,
+									Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.1}},
+								}))
+							}
+							ui.Box().Key("settings-tab-indicator").Style(barAttrs...).PassThrough(true)
 						}
 						if tab.icon != "" {
 							iconColor := muted

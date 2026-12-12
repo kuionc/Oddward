@@ -35,8 +35,22 @@ func (s *Shell) installPathDialog() {
 	if p.AwaitingConfirmation || root != "" && p.Error != "" {
 		height = installDialogHeight
 	}
+	prefs := c.Preferences()
+	opaque := prefs.HighContrast || prefs.ReduceTransparency
 	ui.Overlay(func() {
-		ui.Row().Key("install-backdrop").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Justify(style.Center), style.Align(style.Center), style.Background(style.RGBA(5, 7, 12, .48))).Modal().Children(func() {
+		backAttrs := []style.Attr{
+			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			style.Background(style.RGBA(5, 7, 12, .48)),
+		}
+		backAttrs = append(backAttrs, s.overlayBackdropMotionAttrs(opaque)...)
+		ui.Box().Key("install-backdrop").Style(backAttrs...)
+
+		wrapAttrs := []style.Attr{
+			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			style.Justify(style.Center), style.Align(style.Center),
+		}
+		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		ui.Row().Key("install-dialog-wrap").Style(wrapAttrs...).PassThrough(true).Modal().Children(func() {
 			ui.Column().Key("install-dialog").Role(ui.RoleDialog).Label(title).
 				Style(
 					style.Width(func() style.Length { return style.Px(min(installDialogWidth, c.Size().Get().Width-2*sheetInset)) }),

@@ -82,7 +82,14 @@ const (
 	coverHeight                       = newsHeight
 	homeBottom                float32 = 72
 	sheetInset                float32 = 16
-	sheetEnterDistance        float32 = 14
+	sheetEnterDistance        float32 = 24
+	sheetExitDistance         float32 = 16
+	pageSlideDistance         float32 = 28
+	pageExitDistance          float32 = 20
+	pageDepthDistance         float32 = 16
+	settingsSectionEnterY     float32 = 10
+	popupEnterDistance        float32 = 8
+	popupExitDistance         float32 = 6
 	sheetRadius               float32 = 24
 	sheetGap                  float32 = 14
 	sheetWidth                float32 = 420

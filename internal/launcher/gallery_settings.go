@@ -4,7 +4,6 @@ package launcher
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -59,15 +58,24 @@ func (s *Shell) gallerySettingsOverlay(opaque bool) {
 	}
 
 	ui.Overlay(func() {
-		back := ui.Row().Key("gallery-settings-backdrop").Style(
+		backAttrs := []style.Attr{
+			style.Position(style.Absolute),
+			style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			style.Background(shade),
+		}
+		backAttrs = append(backAttrs, s.overlayBackdropMotionAttrs(opaque)...)
+		ui.Box().Key("gallery-settings-backdrop").Style(backAttrs...)
+
+		wrapAttrs := []style.Attr{
 			style.Position(style.Absolute),
 			style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
-			style.Background(shade),
-		).Modal()
-		back.OverlayShortcut(0, ui.KeyEscape, closeSettings)
-		back.Children(func() {
+		}
+		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrap := ui.Row().Key("gallery-settings-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
+		wrap.OverlayShortcut(0, ui.KeyEscape, closeSettings)
+		wrap.Children(func() {
 			attrs := []style.Attr{
 				style.Width(func() style.Length {
 					sz := c.Size().Get()
@@ -85,9 +93,6 @@ func (s *Shell) gallerySettingsOverlay(opaque bool) {
 			}
 			if opaque {
 				attrs = append(attrs, style.Background(tint), style.BorderWidth(1), style.BorderColor(muted))
-			}
-			if s.motion() {
-				attrs = append(attrs, style.Enter(style.Y(sheetEnterDistance)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 200 * time.Millisecond}}))
 			}
 			panel := ui.Column().Key("gallery-settings-panel").Style(attrs...).
 				Role(ui.RoleDialog).Label("相册设置").
@@ -437,12 +442,24 @@ func (s *Shell) galleryDeleteArchiveConfirm(opaque bool) {
 		backdrop = ink
 	}
 	ui.Overlay(func() {
-		back := ui.Box().Key("gallery-delete-backdrop").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(backdrop)).Modal()
-		back.Children(func() {
+		backAttrs := []style.Attr{
+			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			style.Background(backdrop),
+		}
+		backAttrs = append(backAttrs, s.overlayBackdropMotionAttrs(opaque)...)
+		ui.Box().Key("gallery-delete-backdrop").Style(backAttrs...)
+
+		wrapAttrs := []style.Attr{
+			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
+			style.Justify(style.Center), style.Align(style.Center),
+		}
+		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrap := ui.Row().Key("gallery-delete-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
+		wrap.OverlayShortcut(0, ui.KeyEscape, func() {
+			s.Dispatch(state.Event{Kind: state.GalleryCancelDeleteArchive})
+		})
+		wrap.Children(func() {
 			ui.Column().Key("gallery-delete-confirm").Style(
-				style.Position(style.Absolute),
-				style.Left(style.Percent(50)), style.Top(style.Percent(50)),
-				style.X(-wishConfirmWidth/2), style.Y(-wishConfirmOffsetY),
 				style.Width(wishConfirmWidth),
 				style.Padding(wishConfirmPadding),
 				style.Gap(wishSpaceHero),
@@ -463,9 +480,6 @@ func (s *Shell) galleryDeleteArchiveConfirm(opaque bool) {
 					})
 				})
 			})
-		})
-		back.OverlayShortcut(0, ui.KeyEscape, func() {
-			s.Dispatch(state.Event{Kind: state.GalleryCancelDeleteArchive})
 		})
 	})
 }

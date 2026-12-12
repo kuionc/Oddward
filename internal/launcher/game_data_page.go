@@ -37,9 +37,8 @@ type gameDataPageData struct {
 func (s *Shell) gameDataPage(data gameDataPageData) {
 	c := ui.Current()
 	toneText := s.toneText()
-	surface := s.pageSurface("gamedata-surface", style.RGBA(8, 11, 20, .54))
+	surface := canvas("gamedata-surface")
 	surface.Children(func() {
-		s.pageAura()
 		ui.Column().Key("gamedata-header").Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(checkinInset), style.Top(checkinHeaderTop), style.Gap(6)).Children(func() {
 			s.pageKicker("HETHEREAU DOSSIER")
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {

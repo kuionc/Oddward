@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -148,20 +149,20 @@ func (s *Shell) galleryWallMount() {
 			return galleryBodyKey{mode: mode, opaque: opaque}
 		}, func(bk galleryBodyKey) {
 			mode, opaque := bk.mode, bk.opaque
-			var surface ui.Element
+			surface := canvas("gallery-surface")
 			if opaque {
-				surface = canvas("gallery-surface").Style(style.Background(s.theme.Surface))
+				surface.Style(style.Background(s.theme.Surface))
 			} else if mode == galleryBodyCanvas {
 				// In infinite canvas mode the opaque photo wall fills the viewport
-				// edge-to-edge, so skip the occluded full-window Gaussian blur.
-				surface = canvas("gallery-surface").Style(style.Background(style.RGBA(10, 12, 18, 1)))
-			} else {
-				surface = s.pageSurface("gallery-surface", style.RGBA(8, 11, 20, .58))
+				// edge-to-edge over the shared subpage backdrop.
+				surface.Style(style.Background(style.RGBA(10, 12, 18, 1)))
+			}
+			if !opaque {
+				if attrs := s.fadeTransitionAttrs(180*time.Millisecond, 140*time.Millisecond); len(attrs) > 0 {
+					surface.Style(attrs...)
+				}
 			}
 			surface.Children(func() {
-				if mode != galleryBodyCanvas {
-					s.pageAura()
-				}
 				switch mode {
 				case galleryBodyFailed:
 					ui.Dynamic(func() {

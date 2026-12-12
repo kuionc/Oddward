@@ -83,12 +83,18 @@ func (s *Shell) mediaBar(c *ui.Context) {
 	if s.motion() {
 		attrs = append(attrs,
 			style.Enter(style.Y(8), style.Opacity(0)),
-			ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}}),
+			style.Exit(style.Y(8), style.Opacity(0)),
+			ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: pageEaseOut}, ExitDuration: 140 * time.Millisecond, ExitEase: ui.EaseOut}),
 		)
 	}
 	bar := ui.Box().Key("media-bar").Style(attrs...).
 		Role(ui.RoleToolbar).Label("背景播放控制").
 		Focusable().TabStop(false).Ref(&s.mediaFocus)
+	ui.OnCleanup(func() {
+		if s.mediaFocus == bar {
+			s.mediaFocus = ui.Element{}
+		}
+	})
 	if sig.pendingMediaFocus {
 		sig.pendingMediaFocus = false
 		bar.Focus()
