@@ -45,7 +45,9 @@ func (s *Session) model() loginui.Model {
 		m.Subtitle = "国服账号"
 		m.PrimaryLabel = "登录"
 		m.SMSLabel = "发送验证码"
-		m.CanSendSMS = !s.st.busy && s.st.client != nil
+		m.CanSendSMS = !s.st.busy && s.st.client != nil && s.st.client.SupportsSMS()
+		m.CanPassword = s.st.client != nil && s.st.client.SupportsPassword()
+		m.CanAccountPassword = s.st.client != nil && s.st.client.SupportsAccountPassword()
 		if s.st.client != nil {
 			if remaining := s.st.client.SMSCooldownRemaining(); remaining > 0 {
 				seconds := (remaining + time.Second - 1) / time.Second

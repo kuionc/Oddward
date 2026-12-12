@@ -244,6 +244,8 @@ func (s *Session) handleUI(event loginui.Event) {
 		s.sendSMS(event.Phone)
 	case "login_phone":
 		s.loginPhone(event)
+	case "login_password":
+		s.loginPassword(event)
 	case "login_saved":
 		s.loginSaved(event.AccountID)
 	}
@@ -328,6 +330,67 @@ func (s *Session) loginPhone(event loginui.Event) {
 			}
 			secret := accounts.Secret{DeviceID: client.DeviceID(), ChannelUID: string(channel.UID), ChannelToken: string(channel.Token)}
 			pending, err = s.deps.accounts.Prepare(accounts.Account{Label: label}, secret)
+			secret.Wipe()
+			if err != nil {
+				return s.failed(err)
+			}
+		}
+		result, err := deliver(ctx, s.deps.host, admission, client, channel)
+		if err != nil {
+			if pending != nil {
+				_ = pending.Rollback()
+			}
+			return s.failed(err)
+		}
+		saved := false
+		if pending != nil {
+			if err := pending.Commit(); err == nil {
+				saved = true
+				_ = s.deps.accounts.SetLast(pending.Account().ID)
+			} else {
+				_ = pending.Rollback()
+			}
+		}
+		return s.delivered(result, saved, label)
+	})
+}
+
+func (s *Session) loginPassword(event loginui.Event) {
+	if s.st.busy {
+		return
+	}
+	if s.st.client == nil {
+		s.st.status = "登录服务尚未就绪，请稍后重试。"
+		s.applyModel()
+		return
+	}
+	client := s.st.client
+	admission := s.st.admission
+	label, _ := laohu.MaskAccount(event.Account)
+	s.st.remember = event.Remember
+	s.st.busy = true
+	s.st.status = ""
+	s.st.pendingQuery = nil
+	s.applyModel()
+	actionCtx := s.beginAction()
+	s.asyncContext(actionCtx, func(ctx context.Context) func() {
+		channel, err := client.LoginPassword(ctx, event.Account, event.Password)
+		if err != nil {
+			return s.failed(err)
+		}
+		defer channel.Zero()
+		var pending accounts.Pending
+		if event.Remember {
+			saveLabel := label
+			if saveLabel == "" {
+				var maskErr error
+				saveLabel, maskErr = laohu.MaskAccount(event.Account)
+				if maskErr != nil {
+					return s.failed(maskErr)
+				}
+			}
+			secret := accounts.Secret{DeviceID: client.DeviceID(), ChannelUID: string(channel.UID), ChannelToken: string(channel.Token)}
+			pending, err = s.deps.accounts.Prepare(accounts.Account{Label: saveLabel}, secret)
 			secret.Wipe()
 			if err != nil {
 				return s.failed(err)
@@ -566,7 +629,7 @@ func (s *Session) closeBanner() {
 func validationMessage(status laohu.ValidationStatus) (string, bool) {
 	switch status {
 	case laohu.ServiceRejected:
-		return "登录服务拒绝了此账号，请重新获取验证码。", true
+		return "登录服务拒绝了此账号，请重新登录。", true
 	case laohu.RequiresOfficialInteraction:
 		return "该账号需要在官方环境中完成验证，请改用官方启动器登录。", false
 	case laohu.RequestRejected:
@@ -574,7 +637,7 @@ func validationMessage(status laohu.ValidationStatus) (string, bool) {
 	case laohu.NetworkFailure:
 		return "网络异常，请稍后重试。", false
 	default:
-		return "保存的账号已失效，请用短信重新登录。", true
+		return "保存的账号已失效，请重新登录。", true
 	}
 }
 
@@ -591,7 +654,7 @@ func message(err error) string {
 		return "保存的账号已达上限，请先删除一个。"
 	case errors.Is(err, accounts.ErrInvalidSecret), errors.Is(err, accounts.ErrCorrupt),
 		errors.Is(err, accounts.ErrUnlock), errors.Is(err, accounts.ErrNotFound):
-		return "保存的账号凭据不可用，请用短信重新登录。"
+		return "保存的账号凭据不可用，请重新登录。"
 	case errors.Is(err, accounts.ErrInvalidLabel):
 		return "账号名称不能为空或过长。"
 	case errors.Is(err, accounts.ErrInvalidPhone):

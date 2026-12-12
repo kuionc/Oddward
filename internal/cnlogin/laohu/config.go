@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
+	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Fixed China-server protocol constants (spec §3, §5.3).
@@ -142,4 +145,111 @@ func MaskPhone(phone string) (string, error) {
 		return "", &Error{Phase: PhaseInvalidMainlandPhone}
 	}
 	return phone[:3] + "****" + phone[7:], nil
+}
+
+// MaskAccount returns a safe, redacted display label (≤32 runes, never
+// containing 11 consecutive digits) for a mainland phone number, email address,
+// or Laohu account name.
+func MaskAccount(account string) (string, error) {
+	account = strings.TrimSpace(account)
+	if phonePattern.MatchString(account) {
+		return MaskPhone(account)
+	}
+	if !validAccount(account) {
+		return "", &Error{Phase: PhaseInvalidAccount}
+	}
+	var label string
+	if local, domain, ok := strings.Cut(account, "@"); ok && local != "" && domain != "" {
+		maskedLocal := maskSegment(local)
+		if utf8.RuneCountInString(maskedLocal)+1+utf8.RuneCountInString(domain) > 32 {
+			dr := []rune(domain)
+			budget := max(32-utf8.RuneCountInString(maskedLocal)-1, 1)
+			if len(dr) > budget {
+				domain = string(dr[:budget])
+			}
+		}
+		label = maskedLocal + "@" + domain
+	} else {
+		label = maskSegment(account)
+	}
+	if hasLongDigitRun(label) {
+		label = redactDigitRuns(label)
+	}
+	if runes := []rune(label); len(runes) > 32 {
+		label = string(runes[:32])
+	}
+	return label, nil
+}
+
+func maskSegment(s string) string {
+	r := []rune(s)
+	switch {
+	case len(r) <= 1:
+		return "***"
+	case len(r) <= 3:
+		return string(r[:1]) + "***"
+	case len(r) <= 5:
+		return string(r[:1]) + "***" + string(r[len(r)-1:])
+	default:
+		return string(r[:2]) + "***" + string(r[len(r)-2:])
+	}
+}
+
+func validAccount(s string) bool {
+	if s == "" || !utf8.ValidString(s) {
+		return false
+	}
+	n := utf8.RuneCountInString(s)
+	if n < 1 || n > 128 {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func validPassword(s string) bool {
+	if len(s) < 6 || len(s) > 128 || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if r == 0 || r == '\r' || r == '\n' {
+			return false
+		}
+	}
+	return true
+}
+
+func hasLongDigitRun(s string) bool {
+	run := 0
+	for _, r := range s {
+		if unicode.IsDigit(r) {
+			run++
+			if run >= 11 {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
+}
+
+func redactDigitRuns(s string) string {
+	r := []rune(s)
+	run := 0
+	for i, ch := range r {
+		if unicode.IsDigit(ch) {
+			run++
+			if run >= 4 {
+				r[i] = '*'
+			}
+		} else {
+			run = 0
+		}
+	}
+	return string(r)
 }

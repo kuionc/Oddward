@@ -767,14 +767,15 @@ func TestNativeHelperChildOverlayLifecycleAndRecreation(t *testing.T) {
 		b := img.Bounds()
 		// Center of the card (card is centered in the client area).
 		cx := b.Dx() / 2
-		// Header lies near top of the centered card; body below header.
+		// Header lies near top of the centered card; sample body margin below header.
 		scale := OverlayCardScale(float32(b.Dx()), float32(b.Dy()))
 		cardTop := int(float32(b.Dy())/2 - (cardHeight*scale)/2)
+		bodyX := cx - int(170*scale)
 		bodyY := cardTop + int(100*scale)
-		if bodyY < 0 || bodyY >= b.Dy() {
+		if bodyX < 0 || bodyX >= b.Dx() || bodyY < 0 || bodyY >= b.Dy() {
 			return false
 		}
-		return nearColor(img.RGBAAt(cx, bodyY), color.RGBA{R: 0xE3, G: 0xE3, B: 0xE3, A: 255}, 6)
+		return nearColor(img.RGBAAt(bodyX, bodyY), color.RGBA{R: 0xE3, G: 0xE3, B: 0xE3, A: 255}, 6)
 	})
 	// Check translucent backdrop corner is NOT pure white or opaque grey card.
 	corner := img.RGBAAt(4, 4)

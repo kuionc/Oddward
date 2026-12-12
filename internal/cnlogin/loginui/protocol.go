@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -28,21 +29,23 @@ type Account struct {
 	MaskedPhone string `json:"maskedPhone"`
 }
 type Model struct {
-	Screen            string    `json:"screen"`
-	Title             string    `json:"title,omitempty"`
-	Subtitle          string    `json:"subtitle,omitempty"`
-	Status            string    `json:"status,omitempty"`
-	Busy              bool      `json:"busy,omitempty"`
-	PrimaryLabel      string    `json:"primaryLabel,omitempty"`
-	SMSLabel          string    `json:"smsLabel,omitempty"`
-	CanSendSMS        bool      `json:"canSendSms,omitempty"`
-	Remember          bool      `json:"remember,omitempty"`
-	CanBack           bool      `json:"canBack,omitempty"`
-	CanOfficial       bool      `json:"canOfficial,omitempty"`
-	Banner            string    `json:"banner,omitempty"`
-	Notice            []Section `json:"notice,omitempty"`
-	Accounts          []Account `json:"accounts,omitempty"`
-	SelectedAccountID string    `json:"selectedAccountId,omitempty"`
+	Screen             string    `json:"screen"`
+	Title              string    `json:"title,omitempty"`
+	Subtitle           string    `json:"subtitle,omitempty"`
+	Status             string    `json:"status,omitempty"`
+	Busy               bool      `json:"busy,omitempty"`
+	PrimaryLabel       string    `json:"primaryLabel,omitempty"`
+	SMSLabel           string    `json:"smsLabel,omitempty"`
+	CanSendSMS         bool      `json:"canSendSms,omitempty"`
+	CanPassword        bool      `json:"canPassword,omitempty"`
+	CanAccountPassword bool      `json:"canAccountPassword,omitempty"`
+	Remember           bool      `json:"remember,omitempty"`
+	CanBack            bool      `json:"canBack,omitempty"`
+	CanOfficial        bool      `json:"canOfficial,omitempty"`
+	Banner             string    `json:"banner,omitempty"`
+	Notice             []Section `json:"notice,omitempty"`
+	Accounts           []Account `json:"accounts,omitempty"`
+	SelectedAccountID  string    `json:"selectedAccountId,omitempty"`
 	// The helper queries only this process's public window geometry. FILETIME
 	// stays a decimal string so JSON clients cannot round the process identity.
 	GameProcessID    uint32 `json:"gameProcessId,omitempty"`
@@ -52,12 +55,28 @@ type Event struct {
 	Kind       string `json:"kind"`
 	Phone      string `json:"phone,omitempty"`
 	Captcha    string `json:"captcha,omitempty"`
+	Account    string `json:"account,omitempty"`
+	Password   string `json:"password,omitempty"`
 	AccountID  string `json:"accountId,omitempty"`
 	Label      string `json:"label,omitempty"`
 	Remember   bool   `json:"remember,omitempty"`
 	Window     string `json:"window,omitempty"`
 	GameWindow string `json:"gameWindow,omitempty"`
 	RequestID  string `json:"requestId,omitempty"`
+}
+
+func (e Event) safeString() string { return "loginui.Event{kind:" + e.Kind + "}" }
+
+// String, GoString and Format never expose credentials such as phone, captcha,
+// account or password.
+func (e Event) String() string   { return e.safeString() }
+func (e Event) GoString() string { return e.safeString() }
+func (e Event) Format(f fmt.State, verb rune) {
+	if verb == 'q' {
+		fmt.Fprintf(f, "%q", e.safeString())
+		return
+	}
+	io.WriteString(f, e.safeString())
 }
 
 // Envelope is one length-prefixed JSON wire frame between the launcher session
@@ -229,7 +248,7 @@ func validateModel(m Model) error {
 	return nil
 }
 func validateEvent(e Event) error {
-	if !bounded(e.Phone, 32) || !bounded(e.Captcha, 16) || !bounded(e.AccountID, 64) || !bounded(e.Label, 128) {
+	if !bounded(e.Phone, 32) || !bounded(e.Captcha, 16) || !bounded(e.Account, 128) || !bounded(e.Password, 128) || !bounded(e.AccountID, 64) || !bounded(e.Label, 128) {
 		return ErrProtocol
 	}
 	// Window binding is an internal request, never an account or login action.
@@ -237,7 +256,7 @@ func validateEvent(e Event) error {
 		_, own := nativeWindow(e.Window)
 		_, game := nativeWindow(e.GameWindow)
 		_, request := windowRequestID(e.RequestID)
-		if own && game && request && e.Phone == "" && e.Captcha == "" && e.AccountID == "" && e.Label == "" && !e.Remember {
+		if own && game && request && e.Phone == "" && e.Captcha == "" && e.Account == "" && e.Password == "" && e.AccountID == "" && e.Label == "" && !e.Remember {
 			return nil
 		}
 		return ErrProtocol
@@ -248,23 +267,27 @@ func validateEvent(e Event) error {
 	// Field allowlists prevent accidental secret-bearing payloads on unrelated actions.
 	switch e.Kind {
 	case "ready", "acknowledge", "official", "cancel", "help", "back", "other_account":
-		if e.Phone == "" && e.Captcha == "" && e.AccountID == "" && e.Label == "" && !e.Remember {
+		if e.Phone == "" && e.Captcha == "" && e.Account == "" && e.Password == "" && e.AccountID == "" && e.Label == "" && !e.Remember {
 			return nil
 		}
 	case "send_sms":
-		if e.Captcha == "" && e.AccountID == "" && e.Label == "" && !e.Remember {
+		if e.Captcha == "" && e.Account == "" && e.Password == "" && e.AccountID == "" && e.Label == "" && !e.Remember {
 			return nil
 		}
 	case "login_phone":
-		if e.AccountID == "" && e.Label == "" {
+		if e.Account == "" && e.Password == "" && e.AccountID == "" && e.Label == "" {
+			return nil
+		}
+	case "login_password":
+		if e.Phone == "" && e.Captcha == "" && e.AccountID == "" && e.Label == "" {
 			return nil
 		}
 	case "select_account", "login_saved", "delete_account":
-		if e.AccountID != "" && e.Phone == "" && e.Captcha == "" && e.Label == "" && !e.Remember {
+		if e.AccountID != "" && e.Phone == "" && e.Captcha == "" && e.Account == "" && e.Password == "" && e.Label == "" && !e.Remember {
 			return nil
 		}
 	case "rename_account":
-		if e.AccountID != "" && e.Phone == "" && e.Captcha == "" && !e.Remember {
+		if e.AccountID != "" && e.Phone == "" && e.Captcha == "" && e.Account == "" && e.Password == "" && !e.Remember {
 			return nil
 		}
 	}

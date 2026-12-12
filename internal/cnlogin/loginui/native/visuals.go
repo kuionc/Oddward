@@ -23,6 +23,7 @@ const (
 	headerSideWidth float32 = 104
 	fieldWidth      float32 = 344
 	fieldHeight     float32 = 52
+	tabBarHeight    float32 = 32
 	primaryHeight   float32 = 52
 	secondaryHeight float32 = 44
 	rememberHeight  float32 = 26
@@ -91,6 +92,10 @@ var (
 	colTagText       = s.RGBA(255, 255, 255, 0.80)
 	colScrollbar     = s.Hex("#A2A4A8")
 	colSelection     = s.Hex("#8E9094")
+	colTabTrackBg    = s.Hex("#D4D5D8")
+	colTabActiveBg   = s.Hex("#FFFFFF")
+	colTabActiveText = s.Hex("#1F2023")
+	colTabIdleText   = s.Hex("#5F6165")
 )
 
 var (
@@ -100,6 +105,8 @@ var (
 	svgHelp      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="#FFFFFF" stroke-width="2"/><path fill="none" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" d="M9.4,9.3 C9.7,7.7 10.9,6.8 12.2,6.8 C13.8,6.8 14.9,7.8 14.9,9.2 C14.9,10.5 13.9,11.2 12.9,11.9 C12.2,12.4 12,12.9 12,14"/><circle cx="12" cy="17.2" r="1.2" fill="#FFFFFF"/></svg>`))
 	svgUser      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M12,12 A4.6,4.6 0 1 0 12,2.8 A4.6,4.6 0 1 0 12,12 Z M3.5,22 C3.5,17.2 7.3,14.2 12,14.2 C16.7,14.2 20.5,17.2 20.5,22 Z"/></svg>`))
 	svgCheck     = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><path fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4.5,9.2 L7.6,12.2 L13.5,6.2"/></svg>`))
+	svgEyeOpen   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="#3A3B3F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M2,12 C4.8,7.4 8.2,5.5 12,5.5 C15.8,5.5 19.2,7.4 22,12 C19.2,16.6 15.8,18.5 12,18.5 C8.2,18.5 4.8,16.6 2,12 Z"/><circle cx="12" cy="12" r="3" fill="none" stroke="#3A3B3F" stroke-width="2"/></svg>`))
+	svgEyeClosed = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="#3A3B3F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3,3 L21,21 M10.6,6.1 C11.1,5.9 11.5,5.8 12,5.8 C15.8,5.8 19.2,7.6 22,12 C20.9,13.8 19.6,15.3 18.1,16.4 M14.8,17.9 C13.9,18.3 13,18.5 12,18.5 C8.2,18.5 4.8,16.6 2,12 C3.3,9.9 4.9,8.3 6.7,7.2"/></svg>`))
 )
 
 // OverlayMaskColor returns the backdrop mask color behind the login card.

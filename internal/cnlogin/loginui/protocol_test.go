@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -82,6 +83,37 @@ func TestWelcomeBannerRoundTripAndValidation(t *testing.T) {
 	} {
 		if !errors.Is(validateModel(m), ErrProtocol) {
 			t.Fatalf("banner model accepted: screen=%q banner length=%d", m.Screen, len(m.Banner))
+		}
+	}
+}
+
+func TestPasswordEventRoundTripAllowlistAndRedaction(t *testing.T) {
+	want := Event{Kind: "login_password", Account: "player@example.test", Password: "secret-password", Remember: true}
+	var b bytes.Buffer
+	if err := writeFrame(&b, envelope{Version: 1, Type: "event", Event: &want}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readFrame(&b)
+	if err != nil || got.Event == nil || *got.Event != want {
+		t.Fatalf("password event round trip failed: %v", err)
+	}
+	// Formatting must never leak account or password.
+	for _, formatted := range []string{fmt.Sprint(want), fmt.Sprintf("%+v", want), fmt.Sprintf("%#v", want), fmt.Sprintf("%q", want)} {
+		if strings.Contains(formatted, "secret-password") || strings.Contains(formatted, "player@example.test") {
+			t.Fatalf("event format leaked secret: %s", formatted)
+		}
+	}
+	// Unrelated actions must reject account/password fields, and login_password must reject phone/captcha.
+	for _, bad := range []Event{
+		{Kind: "cancel", Password: "secret"},
+		{Kind: "login_phone", Phone: "13800138000", Password: "secret"},
+		{Kind: "login_password", Phone: "13800138000", Account: "13800138000", Password: "secret"},
+		{Kind: "login_password", Account: "13800138000", Captcha: "123456", Password: "secret"},
+		{Kind: "login_password", Account: strings.Repeat("a", 129), Password: "secret"},
+		{Kind: "login_password", Account: "13800138000", Password: strings.Repeat("p", 129)},
+	} {
+		if !errors.Is(validateEvent(bad), ErrProtocol) {
+			t.Fatalf("invalid password event accepted: kind=%s", bad.Kind)
 		}
 	}
 }

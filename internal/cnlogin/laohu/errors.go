@@ -15,6 +15,8 @@ type Phase string
 const (
 	PhaseNotInitialized                Phase = "not-initialized"
 	PhaseInvalidMainlandPhone          Phase = "invalid-mainland-phone"
+	PhaseInvalidAccount                Phase = "invalid-account"
+	PhaseInvalidPassword               Phase = "invalid-password"
 	PhaseInvalidCaptcha                Phase = "invalid-captcha"
 	PhaseSMSCooldown                   Phase = "sms-cooldown"
 	PhaseServerRejected                Phase = "server-rejected"
@@ -23,9 +25,16 @@ const (
 	PhaseCancelled                     Phase = "cancelled"
 	PhaseHTTPFailure                   Phase = "http-failure"
 	PhasePhoneLoginUnavailable         Phase = "server-phone-login-unavailable"
+	PhasePasswordLoginUnavailable      Phase = "server-password-login-unavailable"
 	PhasePasswordStateUnavailable      Phase = "password-state-unavailable"
 	PhaseInvalidPasswordState          Phase = "invalid-password-state"
 	PhaseChannelLoginRejected          Phase = "channel-login-rejected"
+	PhasePasswordLoginRejected         Phase = "password-login-rejected"
+	PhasePasswordSMSRequired           Phase = "password-sms-required"
+	PhasePasswordVerificationRequired  Phase = "password-verification-required"
+	PhasePasswordSecurityCheckRequired Phase = "password-security-check-required"
+	PhasePasswordAccountForbidden      Phase = "password-account-forbidden"
+	PhasePasswordBindPhoneRequired     Phase = "password-bind-phone-required"
 	PhaseGameLoginRejected             Phase = "game-login-rejected"
 	PhaseGameKeyUnavailable            Phase = "game-key-unavailable"
 	PhaseChannelIdentityUnavailable    Phase = "channel-identity-unavailable"
@@ -43,9 +52,9 @@ const (
 )
 
 var phaseMessages = map[Phase]string{
-	PhaseNotInitialized: "请先初始化登录环境。", PhaseInvalidMainlandPhone: "请输入有效的中国大陆手机号。", PhaseInvalidCaptcha: "请输入 4 至 8 位短信验证码。", PhaseSMSCooldown: "发送过于频繁，请稍后重试。",
-	PhaseServerRejected: "服务端拒绝了此次请求。", PhaseInvalidResponse: "服务端返回了无法识别的响应。", PhaseRequestFailed: "登录请求失败，请稍后重试。", PhaseCancelled: "登录已取消。", PhaseHTTPFailure: "登录服务请求未成功。", PhasePhoneLoginUnavailable: "服务端暂不支持手机号登录。",
-	PhasePasswordStateUnavailable: "无法获取账号的登录方式。", PhaseInvalidPasswordState: "服务端返回的登录方式无效。", PhaseChannelLoginRejected: "渠道账号登录未通过。", PhaseGameLoginRejected: "未能取得本次游戏身份。", PhaseGameKeyUnavailable: "游戏登录密钥不可用。", PhaseChannelIdentityUnavailable: "渠道身份不可用，请重新登录。", PhaseSessionSaveUnavailable: "无法保存此账号。", PhaseSessionSaveFailed: "账号保存失败。",
+	PhaseNotInitialized: "请先初始化登录环境。", PhaseInvalidMainlandPhone: "请输入有效的中国大陆手机号。", PhaseInvalidAccount: "请输入有效的手机号或老虎账号。", PhaseInvalidPassword: "请输入 6 位及以上的密码。", PhaseInvalidCaptcha: "请输入 4 至 8 位短信验证码。", PhaseSMSCooldown: "发送过于频繁，请稍后重试。",
+	PhaseServerRejected: "服务端拒绝了此次请求。", PhaseInvalidResponse: "服务端返回了无法识别的响应。", PhaseRequestFailed: "登录请求失败，请稍后重试。", PhaseCancelled: "登录已取消。", PhaseHTTPFailure: "登录服务请求未成功。", PhasePhoneLoginUnavailable: "服务端暂不支持手机号登录。", PhasePasswordLoginUnavailable: "服务端暂不支持密码登录。",
+	PhasePasswordStateUnavailable: "无法获取账号的登录方式。", PhaseInvalidPasswordState: "服务端返回的登录方式无效。", PhaseChannelLoginRejected: "渠道账号登录未通过。", PhasePasswordLoginRejected: "账号或密码不正确，或登录未通过。", PhasePasswordSMSRequired: "登录服务要求改用短信验证码登录，请切换至验证码登录。", PhasePasswordVerificationRequired: "该账号需要完成官方安全验证，请改用官方启动器登录。", PhasePasswordSecurityCheckRequired: "该账号触发安全校验，请改用短信验证码登录或使用官方启动器。", PhasePasswordAccountForbidden: "该账号当前受限，无法登录，请通过官方渠道查看原因。", PhasePasswordBindPhoneRequired: "该账号需先在官方客户端绑定手机号并完成实名认证。", PhaseGameLoginRejected: "未能取得本次游戏身份。", PhaseGameKeyUnavailable: "游戏登录密钥不可用。", PhaseChannelIdentityUnavailable: "渠道身份不可用，请重新登录。", PhaseSessionSaveUnavailable: "无法保存此账号。", PhaseSessionSaveFailed: "账号保存失败。",
 	PhaseValidationRejected: "保存的渠道凭据已失效，请使用短信重新登录。", PhaseValidationNetworkFailure: "校验渠道凭据时网络连接失败。", PhaseValidationOfficialInteraction: "该账号需要通过官方渠道完成交互后再登录。", PhaseValidationRequestRejected: "渠道凭据校验请求未成功。", PhaseValidationUnknownResponse: "无法确认保存的渠道凭据状态。",
 	PhasePreLoginServiceRejected:  "服务端未通过登录前检查，本次登录已阻止。请稍后重试或使用官方启动器处理。",
 	PhaseRealNameRequired:         "该账号尚未完成实名认证，本次登录已阻止。请先通过官方渠道完成实名认证后再登录。",

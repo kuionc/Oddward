@@ -85,12 +85,12 @@ func (s *testService) RoundTrip(req *http.Request) (*http.Response, error) {
 	status := http.StatusOK
 	switch req.URL.Path {
 	case "/m/newApi/initConfig":
-		body = `{"code":0,"result":{"loginOptionConfig":[16,92]}}`
+		body = `{"code":0,"result":{"loginOptionConfig":[0,16,92]}}`
 	case "/m/newApi/query/whetherSetPassword":
 		body = `{"code":0,"result":{"havePwd":false}}`
 	case "/m/newApi/sendPhoneCaptchaWithOutLogin":
 		body = `{"code":0}`
-	case "/openApi/sms/new/login":
+	case "/openApi/sms/new/login", "/openApi/secureLogin":
 		body = s.channel
 	case "/openApi/sdkValidate":
 		s.mu.Lock()

@@ -9,11 +9,46 @@ func Reduce(s State, ev Event) (State, []Effect) {
 	switch ev.Kind {
 	case EvSnapshot:
 		return applySnapshot(s, ev.Model)
+	case EvSelectTab:
+		if !s.CanAct() || s.Model.Screen != "phone" {
+			return s, nil
+		}
+		if ev.Tab == TabPassword && !s.Model.CanPassword {
+			return s, nil
+		}
+		if ev.Tab != TabSMS && ev.Tab != TabPassword {
+			return s, nil
+		}
+		if s.Form.Tab == ev.Tab {
+			return s, nil
+		}
+		if ev.Tab == TabPassword && s.Form.Account == "" && s.Form.Phone != "" {
+			s.Form.Account = s.Form.Phone
+		}
+		if ev.Tab == TabSMS && s.Form.Phone == "" && isPhonePrefix(s.Form.Account) {
+			s.Form.Phone = s.Form.Account
+		}
+		s.Form.Tab = ev.Tab
+		s.Form.PasswordVisible = false
+		s.Form.Focused = FocusNone
+		return s, nil
 	case EvSetPhone:
 		s.Form.Phone = ev.Text
 		return s, nil
 	case EvSetCaptcha:
 		s.Form.Captcha = ev.Text
+		return s, nil
+	case EvSetAccount:
+		s.Form.Account = ev.Text
+		return s, nil
+	case EvSetPassword:
+		s.Form.Password = ev.Text
+		return s, nil
+	case EvTogglePasswordVisible:
+		if !s.CanAct() || s.Model.Screen != "phone" || s.Form.Tab != TabPassword {
+			return s, nil
+		}
+		s.Form.PasswordVisible = !s.Form.PasswordVisible
 		return s, nil
 	case EvSetRemember:
 		s.Form.Remember = ev.Bool
@@ -30,6 +65,10 @@ func Reduce(s State, ev Event) (State, []Effect) {
 			s.Form.PhoneSel = ev.Selection
 		case FocusCaptcha:
 			s.Form.CaptchaSel = ev.Selection
+		case FocusAccount:
+			s.Form.AccountSel = ev.Selection
+		case FocusPassword:
+			s.Form.PasswordSel = ev.Selection
 		case FocusRename:
 			s.Form.RenameSel = ev.Selection
 		}
@@ -171,6 +210,9 @@ func applySnapshot(s State, m loginui.Model) (State, []Effect) {
 		s.Form.Pending = false
 		s.Form.Phone = ""
 		s.Form.Captcha = ""
+		s.Form.Account = ""
+		s.Form.Password = ""
+		s.Form.PasswordVisible = false
 		s.Form.EditMode = EditNone
 		s.Form.EditAccountID = ""
 		s.Form.RenameDraft = ""
@@ -190,6 +232,10 @@ func applySnapshot(s State, m loginui.Model) (State, []Effect) {
 		// unsubmitted phone, captcha, remember, selection, focus and scroll.
 		s.Form.Screen = m.Screen
 		s.Form.Pending = false
+		if !m.CanPassword && s.Form.Tab == TabPassword {
+			s.Form.Tab = TabSMS
+			s.Form.PasswordVisible = false
+		}
 		s.Form.EditMode = EditNone
 		s.Form.EditAccountID = ""
 		s.Form.RenameDraft = ""
@@ -208,6 +254,23 @@ func clickPrimary(s State) (State, []Effect) {
 	case "notice":
 		return emitIntent(s, loginui.Event{Kind: "acknowledge"})
 	case "phone":
+		if s.Form.Tab == TabPassword && s.Model.CanPassword {
+			ev := loginui.Event{
+				Kind:     "login_password",
+				Account:  s.Form.Account,
+				Password: s.Form.Password,
+				Remember: s.Form.Remember,
+			}
+			// Immediately wipe unsubmitted account/password from memory and bump
+			// FormGen so text editors discard any undo history of the password.
+			s.Form.Account = ""
+			s.Form.Password = ""
+			s.Form.PasswordVisible = false
+			s.Form.AccountSel = Selection{}
+			s.Form.PasswordSel = Selection{}
+			s.FormGen++
+			return emitIntent(s, ev)
+		}
 		ev := loginui.Event{
 			Kind:     "login_phone",
 			Phone:    s.Form.Phone,
@@ -245,4 +308,16 @@ func hasAccount(accounts []loginui.Account, id string) bool {
 		}
 	}
 	return false
+}
+
+func isPhonePrefix(s string) bool {
+	if s == "" || len(s) > 11 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

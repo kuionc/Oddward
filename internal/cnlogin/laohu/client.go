@@ -6,8 +6,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+)
+
+const (
+	capInitialized uint32 = 1 << iota
+	capPhone
+	capAccountPassword
 )
 
 const validationUserAgent = "Mozilla/5.0 (Windows NT 5.1) AppleWebKit/534.30 (KHTML, like Gecko) Chrome/31.0.1650.57 Safari/534.30 AsiaArcClient/1.0"
@@ -26,19 +34,24 @@ type Options struct {
 // Client serializes authentication calls and owns a copy of its key material.
 // Close clears that copy; callers must separately clear Options.AppKey.
 type Client struct {
-	mu                            sync.Mutex
-	http                          *http.Client
-	key                           AppKey
-	config                        Config
-	version, deviceID, osVersion  string
-	now                           func() time.Time
-	initialized, closed           bool
-	challengePhone, challengeType string
+	mu                                     sync.Mutex
+	http                                   *http.Client
+	key                                    AppKey
+	config                                 Config
+	version, deviceID, osVersion           string
+	now                                    func() time.Time
+	initialized, closed                    bool
+	supportsPhone, supportsAccountPassword bool
+	challengePhone, challengeType          string
 
 	// smsMu protects the resend deadline independently of mu, which is held
 	// during HTTP calls. UI snapshots must not wait for the network.
 	smsMu   sync.Mutex
 	nextSMS time.Time
+
+	// caps mirrors initialized/supportsPhone/supportsAccountPassword so UI
+	// snapshots can inspect login capabilities without waiting on mu.
+	caps atomic.Uint32
 }
 
 func NewClient(config Config, options Options) (*Client, error) {
@@ -86,6 +99,9 @@ func (c *Client) Close() {
 	c.challengeType = ""
 	c.deviceID = ""
 	c.initialized = false
+	c.supportsPhone = false
+	c.supportsAccountPassword = false
+	c.caps.Store(0)
 	c.closed = true
 }
 func (c *Client) DeviceID() string { c.mu.Lock(); defer c.mu.Unlock(); return c.deviceID }
@@ -106,6 +122,9 @@ func (c *Client) Init(ctx context.Context) error {
 		return &Error{Phase: PhaseGameKeyUnavailable}
 	}
 	c.initialized = false
+	c.supportsPhone = false
+	c.supportsAccountPassword = false
+	c.caps.Store(0)
 	raw, err := c.request(ctx, "POST", userEndpoint+"/m/newApi/initConfig", []byte(c.params().form()), "", 1<<20, false)
 	if err != nil {
 		return err
@@ -117,12 +136,50 @@ func (c *Client) Init(ctx context.Context) error {
 	}
 	options, _ := object(root["result"])["loginOptionConfig"].([]any)
 	for _, v := range options {
-		if n, ok := intValue(v, false); ok && n == 92 {
-			c.initialized = true
-			return nil
+		n, ok := intValue(v, false)
+		if !ok {
+			continue
+		}
+		switch n {
+		case 92:
+			c.supportsPhone = true
+		case 0:
+			c.supportsAccountPassword = true
 		}
 	}
+	if c.supportsPhone || c.supportsAccountPassword {
+		c.initialized = true
+		flags := capInitialized
+		if c.supportsPhone {
+			flags |= capPhone
+		}
+		if c.supportsAccountPassword {
+			flags |= capAccountPassword
+		}
+		c.caps.Store(flags)
+		return nil
+	}
 	return &Error{Phase: PhasePhoneLoginUnavailable}
+}
+
+// SupportsSMS reports whether the initialized server supports phone SMS login.
+func (c *Client) SupportsSMS() bool {
+	flags := c.caps.Load()
+	return flags&(capInitialized|capPhone) == capInitialized|capPhone
+}
+
+// SupportsPassword reports whether the initialized server supports password
+// login (either phone+password under option 92 or Laohu account under option 0).
+func (c *Client) SupportsPassword() bool {
+	flags := c.caps.Load()
+	return flags&capInitialized != 0 && flags&(capPhone|capAccountPassword) != 0
+}
+
+// SupportsAccountPassword reports whether non-phone Laohu accounts/emails are
+// enabled for password login (option 0).
+func (c *Client) SupportsAccountPassword() bool {
+	flags := c.caps.Load()
+	return flags&(capInitialized|capAccountPassword) == capInitialized|capAccountPassword
 }
 func (c *Client) passwordType(ctx context.Context, phone string) (string, error) {
 	p := c.params()
@@ -177,6 +234,9 @@ func (c *Client) SendSMS(ctx context.Context, phone string) error {
 	if err := c.ready(); err != nil {
 		return err
 	}
+	if !c.supportsPhone {
+		return &Error{Phase: PhasePhoneLoginUnavailable}
+	}
 	if !phonePattern.MatchString(phone) {
 		return &Error{Phase: PhaseInvalidMainlandPhone}
 	}
@@ -216,6 +276,9 @@ func (c *Client) LoginSMS(ctx context.Context, phone, captcha string) (ChannelId
 	if err := c.ready(); err != nil {
 		return ChannelIdentity{}, err
 	}
+	if !c.supportsPhone {
+		return ChannelIdentity{}, &Error{Phase: PhasePhoneLoginUnavailable}
+	}
 	if !phonePattern.MatchString(phone) {
 		return ChannelIdentity{}, &Error{Phase: PhaseInvalidMainlandPhone}
 	}
@@ -253,6 +316,52 @@ func (c *Client) LoginSMS(ctx context.Context, phone, captcha string) (ChannelId
 	}
 	defer clear(raw)
 	return ParseChannelIdentity(raw)
+}
+
+// LoginPassword authenticates a mainland phone number (option 92) or Laohu
+// account/email (option 0) with a plaintext password via /openApi/secureLogin.
+// Both username and password are encrypted with AES-128-ECB under the tail of
+// ChannelAppKey; the password is never retained or logged.
+func (c *Client) LoginPassword(ctx context.Context, account, password string) (ChannelIdentity, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return ChannelIdentity{}, err
+	}
+	if !c.supportsPhone && !c.supportsAccountPassword {
+		return ChannelIdentity{}, &Error{Phase: PhasePasswordLoginUnavailable}
+	}
+	account = strings.TrimSpace(account)
+	if !validAccount(account) {
+		return ChannelIdentity{}, &Error{Phase: PhaseInvalidAccount}
+	}
+	if !c.supportsAccountPassword && !phonePattern.MatchString(account) {
+		return ChannelIdentity{}, &Error{Phase: PhaseInvalidMainlandPhone}
+	}
+	if !validPassword(password) {
+		return ChannelIdentity{}, &Error{Phase: PhaseInvalidPassword}
+	}
+	p := c.params()
+	p["adm"] = ""
+	encryptedUser, err := encryptField(account, c.config.ChannelAppKey)
+	if err != nil {
+		return ChannelIdentity{}, &Error{Phase: PhaseRequestFailed}
+	}
+	encryptedPass, err := encryptField(password, c.config.ChannelAppKey)
+	if err != nil {
+		return ChannelIdentity{}, &Error{Phase: PhaseRequestFailed}
+	}
+	p["username"] = encryptedUser
+	p["password"] = encryptedPass
+	p.sign(c.config.ChannelAppKey)
+	body := []byte(p.form())
+	defer clear(body)
+	raw, err := c.request(ctx, "POST", userEndpoint+"/openApi/secureLogin", body, "", 1<<20, false)
+	if err != nil {
+		return ChannelIdentity{}, err
+	}
+	defer clear(raw)
+	return ParsePasswordChannelIdentity(raw)
 }
 func validChannel(id ChannelIdentity) bool {
 	return validIdentityField(id.UID, 63) && validIdentityField(id.Token, 127)

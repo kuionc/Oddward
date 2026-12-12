@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -38,21 +39,26 @@ type ViewShell struct {
 	// OnInvalidate requests a redraw when local state changes outside a build.
 	OnInvalidate func()
 
-	stateSig       *ui.Signal[state.State]
-	bannerAlphaSig *ui.Signal[float32]
-	phoneSig       *ui.Signal[string]
-	captchaSig     *ui.Signal[string]
-	renameSig      *ui.Signal[string]
-	rememberSig    *ui.Signal[bool]
+	stateSig           *ui.Signal[state.State]
+	bannerAlphaSig     *ui.Signal[float32]
+	phoneSig           *ui.Signal[string]
+	captchaSig         *ui.Signal[string]
+	accountSig         *ui.Signal[string]
+	passwordSig        *ui.Signal[string]
+	passwordVisibleSig *ui.Signal[bool]
+	renameSig          *ui.Signal[string]
+	rememberSig        *ui.Signal[bool]
 
 	formScroll     *ui.ScrollState
 	accountsScroll *ui.ScrollState
 	statusScroll   *ui.ScrollState
 
-	phoneEl   *ui.TextInputElement
-	captchaEl *ui.TextInputElement
-	renameEl  *ui.TextInputElement
-	ctx       *ui.Context
+	phoneEl    *ui.TextInputElement
+	captchaEl  *ui.TextInputElement
+	accountEl  *ui.TextInputElement
+	passwordEl *ui.TextInputElement
+	renameEl   *ui.TextInputElement
+	ctx        *ui.Context
 
 	composing     bool
 	lastScrollGen uint64
@@ -81,6 +87,15 @@ func (v *ViewShell) ensureSignals() {
 	}
 	if v.captchaSig == nil {
 		v.captchaSig = ui.NewSignal(v.State.Form.Captcha)
+	}
+	if v.accountSig == nil {
+		v.accountSig = ui.NewSignal(v.State.Form.Account)
+	}
+	if v.passwordSig == nil {
+		v.passwordSig = ui.NewSignal(v.State.Form.Password)
+	}
+	if v.passwordVisibleSig == nil {
+		v.passwordVisibleSig = ui.NewSignal(v.State.Form.PasswordVisible)
 	}
 	if v.renameSig == nil {
 		v.renameSig = ui.NewSignal(v.State.Form.RenameDraft)
@@ -125,6 +140,15 @@ func (v *ViewShell) syncFormSignals() {
 	}
 	if v.captchaSig.Peek() != v.State.Form.Captcha {
 		v.captchaSig.Set(v.State.Form.Captcha)
+	}
+	if v.accountSig.Peek() != v.State.Form.Account {
+		v.accountSig.Set(v.State.Form.Account)
+	}
+	if v.passwordSig.Peek() != v.State.Form.Password {
+		v.passwordSig.Set(v.State.Form.Password)
+	}
+	if v.passwordVisibleSig.Peek() != v.State.Form.PasswordVisible {
+		v.passwordVisibleSig.Set(v.State.Form.PasswordVisible)
 	}
 	if v.renameSig.Peek() != v.State.Form.RenameDraft {
 		v.renameSig.Set(v.State.Form.RenameDraft)
@@ -174,6 +198,14 @@ func (v *ViewShell) CaptureForm() state.FormState {
 	if v.captchaEl != nil && v.captchaEl.Valid() {
 		s, e := v.captchaEl.TextSelection()
 		f.CaptchaSel = state.Selection{Start: s, End: e}
+	}
+	if v.accountEl != nil && v.accountEl.Valid() {
+		s, e := v.accountEl.TextSelection()
+		f.AccountSel = state.Selection{Start: s, End: e}
+	}
+	if v.passwordEl != nil && v.passwordEl.Valid() {
+		s, e := v.passwordEl.TextSelection()
+		f.PasswordSel = state.Selection{Start: s, End: e}
 	}
 	if v.renameEl != nil && v.renameEl.Valid() {
 		s, e := v.renameEl.TextSelection()
@@ -553,7 +585,7 @@ func (v *ViewShell) cardBody() {
 	c := v.ctx
 	ui.Column().Key("card_body").Style(style.Grow(1), style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		// Heading.
-		ui.Column().Key("heading").Style(style.Width(style.Fill), style.Padding(22, 32, 0, 32), style.Align(style.Center)).Children(func() {
+		ui.Column().Key("heading").Style(style.Width(style.Fill), style.Padding(14, 32, 0, 32), style.Align(style.Center)).Children(func() {
 			ui.Text(func() string { return v.stateSig.Get().Title() }).Key("title").
 				Style(
 					style.Font(loginFont),
@@ -569,7 +601,7 @@ func (v *ViewShell) cardBody() {
 					}),
 				)
 			ui.Show(func() bool { return v.stateSig.Get().Model.Subtitle != "" }, func() {
-				ui.Box().Style(style.Height(4))
+				ui.Box().Style(style.Height(2))
 				ui.Text(func() string { return v.stateSig.Get().Model.Subtitle }).Key("subtitle").
 					Style(
 						style.Font(loginFont),
@@ -588,7 +620,7 @@ func (v *ViewShell) cardBody() {
 
 		// Status chip (only visible when Status has non-whitespace text).
 		ui.Show(func() bool { return strings.TrimSpace(v.stateSig.Get().Model.Status) != "" }, func() {
-			ui.Box().Key("status_wrap").Style(style.Width(style.Fill), style.Padding(12, 32, 0, 32)).Children(func() {
+			ui.Box().Key("status_wrap").Style(style.Width(style.Fill), style.Padding(8, 32, 0, 32)).Children(func() {
 				ui.ScrollView().Key("status_scroll").
 					TrackScroll(v.statusScroll).
 					Style(style.Width(style.Fill), style.MaxHeight(statusMaxH)).
@@ -597,7 +629,7 @@ func (v *ViewShell) cardBody() {
 							Style(
 								style.Width(style.Fill),
 								style.Radius(14),
-								style.Padding(9, 14),
+								style.Padding(7, 14),
 								style.Dynamic(func() style.Attr {
 									hc, _ := v.preferences(c)
 									if hc {
@@ -616,7 +648,7 @@ func (v *ViewShell) cardBody() {
 		})
 
 		// Scrollable form body (344px centered column).
-		ui.Box().Key("form_wrap").Style(style.Grow(1), style.Width(style.Fill), style.Padding(16, 24, 12, 24)).Children(func() {
+		ui.Box().Key("form_wrap").Style(style.Grow(1), style.Width(style.Fill), style.Padding(10, 24, 8, 24)).Children(func() {
 			ui.ScrollView().Key("form_scroll").
 				Label("登录表单").
 				TrackScroll(v.formScroll).
@@ -685,7 +717,134 @@ func (v *ViewShell) noticeForm() {
 	})
 }
 
+type loginTabMatch struct{}
+
 func (v *ViewShell) phoneForm(formGen uint64) {
+	c := v.ctx
+	ui.Show(func() bool { return v.stateSig.Get().ShowLoginTabs() }, func() {
+		v.loginTabSwitcher()
+	})
+	ui.DynamicOn(func() state.LoginTab {
+		return v.stateSig.Get().Form.Tab
+	}, func(tab state.LoginTab) {
+		attrs := []style.Attr{style.Width(fieldWidth)}
+		if !c.Preferences().ReduceMotion {
+			attrs = append(attrs,
+				style.Enter(style.Opacity(0), style.Y(6)),
+				style.Exit(style.Opacity(0)),
+				ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}, ExitDuration: 110 * time.Millisecond}),
+			)
+		}
+		ui.Column().Key("login_tab_body").Style(attrs...).Children(func() {
+			if tab == state.TabPassword {
+				v.passwordInputs(formGen)
+			} else {
+				v.smsInputs(formGen)
+			}
+		})
+	})
+}
+
+func (v *ViewShell) loginTabSwitcher() {
+	c := v.ctx
+	disabledFn := func() bool { return !v.stateSig.Get().CanAct() }
+	ui.Row().Key("login_tabs").Role(ui.RoleTabList).Label("登录方式").Style(
+		style.Width(fieldWidth),
+		style.Height(tabBarHeight),
+		style.Radius(tabBarHeight/2),
+		style.Padding(3),
+		style.Gap(4),
+		style.Margin(0, 0, 10, 0),
+		style.Align(style.Center),
+		style.Dynamic(func() style.Attr {
+			hc, _ := v.preferences(c)
+			if hc {
+				return style.Of(style.Background(colWhite), style.BorderWidth(1.5), style.BorderColor(colBlack))
+			}
+			return style.Background(colTabTrackBg)
+		}),
+	).Children(func() {
+		tabs := []struct {
+			key, label string
+			tab        state.LoginTab
+		}{
+			{"tab_sms", "短信验证码", state.TabSMS},
+			{"tab_password", "密码登录", state.TabPassword},
+		}
+		for _, item := range tabs {
+			item := item
+			selectedFn := func() bool { return v.stateSig.Get().Form.Tab == item.tab }
+			b := ui.ButtonBase().Key(item.key).
+				Role(ui.RoleTab).
+				Label(item.label).
+				Checked(selectedFn).
+				Disabled(disabledFn).
+				DimDisabled(false).
+				Style(
+					style.Grow(1),
+					style.Basis(0),
+					style.Height(tabBarHeight-6),
+					style.Radius((tabBarHeight-6)/2),
+					style.Justify(style.Center),
+					style.Align(style.Center),
+					style.FocusVisible(style.BorderWidth(1.5), style.BorderColor(colPrimaryText)),
+				)
+			b.Children(func() {
+				ui.Show(selectedFn, func() {
+					pillAttrs := []style.Attr{
+						style.Position(style.Absolute),
+						style.Width(style.Fill),
+						style.Height(style.Fill),
+						style.Radius((tabBarHeight - 6) / 2),
+						style.Dynamic(func() style.Attr {
+							hc, _ := v.preferences(c)
+							if hc {
+								return style.Of(style.Background(colBlack), style.BorderWidth(1), style.BorderColor(colBlack))
+							}
+							return style.Of(
+								style.Background(colTabActiveBg),
+								style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: style.RGBA(0, 0, 0, 0.12)}),
+							)
+						}),
+					}
+					if !c.Preferences().ReduceMotion {
+						pillAttrs = append(pillAttrs, ui.Animate(&ui.Transition{
+							Match:     loginTabMatch{},
+							Position:  true,
+							Size:      true,
+							Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.08}},
+						}))
+					}
+					ui.Box().Key("login_tab_pill").Style(pillAttrs...).PassThrough(true)
+				})
+				ui.Text(item.label).Style(
+					style.Font(loginFont),
+					style.FontSize(13),
+					style.FontWeight(style.Bold),
+					style.SingleLine(true),
+					style.TextColor(func() style.Color {
+						hc, _ := v.preferences(c)
+						sel := selectedFn()
+						if hc {
+							if sel {
+								return colWhite
+							}
+							return colBlack
+						}
+						if sel {
+							return colTabActiveText
+						}
+						return colTabIdleText
+					}),
+				).PassThrough(true)
+			}).OnClick(func() {
+				v.Dispatch(state.Event{Kind: state.EvSelectTab, Tab: item.tab})
+			})
+		}
+	})
+}
+
+func (v *ViewShell) smsInputs(formGen uint64) {
 	c := v.ctx
 	canAct := func() bool { return v.stateSig.Get().CanAct() }
 	disabledFn := func() bool { return !v.stateSig.Get().CanAct() }
@@ -717,7 +876,7 @@ func (v *ViewShell) phoneForm(formGen uint64) {
 			style.Background(colInputBg),
 			style.BorderWidth(1.5),
 			style.Align(style.Center),
-			style.Margin(0, 0, 14, 0),
+			style.Margin(0, 0, 10, 0),
 			style.Dynamic(func() style.Attr {
 				bc := borderCol()
 				if phoneFocused.Get() || v.stateSig.Get().Form.Focused == state.FocusPhone {
@@ -905,6 +1064,255 @@ func (v *ViewShell) phoneForm(formGen uint64) {
 			if req.sel {
 				phoneInput.SetTextSelection(st.Form.PhoneSel.Start, st.Form.PhoneSel.End)
 				captchaInput.SetTextSelection(st.Form.CaptchaSel.Start, st.Form.CaptchaSel.End)
+				v.Dispatch(state.Event{Kind: state.EvConsumeRestore})
+			}
+		}
+	})
+}
+
+func (v *ViewShell) passwordInputs(formGen uint64) {
+	c := v.ctx
+	canAct := func() bool { return v.stateSig.Get().CanAct() }
+	disabledFn := func() bool { return !v.stateSig.Get().CanAct() }
+	textCol := func() style.Color {
+		hc, _ := v.preferences(c)
+		if hc {
+			return colBlack
+		}
+		return colText
+	}
+	borderCol := func() style.Color {
+		hc, _ := v.preferences(c)
+		if hc {
+			return colBlack
+		}
+		return colInputBorder
+	}
+
+	var accountInput, passwordInput *ui.TextInputElement
+
+	accountPlaceholder := "请输入手机号"
+	if v.stateSig.Peek().Model.CanAccountPassword {
+		accountPlaceholder = "请输入手机号或老虎账号"
+	}
+
+	// Account / Phone pill input.
+	accountFocused := ui.NewSignal(false)
+	accountShell := ui.Row().Key("account_group").
+		Label("账号").
+		Style(
+			style.Width(fieldWidth),
+			style.Height(fieldHeight),
+			style.Radius(fieldHeight/2),
+			style.Background(colInputBg),
+			style.BorderWidth(1.5),
+			style.Align(style.Center),
+			style.Margin(0, 0, 10, 0),
+			style.Dynamic(func() style.Attr {
+				bc := borderCol()
+				if accountFocused.Get() || v.stateSig.Get().Form.Focused == state.FocusAccount {
+					bc = colInputFocus
+				}
+				if !canAct() {
+					return style.Of(style.BorderColor(bc), style.Opacity(0.55))
+				}
+				return style.Of(style.BorderColor(bc), style.Opacity(1))
+			}),
+		)
+	accountShell.Children(func() {
+		ui.Box().Style(style.Width(22))
+		accountInput = ui.TextInput(v.accountSig).
+			Placeholder(accountPlaceholder).
+			MaxLength(128).
+			OnSubmit(func() {
+				if !v.composing {
+					v.Dispatch(state.Event{Kind: state.EvPressEnter})
+				}
+			})
+		accountInput.Key(fmt.Sprintf("account-%d", formGen)).
+			Label(accountPlaceholder).
+			Style(
+				style.PlaceholderColor(colMutedText),
+				style.Font(loginFont),
+				style.FontSize(15),
+				style.FontWeight(600),
+				style.TextColor(textCol),
+				style.Background(colTransparent),
+				style.BorderWidth(0),
+				style.BorderColor(colTransparent),
+				style.Padding(0, 0),
+				style.Grow(1),
+				style.Height(fieldHeight-6),
+			).
+			Disabled(disabledFn).
+			DimDisabled(false).
+			OnChange(func() {
+				val := v.accountSig.Peek()
+				if val != v.State.Form.Account {
+					v.Dispatch(state.Event{Kind: state.EvSetAccount, Text: val})
+				}
+			}).
+			OnFocus(func(focused bool) {
+				accountFocused.Set(focused)
+				if focused {
+					s, e := accountInput.TextSelection()
+					v.State.Form.Focused = state.FocusAccount
+					v.State.Form.AccountSel = state.Selection{Start: s, End: e}
+				}
+			})
+		ui.Box().Style(style.Width(22))
+	})
+
+	// Password pill input with inline visibility toggle.
+	passwordFocused := ui.NewSignal(false)
+	passwordShell := ui.Row().Key("password_group").
+		Label("密码").
+		Style(
+			style.Width(fieldWidth),
+			style.Height(fieldHeight),
+			style.Radius(fieldHeight/2),
+			style.Background(colInputBg),
+			style.BorderWidth(1.5),
+			style.Align(style.Center),
+			style.Margin(0, 0, 14, 0),
+			style.Dynamic(func() style.Attr {
+				bc := borderCol()
+				if passwordFocused.Get() || v.stateSig.Get().Form.Focused == state.FocusPassword {
+					bc = colInputFocus
+				}
+				if !canAct() {
+					return style.Of(style.BorderColor(bc), style.Opacity(0.55))
+				}
+				return style.Of(style.BorderColor(bc), style.Opacity(1))
+			}),
+		)
+	passwordShell.Children(func() {
+		ui.Box().Style(style.Width(22))
+		passwordInput = ui.TextInput(v.passwordSig).
+			Password(func() bool { return !v.passwordVisibleSig.Get() }).
+			Placeholder("请输入密码").
+			MaxLength(128).
+			OnSubmit(func() {
+				if !v.composing {
+					v.Dispatch(state.Event{Kind: state.EvPressEnter})
+				}
+			})
+		passwordInput.Key(fmt.Sprintf("password-%d", formGen)).
+			Label("请输入密码").
+			Style(
+				style.PlaceholderColor(colMutedText),
+				style.Font(loginFont),
+				style.FontSize(15),
+				style.FontWeight(600),
+				style.TextColor(textCol),
+				style.Background(colTransparent),
+				style.BorderWidth(0),
+				style.BorderColor(colTransparent),
+				style.Padding(0, 0),
+				style.Grow(1),
+				style.Height(fieldHeight-6),
+			).
+			Disabled(disabledFn).
+			DimDisabled(false).
+			OnChange(func() {
+				val := v.passwordSig.Peek()
+				if val != v.State.Form.Password {
+					v.Dispatch(state.Event{Kind: state.EvSetPassword, Text: val})
+				}
+			}).
+			OnFocus(func(focused bool) {
+				passwordFocused.Set(focused)
+				if focused {
+					s, e := passwordInput.TextSelection()
+					v.State.Form.Focused = state.FocusPassword
+					v.State.Form.PasswordSel = state.Selection{Start: s, End: e}
+				}
+			})
+
+		toggleLabel := func() string {
+			if v.passwordVisibleSig.Get() {
+				return "隐藏密码"
+			}
+			return "显示密码"
+		}
+		toggleBtn := ui.ButtonBase().Key("toggle_password").
+			Label(toggleLabel).
+			Disabled(disabledFn).
+			DimDisabled(false).
+			Style(
+				style.Width(36),
+				style.Height(36),
+				style.Radius(18),
+				style.Justify(style.Center),
+				style.Align(style.Center),
+				style.NoShrink(true),
+				style.BorderWidth(1.5),
+				style.BorderColor(colTransparent),
+				style.Hover(style.Background(colLinkHoverBg)),
+				style.Disabled(style.Opacity(0.45)),
+				style.FocusVisible(style.BorderWidth(1.5), style.BorderColor(colPrimaryText)),
+			)
+		toggleBtn.Children(func() {
+			ui.DynamicOn(v.passwordVisibleSig.Get, func(visible bool) {
+				icon := svgEyeClosed
+				if visible {
+					icon = svgEyeOpen
+				}
+				ui.Icon(icon).Style(style.Width(18), style.Height(18), style.TextColor(textCol))
+			})
+		}).OnClick(func() {
+			v.Dispatch(state.Event{Kind: state.EvTogglePasswordVisible})
+		})
+		ui.Box().Style(style.Width(10))
+	})
+
+	v.accountEl = accountInput
+	v.passwordEl = passwordInput
+	ui.OnCleanup(func() {
+		if v.accountEl == accountInput {
+			v.accountEl = nil
+		}
+		if v.passwordEl == passwordInput {
+			v.passwordEl = nil
+		}
+		v.composing = false
+	})
+
+	ui.Watch(func() bool {
+		return accountInput.Composing() || passwordInput.Composing()
+	}, func(comp, _ bool) {
+		v.composing = comp
+	})
+
+	type restoreReq struct {
+		focus state.FocusTarget
+		sel   bool
+	}
+	ui.Watch(func() restoreReq {
+		st := v.stateSig.Get()
+		return restoreReq{focus: st.RestoreFocus, sel: st.RestoreSelection}
+	}, func(req, _ restoreReq) {
+		if req.focus == state.FocusNone && !req.sel {
+			return
+		}
+		st := v.stateSig.Peek()
+		switch req.focus {
+		case state.FocusAccount:
+			accountInput.Focus()
+			if req.sel {
+				accountInput.SetTextSelection(st.Form.AccountSel.Start, st.Form.AccountSel.End)
+			}
+			v.Dispatch(state.Event{Kind: state.EvConsumeRestore})
+		case state.FocusPassword:
+			passwordInput.Focus()
+			if req.sel {
+				passwordInput.SetTextSelection(st.Form.PasswordSel.Start, st.Form.PasswordSel.End)
+			}
+			v.Dispatch(state.Event{Kind: state.EvConsumeRestore})
+		default:
+			if req.sel {
+				accountInput.SetTextSelection(st.Form.AccountSel.Start, st.Form.AccountSel.End)
+				passwordInput.SetTextSelection(st.Form.PasswordSel.Start, st.Form.PasswordSel.End)
 				v.Dispatch(state.Event{Kind: state.EvConsumeRestore})
 			}
 		}

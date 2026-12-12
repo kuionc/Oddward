@@ -16,6 +16,14 @@ const (
 	EditDelete
 )
 
+// LoginTab selects the credential input tab on the "phone" login screen.
+type LoginTab uint8
+
+const (
+	TabSMS LoginTab = iota
+	TabPassword
+)
+
 // FocusTarget identifies which text input should retain logical focus across
 // same-screen refreshes and HWND recreations.
 type FocusTarget uint8
@@ -24,6 +32,8 @@ const (
 	FocusNone FocusTarget = iota
 	FocusPhone
 	FocusCaptcha
+	FocusAccount
+	FocusPassword
 	FocusRename
 )
 
@@ -37,20 +47,26 @@ type Selection struct {
 // countdown updates and controlled view recreations. It has no value-printing
 // String method so phone numbers and captchas cannot leak into logs.
 type FormState struct {
-	Screen         string
-	Phone          string
-	Captcha        string
-	Remember       bool
-	PhoneSel       Selection
-	CaptchaSel     Selection
-	Focused        FocusTarget
-	EditMode       EditMode
-	EditAccountID  string
-	RenameDraft    string
-	RenameSel      Selection
-	FormScroll     float32
-	AccountsScroll float32
-	Pending        bool
+	Screen          string
+	Tab             LoginTab
+	Phone           string
+	Captcha         string
+	Account         string
+	Password        string
+	PasswordVisible bool
+	Remember        bool
+	PhoneSel        Selection
+	CaptchaSel      Selection
+	AccountSel      Selection
+	PasswordSel     Selection
+	Focused         FocusTarget
+	EditMode        EditMode
+	EditAccountID   string
+	RenameDraft     string
+	RenameSel       Selection
+	FormScroll      float32
+	AccountsScroll  float32
+	Pending         bool
 }
 
 // State is the complete presentation state of the login UI helper.
@@ -68,8 +84,12 @@ type EventKind uint8
 
 const (
 	EvSnapshot EventKind = iota + 1
+	EvSelectTab
 	EvSetPhone
 	EvSetCaptcha
+	EvSetAccount
+	EvSetPassword
+	EvTogglePasswordVisible
 	EvSetRemember
 	EvSetRenameDraft
 	EvFocusChanged
@@ -97,6 +117,7 @@ const (
 type Event struct {
 	Kind           EventKind
 	Model          loginui.Model
+	Tab            LoginTab
 	Text           string
 	Bool           bool
 	AccountID      string
@@ -169,11 +190,19 @@ func (s State) CanPrimary() bool {
 
 // CanSendSMS reports whether the SMS code button is interactive.
 func (s State) CanSendSMS() bool {
-	return s.CanAct() && s.Model.Screen == "phone" && s.Model.CanSendSMS
+	return s.CanAct() && s.Model.Screen == "phone" && s.Form.Tab == TabSMS && s.Model.CanSendSMS
+}
+
+// ShowLoginTabs reports whether the SMS/password mode switcher is visible.
+func (s State) ShowLoginTabs() bool {
+	return s.Model.Screen == "phone" && s.Model.CanPassword
 }
 
 // Title returns the rendered heading title with screen-specific fallbacks.
 func (s State) Title() string {
+	if s.Model.Screen == "phone" && s.Form.Tab == TabPassword {
+		return "密码登录"
+	}
 	if s.Model.Title != "" {
 		return s.Model.Title
 	}

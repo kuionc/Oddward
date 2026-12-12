@@ -360,6 +360,8 @@ func TestRenderLoginUIPreviewFrames(t *testing.T) {
 
 	save("notice.png", 420, 520, false, fixtureNotice(), nil)
 	phoneErr := fixturePhone()
+	phoneErr.CanPassword = true
+	phoneErr.CanAccountPassword = true
 	phoneErr.Status = "验证码已发送，请查收短信。"
 	phoneErr.SMSLabel = "58 秒后重发"
 	phoneErr.CanSendSMS = false
@@ -367,11 +369,20 @@ func TestRenderLoginUIPreviewFrames(t *testing.T) {
 		v.Dispatch(state.Event{Kind: state.EvSetPhone, Text: "13800000000"})
 		v.Dispatch(state.Event{Kind: state.EvSetCaptcha, Text: "123456"})
 	})
+	pwdModel := fixturePhone()
+	pwdModel.CanPassword = true
+	pwdModel.CanAccountPassword = true
+	save("password.png", 420, 520, false, pwdModel, func(v *ViewShell, tt *ui.Tester) {
+		v.Dispatch(state.Event{Kind: state.EvSelectTab, Tab: state.TabPassword})
+		v.Dispatch(state.Event{Kind: state.EvSetAccount, Text: "13800000000"})
+		v.Dispatch(state.Event{Kind: state.EvSetPassword, Text: "synthetic-pass"})
+		tt.Advance(400 * time.Millisecond)
+	})
 	save("accounts.png", 420, 520, false, fixtureAccounts(), nil)
 	save("accounts-rename.png", 420, 520, false, fixtureAccounts(), func(v *ViewShell, _ *ui.Tester) {
 		v.Dispatch(state.Event{Kind: state.EvBeginRename})
 	})
-	save("overlay-1280x720.png", 1280, 720, true, fixturePhone(), nil)
+	save("overlay-1280x720.png", 1280, 720, true, pwdModel, nil)
 	save("welcome-1280x720.png", 1280, 720, true, fixtureWelcome(), nil)
 }
 
@@ -468,5 +479,79 @@ func TestIMECompositionClipboardNavigationAndDPIScales(t *testing.T) {
 		if !t2.Focused("请输入手机号") {
 			t.Fatalf("scale %.2f Shift+Tab did not return focus to phone", scale)
 		}
+	}
+}
+
+func TestPasswordViewTabSwitchVisibilityToggleAndSubmitClear(t *testing.T) {
+	var emitted []loginui.Event
+	v := NewViewShell(func(fx state.Effect) {
+		if fx.Kind == state.EffectEmitEvent {
+			emitted = append(emitted, fx.Event)
+		}
+	})
+	m := fixturePhone()
+	m.CanPassword = true
+	m.CanAccountPassword = true
+	v.ApplyModel(m)
+	tt := ui.NewTester(v.View, 420, 520)
+
+	// Switch to password login tab.
+	if err := tt.Click("密码登录"); err != nil {
+		t.Fatalf("click password tab: %v", err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if v.State.Form.Tab != state.TabPassword {
+		t.Fatalf("tab = %v, want TabPassword", v.State.Form.Tab)
+	}
+
+	if err := tt.Click("请输入手机号或老虎账号"); err != nil {
+		t.Fatalf("focus account input: %v", err)
+	}
+	tt.Type("player@example.test")
+	tt.Frame()
+
+	if err := tt.Click("请输入密码"); err != nil {
+		t.Fatalf("focus password input: %v", err)
+	}
+	tt.Type("secret-pass")
+	tt.Frame()
+
+	// Password field should be masked by default and toggleable via accessible eye button.
+	passNode, ok := tt.AccessByRole(ui.RoleTextField, "请输入密码")
+	if !ok || !passNode.Password {
+		t.Fatalf("password input should be masked by default: ok=%v node=%+v", ok, passNode)
+	}
+	if err := tt.Click("显示密码"); err != nil {
+		t.Fatalf("click show password: %v", err)
+	}
+	tt.Frame()
+	passNode, ok = tt.AccessByRole(ui.RoleTextField, "请输入密码")
+	if !ok || passNode.Password {
+		t.Fatalf("password input should unmask after toggle: ok=%v node=%+v", ok, passNode)
+	}
+	if err := tt.Click("隐藏密码"); err != nil {
+		t.Fatalf("click hide password: %v", err)
+	}
+	tt.Frame()
+
+	// Render optional preview frame for visual inspection when requested.
+	if outDir := os.Getenv("ODDWARD_LOGIN_PREVIEW_OUT"); outDir != "" {
+		if err := os.MkdirAll(outDir, 0o755); err == nil {
+			if f, err := os.Create(filepath.Join(outDir, "login-password.png")); err == nil {
+				_ = png.Encode(f, tt.Image())
+				_ = f.Close()
+			}
+		}
+	}
+
+	if err := tt.Click("登录"); err != nil {
+		t.Fatalf("click login: %v", err)
+	}
+	if len(emitted) != 1 || emitted[0].Kind != "login_password" || emitted[0].Account != "player@example.test" || emitted[0].Password != "secret-pass" || !emitted[0].Remember {
+		t.Fatalf("login_password mismatch: count=%d kind=%v", len(emitted), emitted)
+	}
+	if v.State.Form.Account != "" || v.State.Form.Password != "" {
+		t.Fatal("submitted account/password not cleared from memory")
 	}
 }

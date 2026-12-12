@@ -232,6 +232,47 @@ func ParseChannelIdentity(raw []byte) (ChannelIdentity, error) {
 	}
 	return ChannelIdentity{UID: uid, Token: token}, nil
 }
+
+// ParsePasswordChannelIdentity parses /openApi/secureLogin responses, mapping
+// known risk-control and account-state codes to explicit non-retrying phases.
+func ParsePasswordChannelIdentity(raw []byte) (ChannelIdentity, error) {
+	root, err := strictObject(raw)
+	if err != nil {
+		return ChannelIdentity{}, &Error{Phase: PhasePasswordLoginRejected}
+	}
+	code, ok := intValue(root["code"], false)
+	if !ok {
+		return ChannelIdentity{}, &Error{Phase: PhasePasswordLoginRejected}
+	}
+	if code != 0 {
+		if msg, ok := root["message"].(string); ok && strings.Contains(msg, "请使用短信验证码登陆") {
+			return ChannelIdentity{}, &Error{Phase: PhasePasswordSMSRequired, APICode: code, HasAPICode: true}
+		}
+		phase := PhasePasswordLoginRejected
+		switch code {
+		case 12102:
+			phase = PhaseRealNameRequired
+		case 12103:
+			phase = PhasePasswordAccountForbidden
+		case 12104:
+			phase = PhasePasswordVerificationRequired
+		case 12107:
+			phase = PhasePasswordSecurityCheckRequired
+		case 12108:
+			phase = PhasePasswordBindPhoneRequired
+		}
+		return ChannelIdentity{}, &Error{Phase: phase, APICode: code, HasAPICode: true}
+	}
+	r := object(root["result"])
+	uid, uok := identityUID(r["userId"])
+	token, tok := identityToken(r["token"])
+	if !uok || !tok {
+		clear(uid)
+		clear(token)
+		return ChannelIdentity{}, &Error{Phase: PhasePasswordLoginRejected, HasAPICode: true}
+	}
+	return ChannelIdentity{UID: uid, Token: token}, nil
+}
 func ParseGameIdentity(raw []byte) (GameIdentity, error) {
 	root, e := parseIdentityRoot(raw, PhaseGameLoginRejected)
 	if e != nil {

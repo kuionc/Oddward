@@ -8,7 +8,7 @@ import "github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 
 // NoticeRevision identifies the authored login notice. Bump it whenever the
 // text below changes so every user has to acknowledge the new text.
-const NoticeRevision = 1
+const NoticeRevision = 2
 
 // noticeSections is the privacy notice shown before the first CN login. It
 // names what is sent to the login service and what is stored locally; nothing
@@ -17,11 +17,11 @@ func noticeSections() []loginui.Section {
 	return []loginui.Section{
 		{
 			Title: "这是什么",
-			Body:  "本窗口用于向《异环》国服登录服务提交手机号验证码或已保存的账号，登录成功后把游戏身份交给游戏进程。Oddward 是第三方启动器，与游戏发行商没有隶属关系。",
+			Body:  "本窗口用于向《异环》国服登录服务提交手机号验证码、账号密码或已保存的账号，登录成功后把游戏身份交给游戏进程。Oddward 是第三方启动器，与游戏发行商没有隶属关系。",
 		},
 		{
 			Title: "会发送什么",
-			Body:  "手机号、短信验证码、设备标识和启动器版本会发送到游戏官方的登录接口。是否接收以及如何使用这些数据由官方服务决定。",
+			Body:  "手机号或账号、短信验证码或密码、设备标识和启动器版本会发送到游戏官方的登录接口。是否接收以及如何使用这些数据由官方服务决定。",
 		},
 		{
 			Title: "本地保存",
@@ -41,7 +41,7 @@ func noticeSections() []loginui.Section {
 		},
 		{
 			Title: "删除账号",
-			Body:  "可以在账号列表中随时重命名或删除保存的账号。删除后需要重新使用短信验证码登录。",
+			Body:  "可以在账号列表中随时重命名或删除保存的账号。删除后需要重新登录。",
 		},
 		{
 			Title: "封号风险",
