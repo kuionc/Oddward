@@ -533,3 +533,40 @@ func TestBannerMediaCacheBoundAndResidentDimensions(t *testing.T) {
 		t.Fatal("least-recently-used image was not evicted")
 	}
 }
+
+func TestNewsCardCoverFillsFullCoverWidth(t *testing.T) {
+	m := settled(state.Ready)
+	m.News, m.NewsRequest = state.NewsPresent, 9
+	m.NewsBanners.Count = 1
+	m.NewsBanners.Titles[0] = "封面全宽回归"
+	m.NewsBanners.URLs[0] = "https://example.invalid/news/full-width"
+	m.NewsBanners.Images[0] = "https://example.invalid/image/full-width.png"
+	s := NewShell(m)
+	t.Cleanup(s.Dispose)
+	shade := color.RGBA{30, 210, 90, 255}
+	src := &bannerTestSource{calls: make(chan bannerTestCall, 4)}
+	s.Source = src
+	wake := make(chan struct{}, 8)
+	s.RequestFrame = func() { wake <- struct{}{} }
+
+	tt := ui.NewTester(s.View, 1280, 720)
+	call := awaitBannerCall(t, src)
+	call.reply <- bannerTestReply{data: bannerTestImage(t, 400, 200, false, shade)}
+	awaitBannerWake(t, wake)
+	bannerFrame(s, tt)
+
+	img := tt.Image()
+	coverTop := int(720 - homeBottom - newsHeight)
+	sampleY := coverTop + int(coverHeight)*42/100 // clear of top selector dots and bottom title gradient
+	leftX := int(homeLeft) + int(coverWidth)*25/100
+	rightX := int(homeLeft) + int(coverWidth)*75/100
+
+	leftPx := img.RGBAAt(leftX, sampleY)
+	rightPx := img.RGBAAt(rightX, sampleY)
+	if leftPx.G < 140 || leftPx.G <= leftPx.B+40 {
+		t.Fatalf("left cover sample (%d,%d) did not render banner artwork: %+v", leftX, sampleY, leftPx)
+	}
+	if rightPx.G < 140 || rightPx.G <= rightPx.B+40 {
+		t.Fatalf("right cover sample (%d,%d) clipped/blank instead of banner artwork: left=%+v right=%+v", rightX, sampleY, leftPx, rightPx)
+	}
+}

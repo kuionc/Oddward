@@ -661,7 +661,7 @@ func (s *Shell) newsCard() {
 				{Color: style.RGBA(8, 10, 16, .96), At: 1},
 			}})).PassThrough(true)
 			ui.Box().Style(
-				style.Width(style.Fill), style.Height(style.Fill),
+				style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0),
 				style.Background(func() style.Color {
 					if coverHovered.Get() {
 						return style.RGBA(255, 255, 255, .07)

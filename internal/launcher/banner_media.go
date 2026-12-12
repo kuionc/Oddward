@@ -178,7 +178,7 @@ func (s *Shell) bannerArtwork() {
 	if s.ctx == nil || s.ctx.Err() != nil || s.Model.Closed || s.Model.Page != state.Home {
 		return
 	}
-	ui.Box().Key("banner-base").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Hex("#11151A"))).PassThrough(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+	ui.Box().Key("banner-base").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0), style.Background(style.Hex("#11151A"))).PassThrough(true).Draw(func(pt *ui.Painter, r ui.Rect) {
 		bitmap := s.News // Existing fallback is read-only and never replaced.
 		if s.bannerMedia.generation == s.Model.NewsRequest && s.Model.News == state.NewsPresent {
 			previous, current, progress, sliding := s.bannerSlideFrameAt(pt.Now())
