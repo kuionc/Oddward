@@ -19,6 +19,10 @@ type host interface {
 	Events() <-chan sdkhost.Event
 	SendLogin(context.Context, cnproto.LoginIdentity) error
 	Reply(context.Context, cnproto.PreLoginReply) error
+	SendWebViewOpened(context.Context, string) error
+	SendWebViewClosed(context.Context, string) error
+	SendJSCallGame(context.Context, uint32, string, string, []byte) error
+	SendNativeToJSResp(context.Context, uint32, string, string, []byte) error
 	CompleteLoginRequest()
 	Close() error
 }
@@ -127,7 +131,7 @@ func (l *link) read() {
 			return
 		}
 		switch f.Kind {
-		case "start", "sendlogin", "reply", "completelogin", "bindoverlay":
+		case "start", "sendlogin", "reply", "completelogin", "bindoverlay", "webviewopened", "webviewclosed", "jscallgame", "nativetojsresp":
 		default:
 			f.zero()
 			return
@@ -366,14 +370,52 @@ func execute(r request, o *owned) error {
 		}
 		h.CompleteLoginRequest()
 		return nil
+	case "webviewopened":
+		var p webviewEventPayload
+		if decode(r.frame.Payload, &p) != nil || !p.valid() {
+			return errProtocol
+		}
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
+		return h.SendWebViewOpened(r.ctx, p.Identifier)
+	case "webviewclosed":
+		var p webviewEventPayload
+		if decode(r.frame.Payload, &p) != nil || !p.valid() {
+			return errProtocol
+		}
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
+		return h.SendWebViewClosed(r.ctx, p.Identifier)
+	case "jscallgame":
+		var p jsBridgePayload
+		defer func() { p.zero() }()
+		if decode(r.frame.Payload, &p) != nil || !p.valid() {
+			return errProtocol
+		}
+		clear(r.frame.Payload)
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
+		return h.SendJSCallGame(r.ctx, p.ID, p.Identifier, p.HandlerName, p.Data)
+	case "nativetojsresp":
+		var p jsBridgePayload
+		defer func() { p.zero() }()
+		if decode(r.frame.Payload, &p) != nil || !p.valid() {
+			return errProtocol
+		}
+		clear(r.frame.Payload)
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
+		return h.SendNativeToJSResp(r.ctx, p.ID, p.Identifier, p.HandlerName, p.Data)
 	default:
 		return errProtocol
 	}
 }
 func forwardEvent(l *link, e sdkhost.Event) {
-	if e.Registration != nil {
-		defer e.Registration.Zero()
-	}
+	defer e.Zero()
 	if l.ctx.Err() != nil {
 		return
 	}
@@ -395,6 +437,55 @@ func forwardEvent(l *link, e sdkhost.Event) {
 		l.send("registration", 0, registrationPayload{ConfigKey: config[:], PreLoginKey: pre[:]})
 	case sdkhost.EventQuery:
 		l.send("query", 0, queryPayload{Type: e.Query.Type, ContextID: e.Query.ContextID})
+	case sdkhost.EventOpenURL:
+		p := openURLPayload{
+			URL:                 e.OpenURL.URL,
+			ExtraJSON:           e.OpenURL.ExtraJSON,
+			TypeJSON:            e.OpenURL.TypeJSON,
+			Identifier:          e.OpenURL.Identifier,
+			WebView:             e.OpenURL.WebView,
+			ShowTopBar:          e.OpenURL.ShowTopBar,
+			OpenInSystemBrowser: e.OpenURL.OpenInSystemBrowser,
+		}
+		if !p.valid() {
+			return
+		}
+		l.send("openurl", 0, p)
+	case sdkhost.EventGamesUserInfo:
+		p := jsonDataPayload{Data: e.Payload}
+		if !p.valid() {
+			return
+		}
+		l.send("gamesuserinfo", 0, p)
+	case sdkhost.EventActivitySetup:
+		p := jsonDataPayload{Data: e.Payload}
+		if !p.valid() {
+			return
+		}
+		l.send("activitysetup", 0, p)
+	case sdkhost.EventWebViewControl:
+		p := webControlPayload{
+			Identifier: e.WebControl.Identifier,
+			Action:     e.WebControl.Action,
+			Method:     e.WebControl.Method,
+			Params:     e.WebControl.Params,
+			SeqID:      e.WebControl.SeqID,
+		}
+		if !p.valid() {
+			return
+		}
+		l.send("webcontrol", 0, p)
+	case sdkhost.EventJSResponse:
+		p := jsBridgePayload{
+			ID:          e.JSResponse.CallbackID,
+			Identifier:  e.JSResponse.Identifier,
+			HandlerName: e.JSResponse.HandlerName,
+			Data:        e.JSResponse.Data,
+		}
+		if !p.valid() {
+			return
+		}
+		l.send("jsresponse", 0, p)
 	case sdkhost.EventLoginRequested:
 		l.send("login", 0, struct{}{})
 	case sdkhost.EventLogout:

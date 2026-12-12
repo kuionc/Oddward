@@ -8,10 +8,12 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -46,6 +48,10 @@ func main() {
 	}
 	// 2) Isolated ordinary-privilege MyGo login UI / welcome banner (--cnlogin-ui).
 	if handled, code := system.RunLoginUI(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+	// 3) Isolated ordinary-privilege Edge WebView2 in-game activity overlay (--cnweb-ui).
+	if handled, code := system.RunWebOverlay(os.Args[1:]); handled {
 		os.Exit(code)
 	}
 	background := flag.String("background", os.Getenv("ODDWARD_BACKGROUND"), "read-only local background video; never bundled")
@@ -184,14 +190,31 @@ func main() {
 		s.HomeAccountUse = func(_ context.Context, id string) error {
 			return accountStore.SetLast(id)
 		}
+		openExternal := func(raw string) {
+			valid, ok := validateExternalURL(raw)
+			if !ok {
+				return
+			}
+			go func() {
+				if err := mygo.Shell.OpenExternal(valid); err != nil {
+					// Never log the URL or shell error text: in-game event URLs may carry tokens.
+					log.Print("open external url failed")
+				}
+			}()
+		}
+		s.OpenURL = openExternal
 		loginUIExe, loginUIArgs := resolveLoginUI(executable, *loginUI)
+		webUIExe, webUIArgs := resolveWebUI(executable)
 		s.ManagedBackend = system.NativeManagedBackend{
 			Downloads:       downloads,
 			LoginUI:         loginUIExe,
 			LoginUIArgs:     loginUIArgs,
+			WebUI:           webUIExe,
+			WebUIArgs:       webUIArgs,
 			Accounts:        accountStore,
 			HTTPClient:      &http.Client{Transport: network},
 			LauncherVersion: buildinfo.Version,
+			OpenURL:         openExternal,
 		}
 		s.ManagedStore = system.NativeSettingsStore{Store: store}
 		s.InitialManagedRoot = *gameRoot
@@ -466,4 +489,29 @@ func nativeDataPaths(override string) (settings, cache string, err error) {
 		return "", "", err
 	}
 	return filepath.Join(config, "Oddward", "launcher-v1.json"), filepath.Join(local, "Oddward", "components"), nil
+}
+
+func validateExternalURL(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) == 0 || len(s) > 8192 || !utf8.ValidString(s) {
+		return "", false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7F {
+			return "", false
+		}
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Opaque != "" || u.User != nil {
+		return "", false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+	default:
+		return "", false
+	}
+	if u.Hostname() == "" {
+		return "", false
+	}
+	return s, true
 }

@@ -175,6 +175,16 @@ func TestSetChildStripsTopLevelDecorationsAndVerifyReadback(t *testing.T) {
 	if err := SetChild(child, parent, Rect{W: 200, H: 150}); err == nil {
 		t.Fatal("SetChild succeeded twice on already-child window")
 	}
+
+	if !DetachChild(child) {
+		t.Fatal("DetachChild failed on same-process child window")
+	}
+	if Visible(child) || HasChildStyle(child) || Parent(child) != 0 {
+		t.Fatalf("after DetachChild: visible=%v childStyle=%v parent=%#x", Visible(child), HasChildStyle(child), Parent(child))
+	}
+	if r, err := RectOf(child); err != nil || r.W != 0 || r.H != 0 {
+		t.Fatalf("after DetachChild: rect=%+v err=%v, want 0x0", r, err)
+	}
 }
 
 func TestMakeBannerStyleSetsNonActivatingClickThrough(t *testing.T) {

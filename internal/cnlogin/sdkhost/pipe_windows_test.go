@@ -280,6 +280,201 @@ func TestPipeRejectsOversizedMessageAndReportsFailure(t *testing.T) {
 	}
 }
 
+func openWebViewRequest(pid uint32, rawURL, id string) []byte {
+	b := fixtureFrame(cnproto.OpOpenWebView, cnproto.OpenWebViewSize)
+	copy(b[0x000C:0x200C], rawURL)
+	copy(b[0x300C:0x304C], id)
+	for i := 12; i < len(b); i++ {
+		b[i] ^= byte(pid)
+	}
+	return b
+}
+
+func openURLRequest(pid uint32, rawURL string) []byte {
+	b := fixtureFrame(cnproto.OpOpenURL, cnproto.OpenURLSize)
+	b[0x0C] = 1
+	copy(b[0x0E:0x280E], rawURL)
+	for i := 12; i < len(b); i++ {
+		b[i] ^= byte(pid)
+	}
+	return b
+}
+
+func openDlgRequest(pid uint32, dlgType uint32) []byte {
+	b := fixtureFrame(cnproto.OpOpenDlg, cnproto.OpenDlgSize)
+	binary.LittleEndian.PutUint32(b[0x0C:], dlgType)
+	for i := 12; i < len(b); i++ {
+		b[i] ^= byte(pid)
+	}
+	return b
+}
+
+func pipeResizeRequest(newSize uint32) []byte {
+	b := fixtureFrame(cnproto.OpPipeResize, cnproto.PipeResizeSize)
+	binary.LittleEndian.PutUint32(b[0x0C:], newSize)
+	return b
+}
+
+func gamesUserInfoRequest(pid uint32, bodyJSON string) []byte {
+	b := fixtureFrame(cnproto.OpSetGamesUserInfo, cnproto.SetGamesUserInfoSize)
+	copy(b[cnproto.HeaderSize:], bodyJSON)
+	for i := 12; i < len(b); i++ {
+		b[i] ^= byte(pid)
+	}
+	return b
+}
+
+func activitySetupRequest(pid uint32, bodyJSON string) []byte {
+	frameLen := len(bodyJSON) + 0x11
+	b := fixtureFrame(cnproto.OpSetUpEx, frameLen)
+	binary.LittleEndian.PutUint32(b[cnproto.HeaderSize:], uint32(len(bodyJSON)))
+	copy(b[cnproto.HeaderSize+4:], bodyJSON)
+	for i := 12; i < len(b); i++ {
+		b[i] ^= byte(pid)
+	}
+	return b
+}
+
+func webViewControlRequest(pid uint32, id string, action int32, method, params string, seq uint32) []byte {
+	b := fixtureFrame(cnproto.OpWebViewControl, cnproto.WebViewControlSize)
+	copy(b[0x000C:0x004C], id)
+	binary.LittleEndian.PutUint32(b[0x004C:], uint32(action))
+	copy(b[0x0050:0x0450], method)
+	copy(b[0x0450:0x0C50], params)
+	binary.LittleEndian.PutUint32(b[0x0C50:], seq)
+	for i := 12; i < len(b); i++ {
+		b[i] ^= byte(pid)
+	}
+	return b
+}
+
+func jsResponseRequest(pid uint32, callbackID uint32, id, handler, data string) []byte {
+	bodyLen := len(data) + 0xC9
+	frameLen := bodyLen + 0x11
+	b := fixtureFrame(cnproto.OpSendResponseToJS, frameLen)
+	binary.LittleEndian.PutUint32(b[0x0C:], uint32(bodyLen))
+	binary.LittleEndian.PutUint32(b[0x10:], callbackID)
+	copy(b[0x14:0x54], id)
+	copy(b[0x54:0xD4], handler)
+	copy(b[0xD4:], data)
+	for i := 12; i < len(b); i++ {
+		b[i] ^= byte(pid)
+	}
+	return b
+}
+
+func TestWebEventOpsResizeAndLifecycleCallbacks(t *testing.T) {
+	h := testHost(t)
+	client := startHelper(t)
+	if err := h.BindGame(client.identity.PID, client.identity.Creation); err != nil {
+		t.Fatal(err)
+	}
+	client.ok(helperCommand{Action: "connect", Pipe: h.PipeName()})
+	client.ok(helperCommand{Action: "write", Data: envRequest(client.identity.PID)})
+	client.ok(helperCommand{Action: "read"})
+	client.ok(helperCommand{Action: "write", Data: registerRequest(client.identity.PID, client.identity.Window)})
+	awaitEvent(t, h, EventRegistration).Registration.Zero()
+
+	// 1) op 0x73 games user info & op 0xA5 activity setup.
+	client.ok(helperCommand{Action: "write", Data: gamesUserInfoRequest(client.identity.PID, `{"roleId":"r1","serverId":"s1"}`)})
+	evUser := awaitEvent(t, h, EventGamesUserInfo)
+	if string(evUser.Payload) != `{"roleId":"r1","serverId":"s1"}` {
+		t.Fatalf("user info payload = %q", evUser.Payload)
+	}
+	evUser.Zero()
+
+	client.ok(helperCommand{Action: "write", Data: activitySetupRequest(client.identity.PID, `{"sdkVersion":"5.159.0"}`)})
+	evSetup := awaitEvent(t, h, EventActivitySetup)
+	if string(evSetup.Payload) != `{"sdkVersion":"5.159.0"}` {
+		t.Fatalf("activity setup payload = %q", evSetup.Payload)
+	}
+	evSetup.Zero()
+
+	// 2) op 0x77 webview URL -> EventOpenURL + op 0x90/0x8D/0x8F/0x91 callbacks via WM_COPYDATA.
+	const eventURL = "https://act.example.com/event?ticket=synthetic"
+	client.ok(helperCommand{Action: "write", Data: openWebViewRequest(client.identity.PID, eventURL, "uniwebviewid_1")})
+	ev := awaitEvent(t, h, EventOpenURL)
+	if string(ev.OpenURL.URL) != eventURL || ev.OpenURL.Identifier != "uniwebviewid_1" || !ev.OpenURL.WebView {
+		t.Fatalf("unexpected webview event: url=%q id=%q webview=%v", ev.OpenURL.URL, ev.OpenURL.Identifier, ev.OpenURL.WebView)
+	}
+	ev.Zero()
+
+	if err := h.SendWebViewOpened(context.Background(), "uniwebviewid_1"); err != nil {
+		t.Fatalf("SendWebViewOpened: %v", err)
+	}
+	if err := h.SendJSCallGame(context.Background(), 5, "uniwebviewid_1", "finished-surveys", []byte(`{"id":"1"}`)); err != nil {
+		t.Fatalf("SendJSCallGame: %v", err)
+	}
+	if err := h.SendNativeToJSResp(context.Background(), 9, "uniwebviewid_1", "nativeToJs", []byte(`{"ok":true}`)); err != nil {
+		t.Fatalf("SendNativeToJSResp: %v", err)
+	}
+	if err := h.SendWebViewClosed(context.Background(), "uniwebviewid_1"); err != nil {
+		t.Fatalf("SendWebViewClosed: %v", err)
+	}
+	frames := client.ok(helperCommand{Action: "callbacks", Count: 4}).Frames
+	wantOps := []uint32{cnproto.OpWebViewOpened, cnproto.OpJSCallGame, cnproto.OpNativeToJSResp, cnproto.OpWebViewClosed}
+	for i, want := range wantOps {
+		if got := binary.LittleEndian.Uint32(frames[i][4:]); got != want {
+			t.Fatalf("callback[%d] op = %#x, want %#x", i, got, want)
+		}
+		for j := 12; j < len(frames[i]); j++ {
+			frames[i][j] ^= byte(os.Getpid())
+		}
+	}
+	if got := strings.TrimRight(string(frames[0][12:]), "\x00"); got != "uniwebviewid_1" {
+		t.Fatalf("opened id = %q", got)
+	}
+	if binary.LittleEndian.Uint32(frames[1][0x10:]) != 5 || strings.TrimRight(string(frames[1][0x54:0xD4]), "\x00") != "finished-surveys" || strings.TrimRight(string(frames[1][0xD4:]), "\x00") != `{"id":"1"}` {
+		t.Fatalf("js call game frame mismatch")
+	}
+	if binary.LittleEndian.Uint32(frames[2][0x10:]) != 9 || strings.TrimRight(string(frames[2][0xD4:]), "\x00") != `{"ok":true}` {
+		t.Fatalf("nativeToJs resp frame mismatch")
+	}
+	if got := strings.TrimRight(string(frames[3][12:]), "\x00"); got != "uniwebviewid_1" {
+		t.Fatalf("closed id = %q", got)
+	}
+
+	// 3) op 0x78 webview control & op 0x8E sendResponseToJs.
+	client.ok(helperCommand{Action: "write", Data: webViewControlRequest(client.identity.PID, "uniwebviewid_1", cnproto.WebActionNativeToJS, "refresh", `{"k":1}`, 12)})
+	evCtrl := awaitEvent(t, h, EventWebViewControl)
+	if evCtrl.WebControl.Identifier != "uniwebviewid_1" || evCtrl.WebControl.Action != cnproto.WebActionNativeToJS || evCtrl.WebControl.Method != "refresh" || string(evCtrl.WebControl.Params) != `{"k":1}` || evCtrl.WebControl.SeqID != 12 {
+		t.Fatalf("unexpected control event: %+v", evCtrl.WebControl)
+	}
+	evCtrl.Zero()
+
+	client.ok(helperCommand{Action: "write", Data: jsResponseRequest(client.identity.PID, 5, "uniwebviewid_1", "finished-surveys", `{"code":0}`)})
+	evResp := awaitEvent(t, h, EventJSResponse)
+	if evResp.JSResponse.CallbackID != 5 || evResp.JSResponse.HandlerName != "finished-surveys" || string(evResp.JSResponse.Data) != `{"code":0}` {
+		t.Fatalf("unexpected js response event")
+	}
+	evResp.Zero()
+
+	// 4) Disallowed scheme is refused without breaking the pipe; subsequent ops succeed.
+	client.ok(helperCommand{Action: "write", Data: openWebViewRequest(client.identity.PID, "file:///C:/Windows/win.ini", "uniwebviewid_bad")})
+	client.ok(helperCommand{Action: "write", Data: openURLRequest(client.identity.PID, "https://games.example.com/open")})
+	ev2 := awaitEvent(t, h, EventOpenURL)
+	if string(ev2.OpenURL.URL) != "https://games.example.com/open" || ev2.OpenURL.WebView {
+		t.Fatalf("unexpected openURL event: url=%q webview=%v", ev2.OpenURL.URL, ev2.OpenURL.WebView)
+	}
+	ev2.Zero()
+
+	// 5) op 0x27 dlgType=5 opens compliance page with top bar.
+	client.ok(helperCommand{Action: "write", Data: openDlgRequest(client.identity.PID, cnproto.DlgComplianceWebView)})
+	ev3 := awaitEvent(t, h, EventOpenURL)
+	if string(ev3.OpenURL.URL) != cnproto.ComplianceProtocolURL || ev3.OpenURL.WebView || !ev3.OpenURL.ShowTopBar {
+		t.Fatalf("unexpected compliance event: url=%q webview=%v topbar=%v", ev3.OpenURL.URL, ev3.OpenURL.WebView, ev3.OpenURL.ShowTopBar)
+	}
+	ev3.Zero()
+
+	// 6) op 0x3EA expands pipe buffer so >64KiB frames do not drop the connection.
+	client.ok(helperCommand{Action: "write", Data: pipeResizeRequest(128 << 10)})
+	client.ok(helperCommand{Action: "write", Data: fixtureFrame(0x76, 70000)})
+	client.ok(helperCommand{Action: "write", Data: queryRequest(client.identity.PID, 1, 91)})
+	if q := awaitEvent(t, h, EventQuery).Query; q.Type != 1 || q.ContextID != 91 {
+		t.Fatalf("query after resized frame = %+v", q)
+	}
+}
+
 func TestSDKHostHelper(t *testing.T) {
 	if os.Getenv("ODDWARD_SDKHOST_HELPER") != "1" {
 		return

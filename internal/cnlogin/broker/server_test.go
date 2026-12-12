@@ -21,9 +21,13 @@ import (
 )
 
 type fakeHost struct {
-	events chan sdkhost.Event
-	closed atomic.Bool
-	send   func(context.Context, cnproto.LoginIdentity) error
+	events       chan sdkhost.Event
+	closed       atomic.Bool
+	send         func(context.Context, cnproto.LoginIdentity) error
+	webviewOpen  func(context.Context, string) error
+	webviewClose func(context.Context, string) error
+	jsCallGame   func(context.Context, uint32, string, string, []byte) error
+	nativeResp   func(context.Context, uint32, string, string, []byte) error
 }
 
 func (h *fakeHost) Events() <-chan sdkhost.Event { return h.events }
@@ -34,8 +38,32 @@ func (h *fakeHost) SendLogin(ctx context.Context, id cnproto.LoginIdentity) erro
 	return nil
 }
 func (h *fakeHost) Reply(context.Context, cnproto.PreLoginReply) error { return nil }
-func (h *fakeHost) CompleteLoginRequest()                              {}
-func (h *fakeHost) Close() error                                       { h.closed.Store(true); return nil }
+func (h *fakeHost) SendWebViewOpened(ctx context.Context, id string) error {
+	if h.webviewOpen != nil {
+		return h.webviewOpen(ctx, id)
+	}
+	return nil
+}
+func (h *fakeHost) SendWebViewClosed(ctx context.Context, id string) error {
+	if h.webviewClose != nil {
+		return h.webviewClose(ctx, id)
+	}
+	return nil
+}
+func (h *fakeHost) SendJSCallGame(ctx context.Context, callbackID uint32, id, handler string, data []byte) error {
+	if h.jsCallGame != nil {
+		return h.jsCallGame(ctx, callbackID, id, handler, data)
+	}
+	return nil
+}
+func (h *fakeHost) SendNativeToJSResp(ctx context.Context, seqID uint32, id, handler string, data []byte) error {
+	if h.nativeResp != nil {
+		return h.nativeResp(ctx, seqID, id, handler, data)
+	}
+	return nil
+}
+func (h *fakeHost) CompleteLoginRequest() {}
+func (h *fakeHost) Close() error          { h.closed.Store(true); return nil }
 
 type fakeGame struct {
 	exit     chan uint32
@@ -379,5 +407,140 @@ func TestServerDisconnectKeepsHostUntilRealGameExit(t *testing.T) {
 	}
 	if !host.closed.Load() || !game.closed.Load() {
 		t.Fatal("resources leaked after real exit")
+	}
+}
+
+func TestBrokerForwardsOpenURLAndWebViewBridge(t *testing.T) {
+	openedIDs := make(chan string, 2)
+	closedIDs := make(chan string, 2)
+	jsCalls := make(chan string, 2)
+	nativeResps := make(chan string, 2)
+	host := &fakeHost{
+		events: make(chan sdkhost.Event, 8),
+		webviewOpen: func(_ context.Context, id string) error {
+			openedIDs <- id
+			return nil
+		},
+		webviewClose: func(_ context.Context, id string) error {
+			closedIDs <- id
+			return nil
+		},
+		jsCallGame: func(_ context.Context, cbID uint32, id, handler string, data []byte) error {
+			jsCalls <- fmt.Sprintf("%d:%s:%s:%s", cbID, id, handler, string(data))
+			return nil
+		},
+		nativeResp: func(_ context.Context, seqID uint32, id, handler string, data []byte) error {
+			nativeResps <- fmt.Sprintf("%d:%s:%s:%s", seqID, id, handler, string(data))
+			return nil
+		},
+	}
+	c, game, done := fakeSession(t, host, nil)
+
+	const eventURL = "https://act.example.com/event?ticket=synthetic-secret"
+	host.events <- sdkhost.Event{
+		Kind: sdkhost.EventOpenURL,
+		OpenURL: cnproto.OpenURLRequest{
+			URL:                 []byte(eventURL),
+			ExtraJSON:           []byte(`{"percent":0.8}`),
+			TypeJSON:            []byte(`{"type":"surveys"}`),
+			Identifier:          "uniwebviewid_1",
+			WebView:             true,
+			ShowTopBar:          true,
+			OpenInSystemBrowser: false,
+		},
+	}
+	host.events <- sdkhost.Event{
+		Kind:    sdkhost.EventGamesUserInfo,
+		Payload: []byte(`{"roleId":"secret-role"}`),
+	}
+	host.events <- sdkhost.Event{
+		Kind:    sdkhost.EventActivitySetup,
+		Payload: []byte(`{"sdkVersion":"5.159.0"}`),
+	}
+	host.events <- sdkhost.Event{
+		Kind: sdkhost.EventWebViewControl,
+		WebControl: cnproto.WebViewControl{
+			Identifier: "uniwebviewid_1",
+			Action:     cnproto.WebActionNativeToJS,
+			Method:     "refresh",
+			Params:     []byte(`{"x":1}`),
+			SeqID:      7,
+		},
+	}
+	host.events <- sdkhost.Event{
+		Kind: sdkhost.EventJSResponse,
+		JSResponse: cnproto.JSResponse{
+			CallbackID:  5,
+			Identifier:  "uniwebviewid_1",
+			HandlerName: "finished-surveys",
+			Data:        []byte(`{"code":0}`),
+		},
+	}
+
+	ev1 := <-c.Events()
+	if ev1.Kind != sdkhost.EventOpenURL || string(ev1.OpenURL.URL) != eventURL || string(ev1.OpenURL.ExtraJSON) != `{"percent":0.8}` || string(ev1.OpenURL.TypeJSON) != `{"type":"surveys"}` || !ev1.OpenURL.ShowTopBar {
+		t.Fatalf("openurl mismatch: %+v", ev1)
+	}
+	if formatted := fmt.Sprintf("%+v", ev1); strings.Contains(formatted, "synthetic-secret") {
+		t.Fatalf("broker Event leaked URL: %s", formatted)
+	}
+	ev1.Zero()
+
+	ev2 := <-c.Events()
+	if ev2.Kind != sdkhost.EventGamesUserInfo || string(ev2.Payload) != `{"roleId":"secret-role"}` {
+		t.Fatalf("gamesuserinfo mismatch")
+	}
+	if strings.Contains(fmt.Sprintf("%+v", ev2), "secret-role") {
+		t.Fatalf("broker Event leaked gamesuserinfo")
+	}
+	ev2.Zero()
+
+	ev3 := <-c.Events()
+	if ev3.Kind != sdkhost.EventActivitySetup || string(ev3.Payload) != `{"sdkVersion":"5.159.0"}` {
+		t.Fatalf("activitysetup mismatch")
+	}
+	ev3.Zero()
+
+	ev4 := <-c.Events()
+	if ev4.Kind != sdkhost.EventWebViewControl || ev4.WebControl.Action != cnproto.WebActionNativeToJS || ev4.WebControl.Method != "refresh" || string(ev4.WebControl.Params) != `{"x":1}` || ev4.WebControl.SeqID != 7 {
+		t.Fatalf("webcontrol mismatch")
+	}
+	ev4.Zero()
+
+	ev5 := <-c.Events()
+	if ev5.Kind != sdkhost.EventJSResponse || ev5.JSResponse.CallbackID != 5 || ev5.JSResponse.HandlerName != "finished-surveys" || string(ev5.JSResponse.Data) != `{"code":0}` {
+		t.Fatalf("jsresponse mismatch")
+	}
+	ev5.Zero()
+
+	if err := c.SendWebViewOpened(testContext(t), "uniwebviewid_1"); err != nil {
+		t.Fatalf("SendWebViewOpened: %v", err)
+	}
+	if err := c.SendJSCallGame(testContext(t), 5, "uniwebviewid_1", "finished-surveys", []byte(`{"done":true}`)); err != nil {
+		t.Fatalf("SendJSCallGame: %v", err)
+	}
+	if err := c.SendNativeToJSResp(testContext(t), 7, "uniwebviewid_1", "nativeToJs", []byte(`{"ok":true}`)); err != nil {
+		t.Fatalf("SendNativeToJSResp: %v", err)
+	}
+	if err := c.SendWebViewClosed(testContext(t), "uniwebviewid_1"); err != nil {
+		t.Fatalf("SendWebViewClosed: %v", err)
+	}
+
+	if got := <-openedIDs; got != "uniwebviewid_1" {
+		t.Fatalf("opened id = %q", got)
+	}
+	if got := <-jsCalls; got != `5:uniwebviewid_1:finished-surveys:{"done":true}` {
+		t.Fatalf("js call = %q", got)
+	}
+	if got := <-nativeResps; got != `7:uniwebviewid_1:nativeToJs:{"ok":true}` {
+		t.Fatalf("native resp = %q", got)
+	}
+	if got := <-closedIDs; got != "uniwebviewid_1" {
+		t.Fatalf("closed id = %q", got)
+	}
+
+	game.exit <- 0
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

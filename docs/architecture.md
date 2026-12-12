@@ -19,7 +19,7 @@ cmd/launcher
 
 | 目录 | 职责 |
 |---|---|
-| `cmd/launcher` | 命令行、素材、依赖注入、主窗口与隔离登录界面角色（`--cnlogin-ui`） |
+| `cmd/launcher` | 命令行、素材、依赖注入、主窗口、隔离登录界面角色（`--cnlogin-ui`）与隔离游戏内活动叠加层角色（`--cnweb-ui`） |
 | `cmd/stub` | 安装版按版本启动与回退 |
 | `internal/branding` | 原创图标的 SVG、PNG、ICO 源资源及 Go 嵌入数据 |
 | `internal/launcher/state` | Model、Event、Reduce、Present，以及抽卡页、签到页、游戏数据页与海特洛相册规则 |
@@ -29,6 +29,8 @@ cmd/launcher
 | `internal/cnlogin` | 国服登录、加密账号库、游戏启动及 SDK 会话 |
 | `internal/cnlogin/loginui/state` | 登录窗口与欢迎横幅的纯状态机（表单、校验、倒计时保留、键盘与重建恢复） |
 | `internal/cnlogin/loginui/native` | 纯 Go + MyGo Native UI 登录窗口与欢迎横幅独立助手进程实现（`--cnlogin-ui`） |
+| `internal/cnlogin/weboverlay` | 与隔离游戏内活动叠加层助手（`--cnweb-ui`）的有界帧协议、布局尺寸规则与来源校验 |
+| `internal/cnlogin/weboverlay/native` | 基于 MyGo 内置 Windows Edge WebView2 的普通权限隔离活动叠加层进程与 `WebViewJavascriptBridge` 桥接 |
 | `internal/checkin` | 逐日签到记录、自动开关及跨进程互斥 |
 | `internal/overlaywin` | Windows 窗口与进程身份适配：PID＋创建时间校验、WinEvent 监听、DPI 上下文与 HWND 绑定 |
 | `internal/game`、`gamelocate` | 只读安装检查与用户所选目录规范化 |
@@ -66,12 +68,15 @@ cmd/launcher
 - `accounts`：DPAPI、私有目录权限及账号保存事务。
 - `loginui`：与独立登录 UI 助手（`oddward.exe --cnlogin-ui`）的有界帧通信。
 - `loginui/state` 与 `loginui/native`：纯 Go + MyGo Native UI 登录窗口与欢迎横幅状态机、DirectComposition 渲染及 Win32 窗口生命周期控制。
+- `weboverlay` 与 `weboverlay/native`：基于 MyGo 内置 Windows Edge WebView2 的隔离普通权限游戏内网页活动叠加层助手（`oddward.exe --cnweb-ui`），不引入任何新增第三方依赖。
 
-主 UI、登录 UI 助手（`--cnlogin-ui`）、账号库和 HTTP 登录均为普通权限。`--cnlogin-ui` 在 `cmd/launcher` 最早阶段分流，拒绝多余参数及非管道标准流，不打开数据库、账号库或主界面。受限宿主只持有游戏与 SDK 会话，不接受任意命令、账号文件或任意进程操作。窗口嵌入仅作用于本次会话的登录窗口和欢迎横幅，核对进程身份、窗口、隐藏状态与 DPI 后才完成绑定，并将 MyGo 无边框顶层装饰位（`WS_CAPTION|WS_SYSMENU|...`）随 `WS_POPUP` 一并清除；助手等待精确 `window_bound` 确认及原生关系检查后才显示。
+主 UI、登录 UI 助手（`--cnlogin-ui`）、游戏内活动叠加层助手（`--cnweb-ui`）、账号库和 HTTP 登录均为普通权限。`--cnlogin-ui` 与 `--cnweb-ui` 均在 `cmd/launcher` 最早阶段分流，拒绝多余参数及非管道标准流，不打开数据库、账号库或主界面。受限宿主只持有游戏与 SDK 会话，不接受任意命令、账号文件或任意进程操作。窗口嵌入仅作用于本次会话的登录窗口、欢迎横幅与活动叠加层，核对进程身份、窗口、隐藏状态与 DPI 后才完成绑定，并将 MyGo 无边框顶层装饰位（`WS_CAPTION|WS_SYSMENU|...`）随 `WS_POPUP` 一并清除；助手等待精确 `window_bound` 确认及原生关系检查后才显示。
 
 登录层优先使用原生子窗口（MyGo `v1.0.0-beta.10` 已包含 PR #2248 上游 uncloak 修复，无需应用侧 uncloak workaround），移动由 Windows 随父窗口处理，缩放由 WinEvent 钩子与低频兜底同步。DPI 不匹配时由受限宿主自动回退为从属窗口。游戏主 HWND 销毁或切换时，助手记录已销毁父窗口避免竞态回绑，仅在内存中保留未提交表单、光标选区与滚动位置并在新游戏窗口出现后重建。
 
 登录窗口同时支持短信验证码（配置项 `92`）与密码登录（手机号密码对应 `92`，老虎账号/邮箱密码对应 `0`，走 `POST /openApi/secureLogin`，凭据字段按渠道密钥后半段做 AES-128-ECB 加密）。密码仅在内存中使用并在提交后立即清空，绝不写入日志或账号库；保存账号时只保存脱敏标签与加密后的渠道会话凭据。遇到风控、实名、人脸验证或要求改用短信登录的响应时立即停止并提示用户使用短信登录或官方启动器。短信冷却以客户端为唯一状态源：有效请求开始即消费 60 秒，错误不返还，切页、切标签或重开不重置。界面刷新保留输入和选择状态。
+
+游戏内网页活动、问卷、客服与合规协议请求（`op 0x77`、`op 0x10`、`op 0x27` 对话框 `5`，配合 `op 0x73` 角色上下文、`op 0xA5` 活动 SDK 初始化配置、`op 0x78` 窗口控制/`nativeToJs`、`op 0x8D`/`0x8E`/`0x8F` JS 双向回调、`op 0x90`/`0x91` 生命周期以及 `op 0x3EA` 管道读缓冲扩容，上限 4 MiB）由 `sdkhost` 解析并校验 `http`/`https` 链接后经 `broker` 转发回普通权限主进程。主进程按需拉起隔离的普通权限 `--cnweb-ui` 助手（复用 MyGo 内置 Windows Edge WebView2 控制器与无痕内存会话 `NewEphemeralSession`，经同一 `embed_overlay`/`bind_overlay` 通道挂载到游戏窗口上方，并按官方 `extraJson`/`typeJson`/`barStyle` 规则自动选择全客户区透明无边框视图或原生 MyGo 遮罩容器：暗色遮罩背景、居中卡片、35 px 顶栏含后退/前进/刷新/居中标题/外链/关闭、900 ms 延迟加载环及「加载失败~ / 重试 / 关闭页面」错误页，WebView2 子窗口直接贴合顶栏下方渲染且不向网页 DOM 注入工具条；问卷链接自动补齐 `uid`/`roleid`/`serverid` 与 `roleSign` 签名，客服页自动补齐鉴权参数）；助手通过 `mygo.Intercept` 仅放行单个 `WmBridge.Call` 入口（拦截全部 `mygo:window.*` 与非预期调用），禁用 DevTools、下载与设备权限，仅向初始活动同源或官方 HTTPS 域（`laohu.com` / `laohu.cn` / `wanmei.com` / `pwrd.com` / `perfectworld.com` / `wmupd.com` / `173.com`）暴露完整官方字段集的 `getDeviceInfo`/`getUserMes`（含 `serviceId`/`osType:"4"`/嵌套 `extendMap`）、本地 `custom.getLoginData` 与 `op 0x8D`/`0x8F` 双向桥接。若本机未安装 WebView2 Runtime、请求带真值 `deeplink` 或需外链打开（`safariOpen`/`OuterOpen`/`target="_blank"`），自动回退由普通权限主进程调用 `mygo.Shell.OpenExternal` 交系统默认浏览器打开并按序回发 `op 0x90`/`0x91` 解除 SDK 防重入锁。受限高权限宿主绝不直接打开浏览器，URL 与角色/会话 JSON 在内存使用后清零、退出登录即销毁无痕会话且绝不进日志。无 URL 的 `op 0x76`/`op 0x8A` 活动列表查表签名位于官方加壳二进制内部，继续按边界保持不支持。
 
 主页选定的账号就是本次登录使用的账号。SDK 请求登录时，若公告已确认且已保存账号，会话直接用最近使用的账号完成校验、准入和身份投递，不再打开登录窗口；凭据失效、服务拒绝或需要官方环境时回退到账号列表窗口并显示原因，由用户决定下一步。首次公告确认后仍停留在账号列表，等用户自己点「登录」。
 

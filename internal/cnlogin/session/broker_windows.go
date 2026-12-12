@@ -19,6 +19,10 @@ type brokerHost interface {
 	Events() <-chan broker.Event
 	SendLogin(context.Context, cnproto.LoginIdentity) error
 	Reply(context.Context, cnproto.PreLoginReply) error
+	SendWebViewOpened(context.Context, string) error
+	SendWebViewClosed(context.Context, string) error
+	SendJSCallGame(context.Context, uint32, string, string, []byte) error
+	SendNativeToJSResp(context.Context, uint32, string, string, []byte) error
 	BindOverlay(context.Context, process.Identity, uintptr, uintptr) error
 	EmbedOverlay(context.Context, process.Identity, uintptr, uintptr) error
 	CompleteLoginRequest()
@@ -42,9 +46,31 @@ func (h *remoteHost) forward() {
 	defer close(h.events)
 	for event := range h.client.Events() {
 		out := HostEvent{Kind: hostKind(event.Kind), Query: event.Query, Err: event.Err}
-		if event.Kind == sdkhost.EventRegistration {
+		switch event.Kind {
+		case sdkhost.EventRegistration:
 			out.Key = laohu.NewDerivedAppKey(event.ConfigKey, event.PreLoginKey)
 			out.ConfigKey = event.ConfigKey
+		case sdkhost.EventOpenURL:
+			out.OpenURL = cloneOpenURLRequest(event.OpenURL)
+		case sdkhost.EventGamesUserInfo, sdkhost.EventActivitySetup:
+			if len(event.Payload) > 0 {
+				out.Payload = append([]byte(nil), event.Payload...)
+			}
+		case sdkhost.EventWebViewControl:
+			out.WebControl = cnproto.WebViewControl{
+				Identifier: event.WebControl.Identifier,
+				Action:     event.WebControl.Action,
+				Method:     event.WebControl.Method,
+				Params:     append([]byte(nil), event.WebControl.Params...),
+				SeqID:      event.WebControl.SeqID,
+			}
+		case sdkhost.EventJSResponse:
+			out.JSResponse = cnproto.JSResponse{
+				CallbackID:  event.JSResponse.CallbackID,
+				Identifier:  event.JSResponse.Identifier,
+				HandlerName: event.JSResponse.HandlerName,
+				Data:        append([]byte(nil), event.JSResponse.Data...),
+			}
 		}
 		event.Zero()
 		select {
@@ -52,6 +78,10 @@ func (h *remoteHost) forward() {
 		case <-h.done:
 			out.Key.Zero()
 			clear(out.ConfigKey[:])
+			out.OpenURL.Zero()
+			clear(out.Payload)
+			out.WebControl.Zero()
+			out.JSResponse.Zero()
 			return
 		}
 	}
@@ -72,6 +102,18 @@ func (h *remoteHost) SendLogin(ctx context.Context, id cnproto.LoginIdentity) er
 }
 func (h *remoteHost) Reply(ctx context.Context, r cnproto.PreLoginReply) error {
 	return h.client.Reply(ctx, r)
+}
+func (h *remoteHost) SendWebViewOpened(ctx context.Context, identifier string) error {
+	return h.client.SendWebViewOpened(ctx, identifier)
+}
+func (h *remoteHost) SendWebViewClosed(ctx context.Context, identifier string) error {
+	return h.client.SendWebViewClosed(ctx, identifier)
+}
+func (h *remoteHost) SendJSCallGame(ctx context.Context, callbackID uint32, identifier, handlerName string, data []byte) error {
+	return h.client.SendJSCallGame(ctx, callbackID, identifier, handlerName, data)
+}
+func (h *remoteHost) SendNativeToJSResp(ctx context.Context, seqID uint32, identifier, handlerName string, data []byte) error {
+	return h.client.SendNativeToJSResp(ctx, seqID, identifier, handlerName, data)
 }
 func (h *remoteHost) BindOverlay(ctx context.Context, ui process.Identity, window, gameWindow uintptr) error {
 	return h.client.BindOverlay(ctx, ui, window, gameWindow)

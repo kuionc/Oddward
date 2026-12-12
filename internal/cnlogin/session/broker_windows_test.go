@@ -43,6 +43,14 @@ func (f *fakeBrokerHost) SendLogin(ctx context.Context, id cnproto.LoginIdentity
 	}
 }
 func (f *fakeBrokerHost) Reply(context.Context, cnproto.PreLoginReply) error { return nil }
+func (f *fakeBrokerHost) SendWebViewOpened(context.Context, string) error    { return nil }
+func (f *fakeBrokerHost) SendWebViewClosed(context.Context, string) error    { return nil }
+func (f *fakeBrokerHost) SendJSCallGame(context.Context, uint32, string, string, []byte) error {
+	return nil
+}
+func (f *fakeBrokerHost) SendNativeToJSResp(context.Context, uint32, string, string, []byte) error {
+	return nil
+}
 func (f *fakeBrokerHost) BindOverlay(ctx context.Context, ui process.Identity, window, gameWindow uintptr) error {
 	return f.bind(ctx, ui, window, gameWindow)
 }

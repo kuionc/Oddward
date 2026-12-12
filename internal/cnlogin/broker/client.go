@@ -24,20 +24,33 @@ import (
 // commit account credentials, or manufacture game exit from this error.
 var ErrUnobserved = errors.New("cnlogin/broker: operation result unobserved")
 
-// Event carries decoded SDK metadata, never a raw SDK frame. Registration keys
-// and query values are sensitive and are omitted from all formatted output.
+// Event carries decoded SDK metadata, never a raw SDK frame. Registration keys,
+// query values and web URLs are sensitive and are omitted from all formatted output.
 type Event struct {
 	Kind        sdkhost.EventKind
 	ConfigKey   [16]byte
 	PreLoginKey [16]byte
 	Query       cnproto.Query
+	OpenURL     cnproto.OpenURLRequest
+	Payload     []byte
+	WebControl  cnproto.WebViewControl
+	JSResponse  cnproto.JSResponse
 	Err         error
 }
 
 func (e Event) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, "broker event{redacted}") }
 
 // Zero releases sensitive event values after the consumer has copied them.
-func (e *Event) Zero() { clear(e.ConfigKey[:]); clear(e.PreLoginKey[:]); e.Query = cnproto.Query{} }
+func (e *Event) Zero() {
+	clear(e.ConfigKey[:])
+	clear(e.PreLoginKey[:])
+	e.Query = cnproto.Query{}
+	e.OpenURL.Zero()
+	clear(e.Payload)
+	e.Payload = nil
+	e.WebControl.Zero()
+	e.JSResponse.Zero()
+}
 
 type pendingCall struct {
 	id    uint64
@@ -122,6 +135,34 @@ func (c *Client) CompleteLoginRequest() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = c.call(ctx, "completelogin", struct{}{})
+}
+func (c *Client) SendWebViewOpened(ctx context.Context, identifier string) error {
+	p := webviewEventPayload{Identifier: identifier}
+	if !p.valid() {
+		return errProtocol
+	}
+	return c.call(ctx, "webviewopened", p)
+}
+func (c *Client) SendWebViewClosed(ctx context.Context, identifier string) error {
+	p := webviewEventPayload{Identifier: identifier}
+	if !p.valid() {
+		return errProtocol
+	}
+	return c.call(ctx, "webviewclosed", p)
+}
+func (c *Client) SendJSCallGame(ctx context.Context, callbackID uint32, identifier, handlerName string, data []byte) error {
+	p := jsBridgePayload{ID: callbackID, Identifier: identifier, HandlerName: handlerName, Data: data}
+	if !p.valid() {
+		return errProtocol
+	}
+	return c.call(ctx, "jscallgame", p)
+}
+func (c *Client) SendNativeToJSResp(ctx context.Context, seqID uint32, identifier, handlerName string, data []byte) error {
+	p := jsBridgePayload{ID: seqID, Identifier: identifier, HandlerName: handlerName, Data: data}
+	if !p.valid() {
+		return errProtocol
+	}
+	return c.call(ctx, "nativetojsresp", p)
 }
 func (c *Client) call(ctx context.Context, kind string, payload any) error {
 	if err := ctx.Err(); err != nil {
@@ -226,9 +267,11 @@ func (c *Client) readLoop() {
 	}
 }
 func (c *Client) emit(e Event) bool {
-	defer e.Zero()
 	select {
 	case c.events <- e:
+		// Value-copied arrays can be wiped locally; slice ownership moved to receiver.
+		clear(e.ConfigKey[:])
+		clear(e.PreLoginKey[:])
 		return true
 	default:
 		e.Zero()
@@ -293,7 +336,10 @@ func (c *Client) receive(f wireFrame) bool {
 		return false
 	}
 	var event Event
-	defer event.Zero()
+	defer func() {
+		clear(event.ConfigKey[:])
+		clear(event.PreLoginKey[:])
+	}()
 	switch f.Kind {
 	case "exited":
 		var v exitPayload
@@ -320,6 +366,90 @@ func (c *Client) receive(f wireFrame) bool {
 			return false
 		}
 		event = Event{Kind: sdkhost.EventQuery, Query: cnproto.Query{Type: p.Type, ContextID: p.ContextID}}
+	case "openurl":
+		var p openURLPayload
+		defer func() { p.zero() }()
+		if decode(f.Payload, &p) != nil || !p.valid() {
+			return false
+		}
+		var extraCopy, typeCopy []byte
+		if len(p.ExtraJSON) > 0 {
+			extraCopy = append([]byte(nil), p.ExtraJSON...)
+		}
+		if len(p.TypeJSON) > 0 {
+			typeCopy = append([]byte(nil), p.TypeJSON...)
+		}
+		event = Event{
+			Kind: sdkhost.EventOpenURL,
+			OpenURL: cnproto.OpenURLRequest{
+				URL:                 append([]byte(nil), p.URL...),
+				ExtraJSON:           extraCopy,
+				TypeJSON:            typeCopy,
+				Identifier:          p.Identifier,
+				WebView:             p.WebView,
+				ShowTopBar:          p.ShowTopBar,
+				OpenInSystemBrowser: p.OpenInSystemBrowser,
+			},
+		}
+	case "gamesuserinfo":
+		var p jsonDataPayload
+		defer func() { p.zero() }()
+		if decode(f.Payload, &p) != nil || !p.valid() {
+			return false
+		}
+		event = Event{
+			Kind:    sdkhost.EventGamesUserInfo,
+			Payload: append([]byte(nil), p.Data...),
+		}
+	case "activitysetup":
+		var p jsonDataPayload
+		defer func() { p.zero() }()
+		if decode(f.Payload, &p) != nil || !p.valid() {
+			return false
+		}
+		event = Event{
+			Kind:    sdkhost.EventActivitySetup,
+			Payload: append([]byte(nil), p.Data...),
+		}
+	case "webcontrol":
+		var p webControlPayload
+		defer func() { p.zero() }()
+		if decode(f.Payload, &p) != nil || !p.valid() {
+			return false
+		}
+		var paramsCopy []byte
+		if len(p.Params) > 0 {
+			paramsCopy = append([]byte(nil), p.Params...)
+		}
+		event = Event{
+			Kind: sdkhost.EventWebViewControl,
+			WebControl: cnproto.WebViewControl{
+				Identifier: p.Identifier,
+				Action:     p.Action,
+				Method:     p.Method,
+				Params:     paramsCopy,
+				SeqID:      p.SeqID,
+			},
+		}
+	case "jsresponse":
+		var p jsBridgePayload
+		defer func() { p.zero() }()
+		if decode(f.Payload, &p) != nil || !p.valid() {
+			return false
+		}
+		var dataCopy []byte
+		if len(p.Data) > 0 {
+			dataCopy = append([]byte(nil), p.Data...)
+		}
+		event = Event{
+			Kind: sdkhost.EventJSResponse,
+			JSResponse: cnproto.JSResponse{
+				CallbackID:  p.ID,
+				Identifier:  p.Identifier,
+				HandlerName: p.HandlerName,
+				Data:        dataCopy,
+			},
+		}
 	case "login", "logout":
 		if decode(f.Payload, &struct{}{}) != nil {
 			return false

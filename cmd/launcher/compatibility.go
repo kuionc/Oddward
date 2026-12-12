@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
+	"github.com/nerv-base/Oddward/internal/cnlogin/weboverlay"
 	"github.com/nerv-base/Oddward/internal/overlaywin"
 )
 
@@ -30,4 +31,13 @@ func resolveLoginUI(executable, override string) (string, []string) {
 		return absolute, nil
 	}
 	return override, nil
+}
+
+// resolveWebUI returns the running launcher image path and fixed role argument
+// for the isolated Edge WebView2 in-game web activity overlay helper.
+func resolveWebUI(executable string) (string, []string) {
+	if image, err := overlaywin.CurrentImagePath(); err == nil && image != "" {
+		return image, []string{weboverlay.Mode}
+	}
+	return executable, []string{weboverlay.Mode}
 }

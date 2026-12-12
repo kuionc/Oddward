@@ -60,6 +60,12 @@ type loginState struct {
 	welcome string
 	// banner is the helper process that shows the welcome banner above the game.
 	banner UI
+
+	// In-memory identity & game-reported JSON supplied to trusted in-game web
+	// activity pages via the isolated --cnweb-ui helper; wiped on logout/close.
+	webAuth      webAuthContext
+	userInfoJSON []byte
+	setupJSON    []byte
 }
 
 // registered decrypts the boot configuration and builds the login client once
@@ -526,17 +532,22 @@ func (s *Session) deleteAccount(event loginui.Event) {
 	s.applyModel()
 }
 
+type deliveryResult struct {
+	preLogin *laohu.PreLoginResult
+	webAuth  webAuthContext
+}
+
 // deliver runs the pre-login checks and only then hands the identity to the
 // game. An identity that admission blocked never reaches the game.
-func deliver(ctx context.Context, host Host, admission *laohu.Admission, client *laohu.Client, channel laohu.ChannelIdentity) (*laohu.PreLoginResult, error) {
+func deliver(ctx context.Context, host Host, admission *laohu.Admission, client *laohu.Client, channel laohu.ChannelIdentity) (deliveryResult, error) {
 	game, err := client.OneLogin(ctx, channel)
 	if err != nil {
-		return nil, err
+		return deliveryResult{}, err
 	}
 	defer game.Zero()
 	preLogin, err := admission.Admit(ctx, game)
 	if err != nil {
-		return nil, err
+		return deliveryResult{}, err
 	}
 	result := new(laohu.PreLoginResult)
 	*result = preLogin
@@ -549,9 +560,20 @@ func deliver(ctx context.Context, host Host, admission *laohu.Admission, client 
 	}
 	defer identity.Zero()
 	if err := host.SendLogin(ctx, identity); err != nil {
-		return nil, err
+		return deliveryResult{}, err
 	}
-	return result, nil
+	sessionID, _ := laohu.NewDeviceID()
+	return deliveryResult{
+		preLogin: result,
+		webAuth: webAuthContext{
+			uid:          string(game.UID),
+			token:        string(game.Token),
+			channelUID:   string(channel.UID),
+			channelToken: string(channel.Token),
+			deviceID:     client.DeviceID(),
+			sessionID:    sessionID,
+		},
+	}, nil
 }
 
 // failed reports err in the login window and enables the controls again.
@@ -567,9 +589,11 @@ func (s *Session) failed(err error) func() {
 // delivered runs after the game acknowledged SendLogin and any account commit
 // finished. Close the login window now; the game need not ask a pre-login query.
 // The banner then greets the account that just logged in.
-func (s *Session) delivered(result *laohu.PreLoginResult, saved bool, label string) func() {
+func (s *Session) delivered(result deliveryResult, saved bool, label string) func() {
 	return func() {
-		s.st.preLogin = result
+		s.st.preLogin = result.preLogin
+		s.st.webAuth = result.webAuth
+		s.syncWebContext()
 		s.st.delivered = true
 		if pending := s.st.pendingQuery; pending != nil {
 			query := *pending

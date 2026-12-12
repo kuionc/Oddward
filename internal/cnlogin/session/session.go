@@ -19,6 +19,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 	"github.com/nerv-base/Oddward/internal/cnlogin/sdkhost"
+	"github.com/nerv-base/Oddward/internal/cnlogin/weboverlay"
 	"github.com/nerv-base/Oddward/internal/process"
 )
 
@@ -50,6 +51,11 @@ type HostEventKind uint8
 const (
 	HostRegistered HostEventKind = iota + 1
 	HostQuery
+	HostOpenURL
+	HostGamesUserInfo
+	HostActivitySetup
+	HostWebViewControl
+	HostJSResponse
 	HostLoginRequested
 	HostLogout
 	HostFailure
@@ -65,6 +71,14 @@ type HostEvent struct {
 	ConfigKey [16]byte
 	// Query carries the game's pre-login query (HostQuery).
 	Query cnproto.Query
+	// OpenURL carries a validated in-game web event URL (HostOpenURL).
+	OpenURL cnproto.OpenURLRequest
+	// Payload carries JSON for HostGamesUserInfo (op 0x73) or HostActivitySetup (op 0xA5).
+	Payload []byte
+	// WebControl carries an op 0x78 webview control / nativeToJs command.
+	WebControl cnproto.WebViewControl
+	// JSResponse carries an op 0x8E sendResponseToJs reply from the game.
+	JSResponse cnproto.JSResponse
 	// Err reports a protocol failure (HostFailure).
 	Err error
 }
@@ -77,6 +91,10 @@ type Host interface {
 	Events() <-chan HostEvent
 	SendLogin(ctx context.Context, id cnproto.LoginIdentity) error
 	Reply(ctx context.Context, r cnproto.PreLoginReply) error
+	SendWebViewOpened(ctx context.Context, identifier string) error
+	SendWebViewClosed(ctx context.Context, identifier string) error
+	SendJSCallGame(ctx context.Context, callbackID uint32, identifier, handlerName string, data []byte) error
+	SendNativeToJSResp(ctx context.Context, seqID uint32, identifier, handlerName string, data []byte) error
 	CompleteLoginRequest()
 	Close() error
 }
@@ -108,6 +126,11 @@ type Config struct {
 	// LoginUIArgs holds optional fixed internal role arguments (for example
 	// []string{loginui.Mode} for the built-in MyGo login helper).
 	LoginUIArgs []string
+	// WebUI is the optional path of the isolated in-game web activity WebView2
+	// overlay helper executable. When empty, web events open in OpenURL.
+	WebUI string
+	// WebUIArgs holds fixed internal role arguments for WebUI (weboverlay.Mode).
+	WebUIArgs []string
 	// HostExecutable is the executable the game reports as its launcher. It
 	// defaults to the running process.
 	HostExecutable string
@@ -123,6 +146,9 @@ type Config struct {
 	// OSVersion is reported as the operating system. A Windows 10 default is
 	// used when empty.
 	OSVersion string
+	// OpenURL opens a validated http/https in-game web event URL in the system
+	// browser inside the ordinary-privilege launcher process.
+	OpenURL func(string)
 	// Now is the clock. It defaults to time.Now.
 	Now func() time.Time
 }
@@ -250,15 +276,24 @@ func (p *Plan) deps(host Host, game Game) deps {
 	}
 	client := p.cfg.HTTPClient
 	uiConfig := loginui.Config{Executable: p.cfg.LoginUI, Args: p.cfg.LoginUIArgs}
+	webConfig := weboverlay.Config{Executable: p.cfg.WebUI, Args: p.cfg.WebUIArgs}
 	if binder, ok := host.(interface {
 		BindOverlay(context.Context, process.Identity, uintptr, uintptr) error
 	}); ok {
 		uiConfig.BindWindow = binder.BindOverlay
+		webConfig.BindWindow = binder.BindOverlay
 	}
 	if binder, ok := host.(interface {
 		EmbedOverlay(context.Context, process.Identity, uintptr, uintptr) error
 	}); ok {
 		uiConfig.EmbedWindow = binder.EmbedOverlay
+		webConfig.EmbedWindow = binder.EmbedOverlay
+	}
+	var startWebUI func(ctx context.Context, initial weboverlay.ContextData) (WebUI, error)
+	if webConfig.Executable != "" {
+		startWebUI = func(ctx context.Context, initial weboverlay.ContextData) (WebUI, error) {
+			return weboverlay.Start(ctx, webConfig, initial)
+		}
 	}
 	return deps{
 		host:     host,
@@ -270,6 +305,7 @@ func (p *Plan) deps(host Host, game Game) deps {
 		welcome: func(ctx context.Context, model loginui.Model) (UI, error) {
 			return loginui.Start(ctx, uiConfig, model)
 		},
+		webUI: startWebUI,
 		loadConfig: func(ctx context.Context, key [16]byte) (laohu.Config, error) {
 			return loadBootConfig(ctx, p.cfg.Root, key)
 		},
@@ -291,7 +327,10 @@ func (p *Plan) deps(host Host, game Game) deps {
 			}
 			return c, nil
 		},
-		now: now,
+		openURL:    p.cfg.OpenURL,
+		appVersion: p.installedVersion(),
+		osVersion:  p.osVersion(),
+		now:        now,
 	}
 }
 
@@ -302,8 +341,12 @@ type deps struct {
 	accounts   Accounts
 	ui         func(ctx context.Context, model loginui.Model) (UI, error)
 	welcome    func(ctx context.Context, model loginui.Model) (UI, error)
+	webUI      func(ctx context.Context, initial weboverlay.ContextData) (WebUI, error)
 	loadConfig func(ctx context.Context, key [16]byte) (laohu.Config, error)
 	newClient  func(ctx context.Context, cfg laohu.Config, key laohu.AppKey, deviceID string) (*laohu.Client, error)
+	openURL    func(string)
+	appVersion string
+	osVersion  string
 	now        func() time.Time
 }
 
@@ -316,12 +359,18 @@ type Session struct {
 	loopDone chan struct{}
 
 	// completions carries state mutations from worker goroutines back to the
-	// loop goroutine, which owns st, ui and uiEvents.
+	// loop goroutine, which owns st, ui, uiEvents and webUI.
 	completions chan func()
 
-	st       loginState
-	ui       UI
-	uiEvents <-chan loginui.Event
+	st              loginState
+	ui              UI
+	uiEvents        <-chan loginui.Event
+	webUI           WebUI
+	webUIEvents     <-chan weboverlay.Event
+	webUnavailable  bool
+	pendingWebOpen  *cnproto.OpenURLRequest
+	activeWebID     string
+	activeWebIsView bool
 
 	closeOnce sync.Once
 	closeErr  error
@@ -372,8 +421,10 @@ func (s *Session) loop() {
 		select {
 		case <-s.ctx.Done():
 			s.closeUI()
-			// The banner is decoration; it must never outlive the session.
+			// The banner and web overlay belong to this session and never outlive it.
 			s.closeBanner()
+			s.closeWebUI()
+			s.clearPendingWeb()
 			// The login state belongs to this goroutine, so the HTTP client is
 			// released here rather than from Close on the caller's thread.
 			if s.st.client != nil {
@@ -381,6 +432,11 @@ func (s *Session) loop() {
 				s.st.client = nil
 			}
 			s.st.key.Zero()
+			s.st.webAuth.zero()
+			clear(s.st.userInfoJSON)
+			s.st.userInfoJSON = nil
+			clear(s.st.setupJSON)
+			s.st.setupJSON = nil
 			s.st.cfg = laohu.Config{}
 			return
 		case event, ok := <-hostEvents:
@@ -400,6 +456,12 @@ func (s *Session) loop() {
 				continue
 			}
 			s.handleUI(event)
+		case event, ok := <-s.webUIEvents:
+			if !ok {
+				s.handleWebUIExit()
+				continue
+			}
+			s.handleWebUI(event)
 		case apply := <-s.completions:
 			apply()
 		case <-smsTicker.C:
@@ -456,6 +518,16 @@ func (s *Session) handleHost(event HostEvent) {
 		s.loginRequested()
 	case HostQuery:
 		s.replyQuery(event.Query)
+	case HostOpenURL:
+		s.openWebURL(event.OpenURL)
+	case HostGamesUserInfo:
+		s.updateGamesUserInfo(event.Payload)
+	case HostActivitySetup:
+		s.updateActivitySetup(event.Payload)
+	case HostWebViewControl:
+		s.handleWebViewControl(event.WebControl)
+	case HostJSResponse:
+		s.handleJSResponse(event.JSResponse)
 	case HostLogout:
 		s.logout()
 	case HostFailure:
@@ -547,6 +619,13 @@ func (s *Session) replyQuery(query cnproto.Query) {
 func (s *Session) logout() {
 	s.closeUI()
 	s.closeBanner()
+	s.closeWebUI()
+	s.clearPendingWeb()
+	s.activeWebID = ""
+	s.activeWebIsView = false
+	s.st.webAuth.zero()
+	clear(s.st.userInfoJSON)
+	s.st.userInfoJSON = nil
 	if s.st.admission != nil {
 		s.st.admission.Reset()
 	}

@@ -97,7 +97,15 @@ func newHostAdapter(host *sdkhost.Host) *hostAdapter {
 func (a *hostAdapter) forward() {
 	defer close(a.events)
 	for event := range a.host.Events() {
-		out := HostEvent{Kind: hostKind(event.Kind), Query: event.Query, Err: event.Err}
+		out := HostEvent{
+			Kind:       hostKind(event.Kind),
+			Query:      event.Query,
+			OpenURL:    event.OpenURL,
+			Payload:    event.Payload,
+			WebControl: event.WebControl,
+			JSResponse: event.JSResponse,
+			Err:        event.Err,
+		}
 		if event.Registration != nil {
 			tail, err := event.Registration.AppKeyTail()
 			var preLogin [16]byte
@@ -115,6 +123,10 @@ func (a *hostAdapter) forward() {
 		select {
 		case a.events <- out:
 		case <-a.done:
+			out.OpenURL.Zero()
+			clear(out.Payload)
+			out.WebControl.Zero()
+			out.JSResponse.Zero()
 			return
 		}
 	}
@@ -126,6 +138,16 @@ func hostKind(kind sdkhost.EventKind) HostEventKind {
 		return HostRegistered
 	case sdkhost.EventQuery:
 		return HostQuery
+	case sdkhost.EventOpenURL:
+		return HostOpenURL
+	case sdkhost.EventGamesUserInfo:
+		return HostGamesUserInfo
+	case sdkhost.EventActivitySetup:
+		return HostActivitySetup
+	case sdkhost.EventWebViewControl:
+		return HostWebViewControl
+	case sdkhost.EventJSResponse:
+		return HostJSResponse
 	case sdkhost.EventLoginRequested:
 		return HostLoginRequested
 	case sdkhost.EventLogout:
@@ -149,6 +171,22 @@ func (a *hostAdapter) SendLogin(ctx context.Context, id cnproto.LoginIdentity) e
 
 func (a *hostAdapter) Reply(ctx context.Context, reply cnproto.PreLoginReply) error {
 	return a.host.Reply(ctx, reply)
+}
+
+func (a *hostAdapter) SendWebViewOpened(ctx context.Context, identifier string) error {
+	return a.host.SendWebViewOpened(ctx, identifier)
+}
+
+func (a *hostAdapter) SendWebViewClosed(ctx context.Context, identifier string) error {
+	return a.host.SendWebViewClosed(ctx, identifier)
+}
+
+func (a *hostAdapter) SendJSCallGame(ctx context.Context, callbackID uint32, identifier, handlerName string, data []byte) error {
+	return a.host.SendJSCallGame(ctx, callbackID, identifier, handlerName, data)
+}
+
+func (a *hostAdapter) SendNativeToJSResp(ctx context.Context, seqID uint32, identifier, handlerName string, data []byte) error {
+	return a.host.SendNativeToJSResp(ctx, seqID, identifier, handlerName, data)
 }
 
 func (a *hostAdapter) CompleteLoginRequest() { a.host.CompleteLoginRequest() }

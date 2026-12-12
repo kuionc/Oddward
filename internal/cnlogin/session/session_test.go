@@ -136,9 +136,13 @@ func (s *testService) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type fakeHost struct {
-	events  chan HostEvent
-	logins  chan cnproto.LoginIdentity
-	replies chan cnproto.PreLoginReply
+	events        chan HostEvent
+	logins        chan cnproto.LoginIdentity
+	replies       chan cnproto.PreLoginReply
+	webviewOpened chan string
+	webviewClosed chan string
+	jsCalls       chan string
+	nativeResps   chan string
 
 	mu        sync.Mutex
 	completed int
@@ -154,9 +158,13 @@ type fakeHost struct {
 
 func newFakeHost() *fakeHost {
 	return &fakeHost{
-		events:  make(chan HostEvent),
-		logins:  make(chan cnproto.LoginIdentity, 8),
-		replies: make(chan cnproto.PreLoginReply, 8),
+		events:        make(chan HostEvent),
+		logins:        make(chan cnproto.LoginIdentity, 8),
+		replies:       make(chan cnproto.PreLoginReply, 8),
+		webviewOpened: make(chan string, 8),
+		webviewClosed: make(chan string, 8),
+		jsCalls:       make(chan string, 8),
+		nativeResps:   make(chan string, 8),
 	}
 }
 
@@ -198,6 +206,26 @@ func copyIdentity(id cnproto.LoginIdentity) cnproto.LoginIdentity {
 
 func (h *fakeHost) Reply(ctx context.Context, reply cnproto.PreLoginReply) error {
 	h.replies <- reply
+	return nil
+}
+
+func (h *fakeHost) SendWebViewOpened(ctx context.Context, identifier string) error {
+	h.webviewOpened <- identifier
+	return nil
+}
+
+func (h *fakeHost) SendWebViewClosed(ctx context.Context, identifier string) error {
+	h.webviewClosed <- identifier
+	return nil
+}
+
+func (h *fakeHost) SendJSCallGame(ctx context.Context, callbackID uint32, identifier, handlerName string, data []byte) error {
+	h.jsCalls <- fmt.Sprintf("%d:%s:%s:%s", callbackID, identifier, handlerName, string(data))
+	return nil
+}
+
+func (h *fakeHost) SendNativeToJSResp(ctx context.Context, seqID uint32, identifier, handlerName string, data []byte) error {
+	h.nativeResps <- fmt.Sprintf("%d:%s:%s:%s", seqID, identifier, handlerName, string(data))
 	return nil
 }
 

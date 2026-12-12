@@ -27,11 +27,14 @@ var (
 	procIsIconic                 = user32.NewProc("IsIconic")
 	procSetWindowPos             = user32.NewProc("SetWindowPos")
 	procSetParent                = user32.NewProc("SetParent")
+	procShowWindow               = user32.NewProc("ShowWindow")
+	procRedrawWindow             = user32.NewProc("RedrawWindow")
 	procGetWindowThreadProcessID = user32.NewProc("GetWindowThreadProcessId")
 	procEnumWindows              = user32.NewProc("EnumWindows")
 	procEnumChildWindows         = user32.NewProc("EnumChildWindows")
 	procGetClassNameW            = user32.NewProc("GetClassNameW")
 	procGetWindowDpiAwareness    = user32.NewProc("GetWindowDpiAwarenessContext")
+	procGetDpiForWindow          = user32.NewProc("GetDpiForWindow")
 	procSetThreadDpiAwareness    = user32.NewProc("SetThreadDpiAwarenessContext")
 	procDpiContextsEqual         = user32.NewProc("AreDpiAwarenessContextsEqual")
 	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
@@ -39,6 +42,7 @@ var (
 	procSetLastError             = kernel32.NewProc("SetLastError")
 	dwmapi                       = windows.NewLazySystemDLL("dwmapi.dll")
 	procDwmGetWindowAttribute    = dwmapi.NewProc("DwmGetWindowAttribute")
+	procDwmFlush                 = dwmapi.NewProc("DwmFlush")
 )
 
 const (
@@ -69,6 +73,12 @@ const (
 	SWPNoActivate    = 0x0010
 	SWPNoOwnerZOrder = 0x0200
 	SWPFrameChanged  = 0x0020
+	SWPHideWindow    = 0x0080
+
+	swHide         = 0
+	rdwInvalidate  = 0x0001
+	rdwAllChildren = 0x0080
+	rdwFrame       = 0x0400
 
 	DWMWACloaked = 14
 
@@ -217,6 +227,71 @@ func SetPos(hwnd uintptr, r Rect, flags uintptr) error {
 	return nil
 }
 
+// SetPosTop moves and resizes hwnd and places it at HWND_TOP among its sibling
+// child windows without activating it.
+func SetPosTop(hwnd uintptr, r Rect, flags uintptr) error {
+	if ok, _, err := procSetWindowPos.Call(hwnd, 0, uintptr(r.X), uintptr(r.Y), uintptr(r.W), uintptr(r.H), flags|SWPNoActivate|SWPNoOwnerZOrder); ok == 0 {
+		return fmt.Errorf("overlay: SetWindowPos(HWND_TOP): %w", err)
+	}
+	return nil
+}
+
+// HideAndCollapse synchronously hides hwnd and collapses its client rectangle
+// to 0x0 so DWM stops compositing its surface before asynchronous teardown.
+func HideAndCollapse(hwnd uintptr) {
+	if !IsWindow(hwnd) {
+		return
+	}
+	procShowWindow.Call(hwnd, swHide)
+	procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, SWPHideWindow|SWPNoZOrder|SWPNoActivate|SWPNoOwnerZOrder|SWPFrameChanged)
+}
+
+// DetachChild hides and collapses hwnd and, when hwnd is a WS_CHILD, attempts
+// to unparent it back to an invisible 0x0 top-level popup so its parent window
+// (such as a DirectX game swapchain) immediately drops child-window clipping
+// and DWM redirection without waiting for child teardown.
+func DetachChild(hwnd uintptr) bool {
+	if !IsWindow(hwnd) {
+		return false
+	}
+	HideAndCollapse(hwnd)
+	if !HasChildStyle(hwnd) {
+		return Parent(hwnd) == 0
+	}
+	oldParent := Parent(hwnd)
+	runtimeLock()
+	procSetLastError.Call(0)
+	prev, _, callErr := procSetParent.Call(hwnd, 0)
+	runtimeUnlock()
+	if prev == 0 && callErr != nil && callErr != windows.ERROR_SUCCESS {
+		return false
+	}
+	if oldParent != 0 && Parent(hwnd) == oldParent {
+		return false
+	}
+	if style, err := Style(hwnd); err == nil {
+		_ = setLong(hwnd, GWLStyle, (style&^WSChild)|WSPopup)
+	}
+	procSetWindowPos.Call(hwnd, 0, 0, 0, 0, 0, SWPHideWindow|SWPNoZOrder|SWPNoActivate|SWPNoOwnerZOrder|SWPFrameChanged)
+	return Parent(hwnd) == 0
+}
+
+// FlushDWM waits for the next DWM composition commit so hidden/detached child
+// surfaces are visibly cleared before restoring foreground focus.
+func FlushDWM() {
+	if procDwmFlush.Find() == nil {
+		procDwmFlush.Call()
+	}
+}
+
+// RedrawParent requests a best-effort frame and client redraw on a parent
+// window after a child overlay is removed.
+func RedrawParent(hwnd uintptr) {
+	if IsWindow(hwnd) {
+		procRedrawWindow.Call(hwnd, 0, 0, rdwInvalidate|rdwFrame|rdwAllChildren)
+	}
+}
+
 // SetOwner makes target the owner of own (GWLP_HWNDPARENT). Both windows stay
 // top-level; Windows keeps the owned window above its owner.
 func SetOwner(own, target uintptr) error {
@@ -291,6 +366,19 @@ func DPI(hwnd uintptr) uintptr {
 	}
 	v, _, _ := procGetWindowDpiAwareness.Call(hwnd)
 	return v
+}
+
+// WindowDPI returns the window's numeric DPI (96 at 100% scaling), falling
+// back to 96 if unavailable.
+func WindowDPI(hwnd uintptr) uint32 {
+	if hwnd == 0 || procGetDpiForWindow.Find() != nil {
+		return 96
+	}
+	v, _, _ := procGetDpiForWindow.Call(hwnd)
+	if v < 48 || v > 960 {
+		return 96
+	}
+	return uint32(v)
 }
 
 // SameDPI reports whether two windows share one DPI awareness context.

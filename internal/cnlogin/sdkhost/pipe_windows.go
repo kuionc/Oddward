@@ -32,8 +32,6 @@ func (h *Host) serve() {
 		return
 	}
 	defer windows.CloseHandle(ioEvent)
-	buf := make([]byte, cnproto.MaxFrameSize)
-	defer clear(buf)
 	for !h.stopping() {
 		ov := new(windows.Overlapped)
 		ov.HEvent = ioEvent
@@ -64,7 +62,7 @@ func (h *Host) serve() {
 			continue
 		}
 		fmt.Fprintf(os.Stderr, "sdkhost debug: accept client pid=%d\n", pid)
-		h.serveClient(ioEvent, buf)
+		h.serveClient(ioEvent)
 		if h.stopping() {
 			return
 		}
@@ -107,8 +105,9 @@ func (h *Host) waitPipe(ioEvent windows.Handle, ov *windows.Overlapped) (bool, u
 // serveClient reads framed messages from one verified connection. A protocol
 // error is reported as EventFailure and drops the connection; the host and its
 // window survive so the game's dependencies remain available.
-func (h *Host) serveClient(ioEvent windows.Handle, buf []byte) {
-	defer clear(buf)
+func (h *Host) serveClient(ioEvent windows.Handle) {
+	buf := make([]byte, cnproto.MaxFrameSize)
+	defer func() { clear(buf) }()
 	for !h.stopping() {
 		var n uint32
 		ov := new(windows.Overlapped)
@@ -140,13 +139,13 @@ func (h *Host) serveClient(ioEvent windows.Handle, buf []byte) {
 			// A zero-length message is the client's orderly end of connection.
 			return
 		}
-		if err := h.dispatchFrame(ioEvent, buf[:n]); err != nil {
+		if err := h.dispatchFrame(ioEvent, buf[:n], &buf); err != nil {
 			if !errors.Is(err, errServeStopped) {
 				h.fail(err)
 			}
 			return
 		}
-		clear(buf)
+		clear(buf[:n])
 	}
 }
 
@@ -174,13 +173,23 @@ func (h *Host) writeReply(ioEvent windows.Handle, packet []byte) error {
 // dispatchFrame validates one message and hands accepted events to the event
 // pump. Known operations are answered in order; valid but unsupported ops are
 // ignored exactly as the platform does.
-func (h *Host) dispatchFrame(ioEvent windows.Handle, frame []byte) error {
-	header, err := cnproto.ParseHeader(frame)
+func (h *Host) dispatchFrame(ioEvent windows.Handle, frame []byte, buf *[]byte) error {
+	header, err := cnproto.ParseHeaderWithLimit(frame, len(*buf))
 	if err != nil {
 		return fmt.Errorf("sdkhost: invalid SDK frame: %w", err)
 	}
 	fmt.Fprintf(os.Stderr, "sdkhost debug: frame op=%d len=%d\n", header.Op, len(frame))
 	switch header.Op {
+	case cnproto.OpPipeResize:
+		newSize, err := cnproto.ParsePipeResize(frame)
+		if err != nil {
+			return fmt.Errorf("sdkhost: invalid pipe resize: %w", err)
+		}
+		if int(newSize) > len(*buf) {
+			clear(*buf)
+			*buf = make([]byte, int(newSize))
+		}
+		return nil
 	case cnproto.OpEnvInit:
 		init, err := cnproto.ParseEnvInit(frame, h.gamePID)
 		if err != nil {
@@ -212,10 +221,7 @@ func (h *Host) dispatchFrame(ioEvent windows.Handle, frame []byte) error {
 		h.emit(Event{Kind: EventRegistration, Registration: registration})
 		return nil
 	case cnproto.OpQuery:
-		h.mu.Lock()
-		registered := h.callback != 0
-		h.mu.Unlock()
-		if !registered {
+		if !h.isRegistered() {
 			return nil
 		}
 		query, err := cnproto.ParseQuery(frame, h.gamePID)
@@ -224,7 +230,90 @@ func (h *Host) dispatchFrame(ioEvent windows.Handle, frame []byte) error {
 		}
 		h.emit(Event{Kind: EventQuery, Query: query})
 		return nil
+	case cnproto.OpOpenWebView:
+		if !h.isRegistered() {
+			return nil
+		}
+		req, err := cnproto.ParseOpenWebView(frame, h.gamePID)
+		if err != nil {
+			// Refuse disallowed URL schemes/values without dropping the game's SDK pipe.
+			if errors.Is(err, cnproto.ErrValue) {
+				return nil
+			}
+			return fmt.Errorf("sdkhost: invalid webview request: %w", err)
+		}
+		h.emit(Event{Kind: EventOpenURL, OpenURL: req})
+		return nil
+	case cnproto.OpOpenURL:
+		if !h.isRegistered() {
+			return nil
+		}
+		req, err := cnproto.ParseOpenURL(frame, h.gamePID)
+		if err != nil {
+			if errors.Is(err, cnproto.ErrValue) {
+				return nil
+			}
+			return fmt.Errorf("sdkhost: invalid open URL request: %w", err)
+		}
+		h.emit(Event{Kind: EventOpenURL, OpenURL: req})
+		return nil
+	case cnproto.OpOpenDlg:
+		if !h.isRegistered() {
+			return nil
+		}
+		dlgType, err := cnproto.ParseOpenDlg(frame, h.gamePID)
+		if err != nil {
+			return fmt.Errorf("sdkhost: invalid dialog request: %w", err)
+		}
+		if dlgType == cnproto.DlgComplianceWebView {
+			h.emit(Event{Kind: EventOpenURL, OpenURL: cnproto.OpenURLRequest{
+				URL:        []byte(cnproto.ComplianceProtocolURL),
+				ShowTopBar: true,
+			}})
+		}
+		return nil
+	case cnproto.OpSetGamesUserInfo:
+		payload, err := cnproto.ParseGamesUserInfo(frame, h.gamePID)
+		if err != nil {
+			// Ignore malformed or empty auxiliary user-info updates without breaking the SDK pipe.
+			return nil
+		}
+		h.emit(Event{Kind: EventGamesUserInfo, Payload: payload})
+		return nil
+	case cnproto.OpSetUpEx:
+		payload, err := cnproto.ParseActivitySetup(frame, h.gamePID)
+		if err != nil {
+			return nil
+		}
+		h.emit(Event{Kind: EventActivitySetup, Payload: payload})
+		return nil
+	case cnproto.OpWebViewControl:
+		if !h.isRegistered() {
+			return nil
+		}
+		ctrl, err := cnproto.ParseWebViewControl(frame, h.gamePID)
+		if err != nil {
+			return nil
+		}
+		h.emit(Event{Kind: EventWebViewControl, WebControl: ctrl})
+		return nil
+	case cnproto.OpSendResponseToJS:
+		if !h.isRegistered() {
+			return nil
+		}
+		resp, err := cnproto.ParseJSResponse(frame, h.gamePID)
+		if err != nil {
+			return nil
+		}
+		h.emit(Event{Kind: EventJSResponse, JSResponse: resp})
+		return nil
 	default:
 		return nil
 	}
+}
+
+func (h *Host) isRegistered() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.callback != 0
 }

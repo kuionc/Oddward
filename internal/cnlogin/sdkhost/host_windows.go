@@ -35,18 +35,42 @@ type EventKind uint8
 const (
 	EventRegistration EventKind = iota + 1
 	EventQuery
+	EventOpenURL
+	EventGamesUserInfo
+	EventActivitySetup
+	EventWebViewControl
+	EventJSResponse
 	EventLoginRequested
 	EventLogout
 	EventFailure
 )
 
 // EventRegistration transfers Registration ownership to the receiver, which
-// must call Zero after deriving its keys. No key material is retained by Host.
+// must call Zero after deriving its keys. EventOpenURL, EventGamesUserInfo,
+// EventActivitySetup, EventWebViewControl, and EventJSResponse transfer
+// payload ownership to the receiver, which must call Zero after consuming them.
+// No key material, URLs, or role/session JSON are retained by Host.
 type Event struct {
 	Kind         EventKind
 	Registration *cnproto.Registration
 	Query        cnproto.Query
+	OpenURL      cnproto.OpenURLRequest
+	Payload      []byte
+	WebControl   cnproto.WebViewControl
+	JSResponse   cnproto.JSResponse
 	Err          error
+}
+
+// Zero wipes all sensitive payloads held by this event.
+func (e *Event) Zero() {
+	if e.Registration != nil {
+		e.Registration.Zero()
+	}
+	e.OpenURL.Zero()
+	clear(e.Payload)
+	e.Payload = nil
+	e.WebControl.Zero()
+	e.JSResponse.Zero()
 }
 
 var (
@@ -232,9 +256,7 @@ func (h *Host) deliverEvents() {
 		for {
 			select {
 			case e := <-h.incoming:
-				if e.Registration != nil {
-					e.Registration.Zero()
-				}
+				e.Zero()
 			default:
 				return
 			}
@@ -252,9 +274,7 @@ func (h *Host) deliverEvents() {
 		select {
 		case h.events <- e:
 		case <-h.done:
-			if e.Registration != nil {
-				e.Registration.Zero()
-			}
+			e.Zero()
 			return
 		}
 	}
@@ -265,9 +285,7 @@ func (h *Host) emit(e Event) bool {
 	case h.incoming <- e:
 		return true
 	case <-h.done:
-		if e.Registration != nil {
-			e.Registration.Zero()
-		}
+		e.Zero()
 		return false
 	}
 }
@@ -342,6 +360,67 @@ func (h *Host) Reply(ctx context.Context, r cnproto.PreLoginReply) error {
 		return err
 	}
 	packet, err := cnproto.BuildPreLoginReply(r, h.env.HostPID)
+	if err != nil {
+		return err
+	}
+	defer clear(packet)
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	return h.sendPacket(ctx.Err(), packet)
+}
+
+// SendWebViewOpened delivers op 0x90 (opened) to the registered game window.
+func (h *Host) SendWebViewOpened(ctx context.Context, identifier string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	packet, err := cnproto.BuildWebViewOpenedPacket(identifier, h.env.HostPID)
+	if err != nil {
+		return err
+	}
+	defer clear(packet)
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	return h.sendPacket(ctx.Err(), packet)
+}
+
+// SendWebViewClosed delivers op 0x91 (closed) to the registered game window so
+// the SDK fires close listeners and clears its open-webview latch.
+func (h *Host) SendWebViewClosed(ctx context.Context, identifier string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	packet, err := cnproto.BuildWebViewClosedPacket(identifier, h.env.HostPID)
+	if err != nil {
+		return err
+	}
+	defer clear(packet)
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	return h.sendPacket(ctx.Err(), packet)
+}
+
+// SendJSCallGame delivers an op 0x8D custom JS->game bridge call packet.
+func (h *Host) SendJSCallGame(ctx context.Context, callbackID uint32, identifier, handlerName string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	packet, err := cnproto.BuildJSCallGamePacket(callbackID, identifier, handlerName, data, h.env.HostPID)
+	if err != nil {
+		return err
+	}
+	defer clear(packet)
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	return h.sendPacket(ctx.Err(), packet)
+}
+
+// SendNativeToJSResp delivers an op 0x8F nativeToJs reply packet to the game.
+func (h *Host) SendNativeToJSResp(ctx context.Context, seqID uint32, identifier, handlerName string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	packet, err := cnproto.BuildNativeToJSRespPacket(seqID, identifier, handlerName, data, h.env.HostPID)
 	if err != nil {
 		return err
 	}

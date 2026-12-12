@@ -223,6 +223,92 @@ func (p preLoginPayload) zero() { clear(p.Message); clear(p.Body) }
 func (p preLoginPayload) valid() bool {
 	return len(p.Body) > 0 && len(p.Body) <= cnproto.MaxPreLoginBody && bytes.IndexByte(p.Body, 0) < 0 && utf8.Valid(p.Message) && bytes.IndexByte(p.Message, 0) < 0 && len(utf16.Encode([]rune(string(p.Message)))) <= 511
 }
+
+type openURLPayload struct {
+	URL                 []byte `json:"url"`
+	ExtraJSON           []byte `json:"extra_json"`
+	TypeJSON            []byte `json:"type_json"`
+	Identifier          string `json:"identifier"`
+	WebView             bool   `json:"webview"`
+	ShowTopBar          bool   `json:"show_top_bar"`
+	OpenInSystemBrowser bool   `json:"open_in_system_browser"`
+}
+
+func (p openURLPayload) zero() {
+	clear(p.URL)
+	clear(p.ExtraJSON)
+	clear(p.TypeJSON)
+}
+func (p openURLPayload) valid() bool {
+	if len(p.URL) == 0 || bytes.IndexByte(p.URL, 0) >= 0 {
+		return false
+	}
+	if _, err := cnproto.ValidateWebURL(string(p.URL)); err != nil {
+		return false
+	}
+	if len(p.ExtraJSON) > 0x800 || bytes.IndexByte(p.ExtraJSON, 0) >= 0 || !utf8.Valid(p.ExtraJSON) {
+		return false
+	}
+	if len(p.TypeJSON) > 0x800 || bytes.IndexByte(p.TypeJSON, 0) >= 0 || !utf8.Valid(p.TypeJSON) {
+		return false
+	}
+	return len(p.Identifier) <= cnproto.MaxWebViewIDBytes && utf8.ValidString(p.Identifier) && strings.IndexByte(p.Identifier, 0) < 0
+}
+
+type webviewEventPayload struct {
+	Identifier string `json:"identifier"`
+}
+
+func (p webviewEventPayload) valid() bool {
+	return len(p.Identifier) <= cnproto.MaxWebViewIDBytes && utf8.ValidString(p.Identifier) && strings.IndexByte(p.Identifier, 0) < 0
+}
+
+type jsonDataPayload struct {
+	Data []byte `json:"data"`
+}
+
+func (p jsonDataPayload) zero() { clear(p.Data) }
+func (p jsonDataPayload) valid() bool {
+	return len(p.Data) > 0 && len(p.Data) <= cnproto.MaxWebJSONPayloadBytes && utf8.Valid(p.Data) && bytes.IndexByte(p.Data, 0) < 0
+}
+
+type webControlPayload struct {
+	Identifier string `json:"identifier"`
+	Action     int32  `json:"action"`
+	Method     string `json:"method"`
+	Params     []byte `json:"params"`
+	SeqID      uint32 `json:"seq_id"`
+}
+
+func (p webControlPayload) zero() { clear(p.Params) }
+func (p webControlPayload) valid() bool {
+	if len(p.Identifier) > cnproto.MaxWebViewIDBytes || !utf8.ValidString(p.Identifier) || strings.IndexByte(p.Identifier, 0) >= 0 {
+		return false
+	}
+	if len(p.Method) > cnproto.MaxWebMethodBytes || !utf8.ValidString(p.Method) || strings.IndexByte(p.Method, 0) >= 0 {
+		return false
+	}
+	return len(p.Params) <= 0x800 && utf8.Valid(p.Params) && bytes.IndexByte(p.Params, 0) < 0
+}
+
+type jsBridgePayload struct {
+	ID          uint32 `json:"id"`
+	Identifier  string `json:"identifier"`
+	HandlerName string `json:"handler_name"`
+	Data        []byte `json:"data"`
+}
+
+func (p jsBridgePayload) zero() { clear(p.Data) }
+func (p jsBridgePayload) valid() bool {
+	if len(p.Identifier) > cnproto.MaxWebViewIDBytes || !utf8.ValidString(p.Identifier) || strings.IndexByte(p.Identifier, 0) >= 0 {
+		return false
+	}
+	if len(p.HandlerName) > cnproto.MaxWebHandlerNameBytes || !utf8.ValidString(p.HandlerName) || strings.IndexByte(p.HandlerName, 0) >= 0 {
+		return false
+	}
+	return len(p.Data) <= cnproto.MaxWebJSONPayloadBytes && utf8.Valid(p.Data) && bytes.IndexByte(p.Data, 0) < 0
+}
+
 func (p loginPayload) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, "broker login{redacted}") }
 func (p preLoginPayload) Format(s fmt.State, _ rune) {
 	_, _ = io.WriteString(s, "broker reply{redacted}")
@@ -231,3 +317,18 @@ func (p registrationPayload) Format(s fmt.State, _ rune) {
 	_, _ = io.WriteString(s, "broker registration{redacted}")
 }
 func (p queryPayload) Format(s fmt.State, _ rune) { _, _ = io.WriteString(s, "broker query{redacted}") }
+func (p openURLPayload) Format(s fmt.State, _ rune) {
+	_, _ = io.WriteString(s, "broker openurl{redacted}")
+}
+func (p webviewEventPayload) Format(s fmt.State, _ rune) {
+	_, _ = io.WriteString(s, "broker webviewevent{redacted}")
+}
+func (p jsonDataPayload) Format(s fmt.State, _ rune) {
+	_, _ = io.WriteString(s, "broker jsondata{redacted}")
+}
+func (p webControlPayload) Format(s fmt.State, _ rune) {
+	_, _ = io.WriteString(s, "broker webcontrol{redacted}")
+}
+func (p jsBridgePayload) Format(s fmt.State, _ rune) {
+	_, _ = io.WriteString(s, "broker jsbridge{redacted}")
+}

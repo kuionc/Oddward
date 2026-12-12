@@ -25,3 +25,14 @@ func TestActualApplicationDemoRequiresExplicitOptIn(t *testing.T) {
 		t.Fatal("explicit developer preview should be clearly separate and still fixed-size")
 	}
 }
+
+func TestValidateExternalURLAllowsOnlyHTTPAndHTTPS(t *testing.T) {
+	if got, ok := validateExternalURL("https://act.example.com/event?id=1"); !ok || got != "https://act.example.com/event?id=1" {
+		t.Fatalf("valid https rejected: got=%q ok=%v", got, ok)
+	}
+	for _, bad := range []string{"", "file:///C:/Windows/win.ini", "javascript:alert(1)", "https://", "https://user:pass@example.com/"} {
+		if _, ok := validateExternalURL(bad); ok {
+			t.Errorf("bad URL accepted: %q", bad)
+		}
+	}
+}

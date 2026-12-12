@@ -15,6 +15,8 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	loginuinative "github.com/nerv-base/Oddward/internal/cnlogin/loginui/native"
 	"github.com/nerv-base/Oddward/internal/cnlogin/session"
+	"github.com/nerv-base/Oddward/internal/cnlogin/weboverlay"
+	weboverlaynative "github.com/nerv-base/Oddward/internal/cnlogin/weboverlay/native"
 	"github.com/nerv-base/Oddward/internal/gamelocate"
 	"github.com/nerv-base/Oddward/internal/launcher"
 )
@@ -35,6 +37,13 @@ func RunLoginUI(args []string) (bool, int) {
 	return loginuinative.Run(args)
 }
 
+// RunWebOverlay dispatches the isolated ordinary-privilege Edge WebView2
+// in-game web activity overlay helper (--cnweb-ui) before cmd/launcher opens
+// databases, account stores or the main launcher window.
+func RunWebOverlay(args []string) (bool, int) {
+	return weboverlaynative.Run(args)
+}
+
 // NativeManagedBackend starts the game through the native CN login flow. The
 // login window runs in an isolated child process (by default the same launcher
 // image invoked with loginui.Mode); the main launcher window never draws a
@@ -44,13 +53,21 @@ type NativeManagedBackend struct {
 	LoginUI string
 	// LoginUIArgs are fixed internal role arguments passed to LoginUI.
 	LoginUIArgs []string
+	// WebUI is the optional path of the isolated in-game web activity WebView2
+	// overlay helper. Defaults to the running executable with weboverlay.Mode.
+	WebUI string
+	// WebUIArgs are fixed internal role arguments passed to WebUI.
+	WebUIArgs []string
 	// Accounts is the saved-account store. It is required.
 	Accounts *accounts.Store
 	// HTTPClient is the launcher's shared transport.
 	HTTPClient *http.Client
 	// LauncherVersion is reported to the login service.
 	LauncherVersion string
-	Downloads       *GameDownloadBackend
+	// OpenURL opens a validated http/https URL in the system browser inside the
+	// ordinary-privilege launcher process.
+	OpenURL   func(string)
+	Downloads *GameDownloadBackend
 }
 
 func (b NativeManagedBackend) Locate(ctx context.Context, path string) (string, error) {
@@ -80,14 +97,24 @@ func (b NativeManagedBackend) Prepare(ctx context.Context, root string, progress
 			return nil, errors.New(downloadMessage(err))
 		}
 	}
+	webUI, webUIArgs := b.WebUI, b.WebUIArgs
+	if strings.TrimSpace(webUI) == "" {
+		if exe, err := os.Executable(); err == nil {
+			webUI = exe
+			webUIArgs = []string{weboverlay.Mode}
+		}
+	}
 	plan, err := session.Prepare(ctx, session.Config{
 		Root:            found.Root,
 		ElevatedHost:    true,
 		LoginUI:         b.LoginUI,
 		LoginUIArgs:     b.LoginUIArgs,
+		WebUI:           webUI,
+		WebUIArgs:       webUIArgs,
 		Accounts:        b.Accounts,
 		HTTPClient:      b.HTTPClient,
 		LauncherVersion: b.LauncherVersion,
+		OpenURL:         b.OpenURL,
 	})
 	if err != nil {
 		return nil, nativePrepareError(err)
