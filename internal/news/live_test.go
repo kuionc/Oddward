@@ -83,8 +83,8 @@ func TestLiveReadsTheOfficialLauncherNewsAndCarousel(t *testing.T) {
 	}
 	t.Logf("source=%s announcements=%d activities=%d news=%d banners=%d",
 		feed.Source, feed.Counts()[0], feed.Counts()[1], feed.Counts()[2], len(feed.Banners))
-	if feed.Source != SourceLauncher {
-		t.Fatalf("the official launcher page is the first choice, got source %q", feed.Source)
+	if feed.Source != SourceTajiduo && feed.Source != SourceLauncher {
+		t.Fatalf("unexpected primary source %q", feed.Source)
 	}
 	if len(feed.Items) == 0 {
 		t.Fatal("the official launcher listed no story at all")

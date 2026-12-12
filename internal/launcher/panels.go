@@ -426,8 +426,14 @@ func (s *Shell) newsDetailsPanel() {
 			})
 		})
 	}
-	if _, _, url, ok := s.Model.NewsRows.At(uint8(tab), uint8(item)); ok && url != "" && s.OpenURL != nil {
-		s.quietButton("news-open-browser", "在浏览器打开原文", false).Style(style.Width(style.Fill), style.Height(40)).OnClick(func() { s.OpenURL(url) })
+	detailURL := s.Model.DetailURL
+	if detailURL == "" {
+		if _, _, url, ok := s.Model.NewsRows.At(uint8(tab), uint8(item)); ok {
+			detailURL = url
+		}
+	}
+	if detailURL != "" && s.OpenURL != nil {
+		s.quietButton("news-open-browser", "在浏览器打开原文", false).Style(style.Width(style.Fill), style.Height(40)).OnClick(func() { s.OpenURL(detailURL) })
 	}
 	s.quietButton("return-from-news", "返回主页", false).Style(style.Width(style.Fill), style.Height(40)).OnClick(func() {
 		s.Dispatch(state.Event{Kind: state.Dismiss})

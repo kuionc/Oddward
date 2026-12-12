@@ -88,13 +88,16 @@ type Banner struct {
 	ImageURL string
 }
 
-// The two upstreams a board can come from. The launcher's own page is the
-// first choice; the public site's data file is a declared fallback.
+// The upstreams a board can come from. Official Tajiduo community news is the
+// richest primary source; the official launcher page and the public site's data
+// file remain declared fallbacks.
 const (
+	// SourceTajiduo is the official Tajiduo community news column (read-only web API).
+	SourceTajiduo = "tajiduo"
 	// SourceLauncher is the official launcher's own news page and carousel.
 	SourceLauncher = "launcher"
-	// SourceSiteFallback is the public web site feed, used only when the
-	// launcher page could not be read at all.
+	// SourceSiteFallback is the public web site feed, used only when earlier
+	// upstreams could not be read at all.
 	SourceSiteFallback = "site"
 )
 

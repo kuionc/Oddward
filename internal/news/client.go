@@ -41,17 +41,18 @@ const BannerScriptURL = "https://static.games.wanmei.com/public/commonData/games
 
 // OfficialHosts are the only hosts this client will talk to.
 func OfficialHosts() []string {
-	return []string{"yh.wanmei.com", "www.yh.wanmei.com"}
+	return []string{"yh.wanmei.com", "www.yh.wanmei.com", "www.tajiduo.com"}
 }
 
-// OfficialDataHosts are the hosts that serve the launcher's static data.
+// OfficialDataHosts are the hosts that serve the launcher's static data and
+// public official announcement JSON feeds.
 func OfficialDataHosts() []string {
-	return []string{"static.games.wanmei.com"}
+	return []string{"static.games.wanmei.com", "bbs-api.tajiduo.com"}
 }
 
 // OfficialImageHosts are the hosts that serve the launcher's artwork.
 func OfficialImageHosts() []string {
-	return []string{"yh.wanmei.com", "yhvmg.wmupd.com"}
+	return []string{"yh.wanmei.com", "yhvmg.wmupd.com", "webstatic.tajiduo.com", "bbs-upload.tajiduo.com"}
 }
 
 // Client reads the official public announcements. The zero value is not
@@ -71,6 +72,12 @@ type Client struct {
 	// BannerScript is the absolute URL of the carousel data script. Empty
 	// means the official one.
 	BannerScript string
+	// TajiduoBase is the public read-only Tajiduo web API origin. When empty,
+	// Feed skips Tajiduo and starts from the official launcher page.
+	TajiduoBase string
+	// TajiduoWebBase is the public web origin used to build canonical Tajiduo
+	// post URLs. Empty means TajiduoWebOrigin.
+	TajiduoWebBase string
 	// MinGap is the minimum delay between two requests to the same origin.
 	MinGap time.Duration
 
@@ -90,19 +97,30 @@ func NewClient() *Client {
 				return http.ErrUseLastResponse
 			},
 		},
-		Base:         OfficialOrigin,
-		Hosts:        OfficialHosts(),
-		DataHosts:    OfficialDataHosts(),
-		ImageHosts:   OfficialImageHosts(),
-		BannerScript: BannerScriptURL,
-		MinGap:       defaultGap,
+		Base:           OfficialOrigin,
+		Hosts:          OfficialHosts(),
+		DataHosts:      OfficialDataHosts(),
+		ImageHosts:     OfficialImageHosts(),
+		BannerScript:   BannerScriptURL,
+		TajiduoBase:    TajiduoAPIOrigin,
+		TajiduoWebBase: TajiduoWebOrigin,
+		MinGap:         defaultGap,
 	}
 }
 
-// Feed reads the official launcher's news page and its carousel. Only when the
-// launcher page itself cannot be read does it fall back to the public site
-// feed, and the returned board says which upstream answered.
+// Feed reads the official announcement board, preferring the richer public
+// Tajiduo official news column when configured, and falling back to the
+// official launcher page and then the public site data file.
 func (c *Client) Feed(ctx context.Context) (Feed, error) {
+	if strings.TrimSpace(c.TajiduoBase) != "" {
+		board, err := c.tajiduoFeed(ctx)
+		if err == nil {
+			return board, nil
+		}
+		if ctx.Err() != nil {
+			return Feed{}, ctx.Err()
+		}
+	}
 	board, launcherErr := c.launcherFeed(ctx)
 	if launcherErr == nil {
 		return board, nil
@@ -142,12 +160,15 @@ func (c *Client) siteFeed(ctx context.Context) (Feed, error) {
 
 // Detail reads one announcement page and returns its readable text. The URL
 // must already be an official one: nothing else is fetched.
-func (c *Client) Detail(ctx context.Context, url string) (Detail, error) {
-	page, err := c.get(ctx, url, maxArticle)
+func (c *Client) Detail(ctx context.Context, rawURL string) (Detail, error) {
+	if postID, ok := tajiduoPostID(rawURL, c.Hosts); ok && strings.TrimSpace(c.TajiduoBase) != "" {
+		return c.tajiduoDetail(ctx, rawURL, postID)
+	}
+	page, err := c.get(ctx, rawURL, maxArticle)
 	if err != nil {
 		return Detail{}, err
 	}
-	return parseArticle(page, url)
+	return parseArticle(page, rawURL)
 }
 
 func (c *Client) origin() string {
@@ -243,7 +264,10 @@ func (c *Client) httpClient() *http.Client {
 
 // pause keeps the client polite: at most one request per MinGap.
 func (c *Client) pause(ctx context.Context) error {
-	gap := c.MinGap
+	return c.pauseGap(ctx, c.MinGap)
+}
+
+func (c *Client) pauseGap(ctx context.Context, gap time.Duration) error {
 	if gap <= 0 {
 		return nil
 	}

@@ -310,13 +310,19 @@ func validCachedDetail(detail Detail, rawURL string) bool {
 }
 
 func (c *CachedClient) validFeed(feed Feed) bool {
-	if feed.Source != SourceLauncher && feed.Source != SourceSiteFallback || len(feed.Items)+len(feed.Banners) == 0 {
+	if (feed.Source != SourceTajiduo && feed.Source != SourceLauncher && feed.Source != SourceSiteFallback) || len(feed.Items)+len(feed.Banners) == 0 {
 		return false
 	}
 	for _, item := range feed.Items {
-		_, category, _, ok := officialArticleURL(item.URL, c.origin(), c.Hosts)
-		if !ok || category != item.Category || item.Channel != category.Channel() ||
+		if !item.Category.Valid() || item.Channel != item.Category.Channel() ||
 			allowedBy(item.URL, c.Hosts) != nil || strings.TrimSpace(item.Title) == "" {
+			return false
+		}
+		if _, ok := tajiduoPostID(item.URL, c.Hosts); ok {
+			continue
+		}
+		_, category, _, ok := officialArticleURL(item.URL, c.origin(), c.Hosts)
+		if !ok || category != item.Category {
 			return false
 		}
 	}
