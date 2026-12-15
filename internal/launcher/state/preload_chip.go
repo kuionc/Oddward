@@ -34,6 +34,11 @@ func PresentPreload(m Model) PreloadPresentation {
 		return PreloadPresentation{}
 	}
 	p := PresentDownload(m)
+	// When a formal update is available, the primary "更新游戏" button takes over
+	// and automatically reconciles and reuses any staged preload.
+	if p.OfferVersion != "" && p.OfferVersion != p.Current {
+		return PreloadPresentation{}
+	}
 	networkOK := DownloadNetworkBlocked(m) == ""
 	percent := 0
 	if d.Total > 0 {
@@ -60,19 +65,14 @@ func PresentPreload(m Model) PreloadPresentation {
 		return chip(label, p.StageText, 0, false)
 	case d.Kind == DownloadPreload && d.Phase == DownloadError && d.Preload == PreloadStateFailed:
 		return chip("预下载失败", p.Error, PreloadRequest, networkOK && !downloadUnfinished(d) && downloadCanDiscoverPreload(d))
-	case d.Preload == PreloadStateWaitingRelease:
-		if p.OfferVersion != "" && p.OfferVersion != p.Current {
-			return chip("预下载待核对", "正式版本已发布，更新时自动使用预下载内容；点击可立即核对", PreloadReconcileRequest, p.CanReconcile)
-		}
-		detail := "预下载已完成，正式版更新时自动使用；点击可核对版本"
+	case d.Preload == PreloadStateWaitingRelease || d.Preload == PreloadStateStaged:
+		detail := "预下载已完成，正式版更新时自动使用"
 		if p.Error != "" {
 			detail = p.Error
 		}
-		return chip("预下载已就绪", detail, PreloadReconcileRequest, p.CanReconcile)
+		return chip("预下载已就绪", detail, 0, false)
 	case d.Preload == PreloadStateApplicable:
 		return chip("预下载已就绪", "点击安装预下载内容", PreloadApplyRequest, p.CanApply)
-	case (d.Preload == PreloadStateStaged || d.Preload == PreloadStateStale) && p.CanReconcile:
-		return chip("预下载待核对", "正式版本已发布，点击核对", PreloadReconcileRequest, true)
 	case d.Kind == DownloadPreload && (d.Phase == DownloadError || d.Phase == DownloadStale):
 		return chip("预下载失败", p.Error, PreloadRequest, networkOK && !downloadUnfinished(d) && downloadCanDiscoverPreload(d))
 	case d.Preload == PreloadStateAvailable:
@@ -81,7 +81,7 @@ func PresentPreload(m Model) PreloadPresentation {
 			detail = "可预下载版本 " + p.PreloadOfferVersion
 		}
 		return chip("预下载", detail, PreloadRequest, p.CanCheckPreload)
-	case (d.Preload == PreloadStateUnavailable || d.Preload == PreloadStateCompleted) && p.PreloadOfferVersion != "" && d.Phase != DownloadRunning:
+	case (d.Preload == PreloadStateUnavailable || d.Preload == PreloadStateCompleted || d.Preload == PreloadStateStale) && p.PreloadOfferVersion != "" && d.Phase != DownloadRunning:
 		return chip("预下载", "可预下载版本 "+p.PreloadOfferVersion, PreloadRequest, p.CanCheckPreload)
 	default:
 		return PreloadPresentation{}

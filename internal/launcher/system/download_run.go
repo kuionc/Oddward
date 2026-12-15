@@ -217,6 +217,7 @@ func (b *GameDownloadBackend) runDownload(ctx context.Context, req launcher.Down
 		if err = b.preloadStaged(runCtx, p, e); err != nil {
 			return event, err
 		}
+		b.putPlan(p.root, nil)
 		event.Kind = state.PreloadStaged
 		return event, nil
 	}

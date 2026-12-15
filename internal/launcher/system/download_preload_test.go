@@ -405,3 +405,103 @@ func TestSystemPreloadReconcileKeepsConfirmedFormalWhenPreloadQueryFails(t *test
 		t.Fatalf("staged preload was discarded during a transient outage: %+v %v", kept, err)
 	}
 }
+
+// Reconciling a staged preload while the formal release is still behind must
+// return waiting-release immediately without re-hashing every staged blob on
+// disk, and cancelling afterwards must leave both the record and blobs intact.
+func TestSystemPreloadReconcileWaitingReleaseSkipsBlobRehashAndCancelPreservesRecord(t *testing.T) {
+	ctx := context.Background()
+	oldPak, newPak := []byte("old-1417"), []byte("new-150")
+	formalManifest := []byte(fmt.Sprintf(`<ResList version="1.4.17" tag="baseTag"><Res filename="HT/Content/Paks/a.pak" md5="%x" filesize="%d"/></ResList>`, md5.Sum(oldPak), len(oldPak)))
+	formalZip := preloadSyntheticArchive(t, formalManifest)
+	preManifest := []byte(fmt.Sprintf(`<ResList version="1.5.0" tag="baseTag"><Res filename="HT/Content/Paks/a.pak" md5="%x" filesize="%d"/></ResList>`, md5.Sum(newPak), len(newPak)))
+	preZip := preloadSyntheticArchive(t, preManifest)
+	obj := gameres.Object{MD5: fmt.Sprintf("%x", md5.Sum(newPak)), Size: int64(len(newPak))}
+
+	var rootURL string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cas, _ := gameres.CASURL(rootURL, "PC_160", obj)
+		fullURL := "https://" + r.Host + r.URL.Path
+		switch {
+		case r.URL.Path == "/clientRes/PC_150/Version/Windows/config.xml":
+			fmt.Fprintf(w, `<config><ResVersion>1.4.17</ResVersion><PreReleaseStatus>start</PreReleaseStatus><PreReleaseBranch>PC_160</PreReleaseBranch><PreReleaseVersion>1.5.0</PreReleaseVersion><Extra><listHash>%x</listHash></Extra></config>`, md5.Sum(formalManifest))
+		case r.URL.Path == "/clientRes/PC_150/Version/Windows/version/1.4.17/ResList.bin.zip":
+			w.Write(formalZip)
+		case r.URL.Path == "/clientRes/PC_160/Version/Windows/version/1.5.0/config.xml":
+			fmt.Fprintf(w, `<config><ResVersion>1.5.0</ResVersion><Extra><listHash>%x</listHash></Extra></config>`, md5.Sum(preManifest))
+		case r.URL.Path == "/clientRes/PC_160/Version/Windows/version/1.5.0/ResList.bin.zip":
+			w.Write(preZip)
+		case fullURL == cas:
+			w.Write(newPak)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	rootURL = srv.URL + "/clientRes"
+
+	b := NewGameDownloadBackend(dbtest.Open(t), t.TempDir(), nil, srv.Client(), "test")
+	b.roots = []string{rootURL}
+	b.free = func(string) (int64, error) { return 8 << 30, nil }
+	b.processes = func(context.Context) (downloadProcesses, error) { return downloadProcesses{}, nil }
+	root, _ := preloadSystemVersionedBase(t, b, "PC_150", "1.4.17", oldPak)
+
+	planEv := b.HandleDownload(ctx, launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectDownloadPlan, Token: 1}}, nil)
+	if planEv.Kind != state.DownloadPlanned {
+		t.Fatalf("plan preload failed: %+v", planEv)
+	}
+	runEv := b.HandleDownload(ctx, launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectPreloadRun, Token: 2}}, nil)
+	if runEv.Kind != state.PreloadStaged {
+		t.Fatalf("run preload failed: %+v", runEv)
+	}
+	if b.getPlan(root) != nil {
+		t.Fatal("completed preload left its finished plan active in backend memory")
+	}
+
+	// Hold the preload stage lease while reconciling against an older formal
+	// version (1.4.17 < 1.5.0): if reconcile opened the engine to re-hash blobs,
+	// acquiring the subordinate stage lease would fail with ErrLocked.
+	store, err := b.preloadStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeReconcile, err := store.Load(ctx, "PC_160", "1.5.0")
+	if err != nil || beforeReconcile.State != gameinstall.PreloadWaitingRelease {
+		t.Fatalf("staged record missing before reconcile: %+v %v", beforeReconcile, err)
+	}
+	stageLease, err := gamedl.Acquire(preloadSystemWork(root, beforeReconcile))
+	if err != nil {
+		t.Fatalf("acquire stage lease: %v", err)
+	}
+	recEv := b.HandleDownload(ctx, launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectPreloadCheck, Token: 3, Enabled: true}}, nil)
+	if err = stageLease.Close(); err != nil {
+		t.Fatalf("close stage lease: %v", err)
+	}
+	if recEv.Kind != state.PreloadChecked || recEv.Body != "waiting-release" {
+		t.Fatalf("unexpected reconcile result while formal is behind: %+v", recEv)
+	}
+
+	// Cancelling after staging/reconcile must keep persisted preload record and staged blobs intact.
+	cancelEv := b.HandleDownload(ctx, launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectDownloadCancel, Token: 4}}, nil)
+	if cancelEv.Kind != state.DownloadCancelled {
+		t.Fatalf("cancel failed: %+v", cancelEv)
+	}
+	kept, err := store.Load(ctx, "PC_160", "1.5.0")
+	if err != nil || kept.State != gameinstall.PreloadWaitingRelease {
+		t.Fatalf("cancel lost persisted preload record: %+v %v", kept, err)
+	}
+	// Verify staged blob is still readable and valid.
+	p := &downloadPlan{root: root, key: "k", workRoot: preloadSystemWork(root, kept)}
+	engine, err := b.newDownloadEngine(ctx, p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	for _, f := range kept.Files {
+		h, err := engine.OpenBlob(ctx, f.Object)
+		if err != nil {
+			t.Fatalf("staged blob lost after cancel: %v", err)
+		}
+		h.Close()
+	}
+}

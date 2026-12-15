@@ -81,6 +81,103 @@ func TestPreloadReconcileFailureDoesNotStickAndPreservesStagedPreload(t *testing
 	requireDownloadEffect(t, m, fx, EffectPreloadCheck)
 }
 
+func TestCancellingPreloadReconcilePreservesCompletedPreload(t *testing.T) {
+	t.Run("cancelling manual reconcile restores waiting-release preload", func(t *testing.T) {
+		m := downloadModel()
+		m.Download.Kind = DownloadPreload
+		m.Download.Phase = DownloadDone
+		m.Download.Preload = PreloadStateWaitingRelease
+		m.Download.PreloadVersion = "1.5.0"
+		m.Download.Version = "1.5.0"
+
+		m, fx := Reduce(m, Event{Kind: PreloadReconcileRequest})
+		requireDownloadEffect(t, m, fx, EffectPreloadCheck)
+		if m.Download.Preload != PreloadStateReconcile || !PresentDownload(m).CanCancel {
+			t.Fatalf("expected active cancellable reconcile: %+v", m.Download)
+		}
+
+		m, fx = Reduce(m, Event{Kind: DownloadCancel})
+		requireDownloadEffect(t, m, fx, EffectDownloadCancel)
+		m, fx = Reduce(m, downloadEvent(m, DownloadCancelled))
+		if len(fx) != 0 {
+			t.Fatalf("unexpected effects on cancel ack: %+v", fx)
+		}
+		if m.Download.Preload != PreloadStateWaitingRelease || m.Download.Phase != DownloadDone || m.Download.Stage != StageIdle || m.Download.PreloadVersion != "1.5.0" || m.Download.Version != "1.5.0" {
+			t.Fatalf("cancelling reconcile lost completed preload state: %+v", m.Download)
+		}
+		if !PresentDownload(m).CanReconcile || !PresentDownload(m).CanDiscard {
+			t.Fatalf("restored preload lost controls: %+v", PresentDownload(m))
+		}
+		chip := PresentPreload(m)
+		if !chip.Visible || chip.Label != "预下载已就绪" || chip.Action != 0 || chip.Enabled {
+			t.Fatalf("restored home preload chip = %+v", chip)
+		}
+	})
+
+	t.Run("cancelling formal-update reconcile restores waiting-release preload", func(t *testing.T) {
+		m := downloadModel()
+		m.Download.Kind = DownloadPreload
+		m.Download.Phase = DownloadDone
+		m.Download.Preload = PreloadStateWaitingRelease
+		m.Download.PreloadVersion = "1.5.0"
+
+		m, fx := Reduce(m, Event{Kind: DownloadRequest})
+		requireDownloadEffect(t, m, fx, EffectPreloadCheck)
+		m, fx = Reduce(m, Event{Kind: DownloadCancel})
+		requireDownloadEffect(t, m, fx, EffectDownloadCancel)
+		m, _ = Reduce(m, downloadEvent(m, DownloadCancelled))
+		if m.Download.Preload != PreloadStateWaitingRelease || m.Download.Phase != DownloadDone {
+			t.Fatalf("cancelling formal-update reconcile lost staged preload: %+v", m.Download)
+		}
+	})
+
+	t.Run("cancelling supplemental preload download restores waiting-release preload", func(t *testing.T) {
+		m := downloadModel()
+		m.Download.Kind = DownloadPreload
+		m.Download.Phase = DownloadDone
+		m.Download.Preload = PreloadStateWaitingRelease
+		m.Download.PreloadVersion = "1.5.0"
+
+		m, _ = Reduce(m, Event{Kind: PreloadReconcileRequest})
+		m, _ = Reduce(m, Event{Kind: DownloadRoutePlanned, Token: m.Download.Request, Index: uint8(RouteFull), Total: 12, Reused: 888})
+		m, fx := Reduce(m, Event{Kind: DownloadPlanned, Token: m.Download.Request, Message: "1.5.0", Total: 12, Reused: 888, FilesTotal: 1, Needed: 24, Free: 100})
+		requireDownloadEffect(t, m, fx, EffectPreloadRun)
+		m, _ = Reduce(m, downloadEvent(m, PreloadStarted))
+
+		m, fx = Reduce(m, Event{Kind: DownloadCancel})
+		requireDownloadEffect(t, m, fx, EffectDownloadCancel)
+		m, _ = Reduce(m, downloadEvent(m, DownloadCancelled))
+		if m.Download.Preload != PreloadStateWaitingRelease || m.Download.Phase != DownloadDone {
+			t.Fatalf("cancelling supplemental download lost staged preload: %+v", m.Download)
+		}
+	})
+
+	t.Run("cancelling reconcile from stale restores stale", func(t *testing.T) {
+		m := downloadModel()
+		m.Download.Kind = DownloadPreload
+		m.Download.Preload = PreloadStateStale
+		m.Download.PreloadVersion = "1.5.0"
+
+		m, _ = Reduce(m, Event{Kind: PreloadReconcileRequest})
+		m, _ = Reduce(m, Event{Kind: DownloadCancel})
+		m, _ = Reduce(m, downloadEvent(m, DownloadCancelled))
+		if m.Download.Preload != PreloadStateStale || m.Download.Phase != DownloadIdle {
+			t.Fatalf("cancelling reconcile from stale lost stale state: %+v", m.Download)
+		}
+	})
+
+	t.Run("cancelling initial preload download still clears to unavailable", func(t *testing.T) {
+		m := plannedDownload(t, DownloadPreload)
+		m, _ = Reduce(m, downloadEvent(m, PreloadStarted))
+		m, fx := Reduce(m, Event{Kind: DownloadCancel})
+		requireDownloadEffect(t, m, fx, EffectDownloadCancel)
+		m, _ = Reduce(m, downloadEvent(m, DownloadCancelled))
+		if m.Download.Preload != PreloadStateUnavailable || m.Download.Phase != DownloadIdle || m.Download.Note != "cancelled" {
+			t.Fatalf("cancelling initial preload did not clear: %+v", m.Download)
+		}
+	})
+}
+
 func TestPreloadSpaceShortOfferAllowsExplicitReplanning(t *testing.T) {
 	m := downloadModel()
 	m, _ = Reduce(m, Event{Kind: PreloadRequest})
@@ -777,7 +874,7 @@ func TestDownloadRestoreKeepsStagedPreloadBesideResumedHotfix(t *testing.T) {
 	if d := m.Download; d.Phase != DownloadDone || d.Current != "1.4.0" || d.Preload != PreloadStateWaitingRelease || d.PreloadVersion != "1.5.0" {
 		t.Fatalf("commit forgot the staged preload: %+v", m.Download)
 	}
-	if chip := PresentPreload(m); !chip.Visible || chip.Action != PreloadReconcileRequest || !chip.Enabled {
+	if chip := PresentPreload(m); !chip.Visible || chip.Label != "预下载已就绪" || chip.Action != 0 || chip.Enabled {
 		t.Fatalf("staged preload chip did not return after commit: %+v", chip)
 	}
 	m, fx = Reduce(m, Event{Kind: DownloadRequest})

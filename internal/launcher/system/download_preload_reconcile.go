@@ -76,25 +76,31 @@ func (b *GameDownloadBackend) preloadReconcileLocked(ctx context.Context, root s
 		}
 		return gameinstall.ReconcileResult{}, nil, err
 	}
-	engine, err := b.newDownloadEngine(ctx, p, nil)
-	if err != nil {
-		return gameinstall.ReconcileResult{}, nil, err
-	}
-	defer engine.Close()
 	verified := map[gameres.Object]bool{}
-	for _, file := range r.Files {
-		if err = ctx.Err(); err != nil {
+	// Skip full-blob MD5 re-hashing when the formal version has not caught up
+	// to the preloaded version yet: gameinstall.Reconcile returns waiting-release
+	// without consulting VerifiedBlobs, and full verification still runs once
+	// formal reaches r.Version and again in preloadBeforeApply.
+	if !downloadVersionNewer(r.Version, formal.Config.ResVersion) {
+		engine, err := b.newDownloadEngine(ctx, p, nil)
+		if err != nil {
 			return gameinstall.ReconcileResult{}, nil, err
 		}
-		if verified[file.Object] {
-			continue
-		}
-		f, e := engine.OpenBlob(ctx, file.Object)
-		if e == nil {
-			verified[file.Object] = true
-			f.Close()
-		} else if ctx.Err() != nil {
-			return gameinstall.ReconcileResult{}, nil, ctx.Err()
+		defer engine.Close()
+		for _, file := range r.Files {
+			if err = ctx.Err(); err != nil {
+				return gameinstall.ReconcileResult{}, nil, err
+			}
+			if verified[file.Object] {
+				continue
+			}
+			f, e := engine.OpenBlob(ctx, file.Object)
+			if e == nil {
+				verified[file.Object] = true
+				f.Close()
+			} else if ctx.Err() != nil {
+				return gameinstall.ReconcileResult{}, nil, ctx.Err()
+			}
 		}
 	}
 	free, err := b.space(root)

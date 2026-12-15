@@ -210,16 +210,20 @@ func TestPreloadChipActionsAndCopyAcrossLifecycle(t *testing.T) {
 	m.Download.Total, m.Download.Downloaded = 100, 100
 
 	chip := PresentPreload(m)
-	if !chip.Visible || chip.Action != PreloadReconcileRequest || !chip.Enabled || chip.ShowBar {
-		t.Fatalf("waiting-release chip must be actionable without stale progress bar: %+v", chip)
+	if !chip.Visible || chip.Label != "预下载已就绪" || chip.Action != 0 || chip.Enabled || chip.ShowBar {
+		t.Fatalf("waiting-release chip must be a non-interactive status indicator without progress bar: %+v", chip)
 	}
 
-	// Once formal release is discovered by offer poll, chip reflects pending reconcile.
+	// Once formal release is discovered by offer poll, the primary "更新游戏"
+	// button owns the dock and the preload chip hides instead of duplicating it.
 	m, _ = Reduce(m, Event{Kind: DownloadOfferPollRequest})
 	m, _ = Reduce(m, Event{Kind: DownloadOfferPolled, Token: m.Download.OfferRequest, Path: m.Managed.Root, Message: "1.5.3"})
+	if p := Present(m); p.Primary != "更新游戏" || !p.Enabled {
+		t.Fatalf("formal release must take over primary action: %+v", p)
+	}
 	chip = PresentPreload(m)
-	if !chip.Visible || chip.Label != "预下载待核对" || chip.Action != PreloadReconcileRequest || !chip.Enabled {
-		t.Fatalf("released-formal chip = %+v", chip)
+	if chip.Visible {
+		t.Fatalf("preload chip must hide once formal update takes primary: %+v", chip)
 	}
 
 	// After completing a previous preload, a subsequent preload offer must still show up.

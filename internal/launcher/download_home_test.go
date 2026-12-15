@@ -162,22 +162,43 @@ func TestHomePreloadWaitingReleaseChipAndFormalUpdateTakeover(t *testing.T) {
 	})
 	defer close(release)
 	tt := ui.NewTester(s.View, 1280, 720)
-	if _, ok := tt.AccessByRole(ui.RoleButton, "预下载已就绪"); !ok {
+	readyChip, ok := tt.AccessByRole(ui.RoleButton, "预下载已就绪")
+	if !ok {
 		t.Fatalf("waiting-release preload chip missing: texts=%q", tt.Texts())
+	}
+	if !readyChip.Disabled {
+		t.Fatalf("waiting-release preload chip must be disabled on home: %+v", readyChip)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "启动游戏"); !ok {
 		t.Fatalf("waiting-release preload must keep launch button: texts=%q", tt.Texts())
 	}
+	// Clicking the disabled ready chip must not trigger a version re-check.
+	if err := tt.Click("预下载已就绪"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if s.Model.Download.Preload != state.PreloadStateWaitingRelease {
+		t.Fatalf("clicking disabled preload-ready chip changed state: %+v", s.Model.Download)
+	}
+	select {
+	case req := <-reconcileStarted:
+		t.Fatalf("clicking disabled preload-ready chip unexpectedly started backend check: %+v", req)
+	default:
+	}
 
-	// Simulate formal version poll arriving while waiting for release.
+	// Simulate formal version poll arriving while waiting for release: primary
+	// takes over with "更新游戏" and the preload chip hides.
 	s.Dispatch(state.Event{Kind: state.DownloadOfferPollRequest})
 	receiveDownload(t, wake)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleButton, "更新游戏"); !ok {
 		t.Fatalf("formal release did not switch primary to update: texts=%q", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, "预下载待核对"); !ok {
-		t.Fatalf("preload chip did not surface pending reconcile: texts=%q", tt.Texts())
+	if _, ok := tt.AccessByRole(ui.RoleButton, "预下载已就绪"); ok {
+		t.Fatal("preload chip should hide once formal update takes primary")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "预下载待核对"); ok {
+		t.Fatal("preload chip should hide instead of showing duplicate reconcile button")
 	}
 	if err := tt.Click("更新游戏"); err != nil {
 		t.Fatal(err)
@@ -195,6 +216,71 @@ func TestHomePreloadWaitingReleaseChipAndFormalUpdateTakeover(t *testing.T) {
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "预下载待核对"); ok {
 		t.Fatal("preload chip should hide while primary runs preload-backed update")
+	}
+}
+
+func TestHomeCancellingPreloadReconcileKeepsPreloadReadyChip(t *testing.T) {
+	m := normalFixture(state.ManagedReady)
+	m.Download.Request = 9
+	m.Download.Located, m.Download.Verified = true, true
+	m.Download.Current = "1.4.18"
+	m.Download.Kind = state.DownloadPreload
+	m.Download.Phase = state.DownloadDone
+	m.Download.Preload = state.PreloadStateWaitingRelease
+	m.Download.PreloadVersion = "1.5.0"
+	m.Download.Version = "1.5.0"
+
+	s := NewShell(m)
+	defer s.Dispose()
+	wake := make(chan struct{}, 8)
+	s.RequestFrame = func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	reconcileStarted := make(chan struct{}, 1)
+	s.GameDownloads = downloadBackendFunc(func(ctx context.Context, r DownloadRequest, _ func(state.Event)) state.Event {
+		switch r.Effect.Kind {
+		case state.EffectPreloadCheck:
+			select {
+			case reconcileStarted <- struct{}{}:
+			default:
+			}
+			<-ctx.Done()
+			return state.Event{Kind: state.PreloadFailed, Message: "已取消"}
+		case state.EffectDownloadCancel:
+			return state.Event{Kind: state.DownloadCancelled}
+		default:
+			return state.Event{Kind: state.DownloadRecoveryCleared, CurrentVersion: "1.4.18", Enabled: true}
+		}
+	})
+
+	tt := ui.NewTester(s.View, 1280, 720)
+	// Start a manual reconcile (as triggered from Settings) and then cancel it.
+	s.Dispatch(state.Event{Kind: state.PreloadReconcileRequest})
+	receiveDownload(t, reconcileStarted)
+	tt.Frame()
+	if s.Model.Download.Preload != state.PreloadStateReconcile {
+		t.Fatalf("expected reconcile state after reconcile request: %+v", s.Model.Download)
+	}
+
+	// Open cancel confirmation and confirm cancelling the in-flight version check.
+	s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.ConfirmDownloadCancel})
+	tt.Frame()
+	s.Dispatch(state.Event{Kind: state.DownloadCancel})
+	receiveDownload(t, wake)
+	tt.Frame()
+
+	if s.Model.Download.Preload != state.PreloadStateWaitingRelease || s.Model.Download.Phase != state.DownloadDone {
+		t.Fatalf("cancelling reconcile wiped completed preload state: %+v", s.Model.Download)
+	}
+	readyChip, ok := tt.AccessByRole(ui.RoleButton, "预下载已就绪")
+	if !ok || !readyChip.Disabled {
+		t.Fatalf("disabled preload ready chip missing after cancelling reconcile: ok=%v chip=%+v texts=%q", ok, readyChip, tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "启动游戏"); !ok {
+		t.Fatalf("launch button missing after cancelling reconcile: texts=%q", tt.Texts())
 	}
 }
 

@@ -143,6 +143,7 @@ type DownloadState struct {
 	preloadAutoApply, preloadFallbackUpdate bool
 	preloadReconcileAfterStage              bool
 	preloadReconcileLoops                   uint8
+	preloadBeforeReconcile                  PreloadState
 }
 type downloadOperation uint8
 
@@ -509,8 +510,17 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		d.preloadFallbackUpdate = false
 		d.preloadReconcileAfterStage = false
 		d.preloadReconcileLoops = 0
+		d.preloadBeforeReconcile = PreloadStateUnavailable
 	}
 	startPreloadReconcile := func(autoApply, fallbackUpdate bool) (Model, []Effect, bool) {
+		if d.preloadBeforeReconcile == PreloadStateUnavailable {
+			switch d.Preload {
+			case PreloadStateWaitingRelease, PreloadStateStaged, PreloadStateApplicable:
+				d.preloadBeforeReconcile = PreloadStateWaitingRelease
+			case PreloadStateStale:
+				d.preloadBeforeReconcile = PreloadStateStale
+			}
+		}
 		d.Request++
 		d.Kind = DownloadPreload
 		d.Preload = PreloadStateReconcile
@@ -778,6 +788,13 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		if !current || !d.cancelPending {
 			break
 		}
+		restorePreload := PreloadStateUnavailable
+		if d.Kind == DownloadPreload && (d.operation == downloadOperationReconcile || d.preloadBeforeReconcile != PreloadStateUnavailable) {
+			restorePreload = d.preloadBeforeReconcile
+			if restorePreload == PreloadStateUnavailable {
+				restorePreload = PreloadStateWaitingRelease
+			}
+		}
 		d.cancelPending = false
 		d.operation = downloadOperationNone
 		d.preparingUpdateBaseline = false
@@ -785,7 +802,14 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		d.Phase, d.Stage = DownloadIdle, StageIdle
 		d.Note = "cancelled"
 		if d.Kind == DownloadPreload {
-			d.Preload = PreloadStateUnavailable
+			d.Preload = restorePreload
+			if restorePreload == PreloadStateWaitingRelease {
+				d.Phase = DownloadDone
+				d.Note = "waiting-release"
+				if d.PreloadVersion != "" {
+					d.Version = d.PreloadVersion
+				}
+			}
 		}
 	case ApplyStarted:
 		// A preload reaches apply before its transaction starts (StageApply) and
@@ -1148,6 +1172,7 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 			break
 		}
 		wasReconcile := d.operation == downloadOperationReconcile
+		priorPreload := d.preloadBeforeReconcile
 		d.operation = downloadOperationNone
 		d.preparingUpdateBaseline = false
 		d.pausePending, d.cancelPending = false, false
@@ -1166,6 +1191,8 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 			switch {
 			case d.Phase == DownloadRecoveryRequired:
 				d.Preload = PreloadStateRecoveryRequired
+			case priorPreload != PreloadStateUnavailable:
+				d.Preload = priorPreload
 			case wasReconcile:
 				d.Preload = PreloadStateWaitingRelease
 			default:
