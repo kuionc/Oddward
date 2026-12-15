@@ -7,7 +7,7 @@ import "testing"
 func updatable() Model {
 	m := InitialNormal()
 	m.Managed.Phase = ManagedReady
-	m.Update = UpdateState{Phase: SelfUpdateIdle, Current: "0.1.0"}
+	m.Update = UpdateState{Phase: SelfUpdateIdle, Current: "0.1.0", ShowNotesAfterUpdate: true}
 	return m
 }
 
@@ -137,5 +137,83 @@ func TestUpdateWaitsWhileTheGameOrLoginIsBusy(t *testing.T) {
 		if !UpdateBlocked(m) {
 			t.Fatalf("restart not blocked in flow %v", flow)
 		}
+	}
+}
+
+func TestUpdateOfferFetchesRichNotesAndFencesStaleReplies(t *testing.T) {
+	m := updatable()
+	m, _ = Reduce(m, Event{Kind: UpdateCheck})
+	m, _ = Reduce(m, Event{
+		Kind:            UpdateChecked,
+		Token:           m.Update.Request,
+		Message:         "0.4.1",
+		Body:            "短摘要",
+		UpdatePublished: "2026-12-15T06:00:00Z",
+		Total:           11 << 20,
+		Enabled:         true,
+	})
+	if m.Update.Published != "2026-12-15T06:00:00Z" {
+		t.Fatalf("published = %q", m.Update.Published)
+	}
+	m, fx := Reduce(m, Event{Kind: OpenOverlay, Overlay: UpdateDetails})
+	if m.Overlay != UpdateDetails || m.Update.DialogMode != UpdateDialogOffer || m.Update.NotesStatus != UpdateNotesLoading {
+		t.Fatalf("open offer: overlay=%v mode=%v status=%v", m.Overlay, m.Update.DialogMode, m.Update.NotesStatus)
+	}
+	if len(fx) != 1 || fx[0].Kind != FetchUpdateNotes || fx[0].UpdateNotes.From != "0.1.0" || fx[0].UpdateNotes.To != "0.4.1" || fx[0].UpdateNotes.IncludeHistory {
+		t.Fatalf("unexpected fetch effect: %+v", fx)
+	}
+	// Stale token is ignored.
+	stale, _ := Reduce(m, Event{Kind: UpdateNotesLoaded, Token: m.Update.NotesRequest - 1, Body: "# stale"})
+	if stale.Update.NotesStatus != UpdateNotesLoading || stale.Update.NotesMarkdown != "" {
+		t.Fatalf("stale notes applied: %+v", stale.Update)
+	}
+	m, _ = Reduce(m, Event{Kind: UpdateNotesLoaded, Token: m.Update.NotesRequest, Body: "# Oddward v0.4.1", Message: "github-api", UpdateNotesVersions: 2})
+	if m.Update.NotesStatus != UpdateNotesReady || m.Update.NotesMarkdown != "# Oddward v0.4.1" || m.Update.NotesVersions != 2 {
+		t.Fatalf("loaded notes: %+v", m.Update)
+	}
+	// Re-opening the same offer reuses already loaded Markdown without refetching.
+	m, _ = Reduce(m, Event{Kind: Dismiss})
+	m, fx = Reduce(m, Event{Kind: OpenOverlay, Overlay: UpdateDetails})
+	if len(fx) != 0 || m.Update.NotesStatus != UpdateNotesReady {
+		t.Fatalf("re-open should reuse notes: fx=%+v status=%v", fx, m.Update.NotesStatus)
+	}
+}
+
+func TestPostUpdateAutoChangelogAndAboutHistory(t *testing.T) {
+	m := updatable()
+	m.Update.Current = "0.4.1"
+	m.Update.LastSeenVersion = "0.3.3"
+
+	// Auto post-update prompt records LastSeenVersion and loads (0.3.3, 0.4.1].
+	m, fx := Reduce(m, Event{Kind: UpdateOpenChangelog, Path: "0.3.3", Message: "0.4.1", Enabled: true})
+	if m.Overlay != UpdateDetails || m.Update.DialogMode != UpdateDialogChangelog || m.Update.LastSeenVersion != "0.4.1" {
+		t.Fatalf("post-update open: overlay=%v mode=%v lastSeen=%q", m.Overlay, m.Update.DialogMode, m.Update.LastSeenVersion)
+	}
+	if len(fx) != 2 || fx[0].Kind != SaveLastSeenVersion || fx[0].Path != "0.4.1" || fx[1].Kind != FetchUpdateNotes || fx[1].UpdateNotes.IncludeHistory {
+		t.Fatalf("post-update effects: %+v", fx)
+	}
+
+	// Failure and retry inside changelog dialog.
+	m, _ = Reduce(m, Event{Kind: UpdateNotesFailed, Token: m.Update.NotesRequest, Message: "网络超时"})
+	if m.Update.NotesStatus != UpdateNotesError || m.Update.NotesError != "网络超时" {
+		t.Fatalf("notes failed: %+v", m.Update)
+	}
+	m, fx = Reduce(m, Event{Kind: UpdateNotesRetry})
+	if m.Update.NotesStatus != UpdateNotesLoading || len(fx) != 1 || fx[0].Kind != FetchUpdateNotes {
+		t.Fatalf("retry: status=%v fx=%+v", m.Update.NotesStatus, fx)
+	}
+
+	// Toggling ShowNotesAfterUpdate works directly inside the update dialog.
+	m, fx = Reduce(m, Event{Kind: ToggleShowUpdateNotes})
+	if m.Update.ShowNotesAfterUpdate || len(fx) != 1 || fx[0].Kind != SaveShowUpdateNotes || fx[0].Enabled {
+		t.Fatalf("toggle show notes: show=%v fx=%+v", m.Update.ShowNotesAfterUpdate, fx)
+	}
+
+	// Manual changelog from About works even on unsupported dev builds and requests history.
+	dev := InitialNormal()
+	dev.Update = UpdateState{Phase: SelfUpdateUnsupported, Current: "", ShowNotesAfterUpdate: true}
+	dev, fx = Reduce(dev, Event{Kind: UpdateOpenChangelog})
+	if dev.Overlay != UpdateDetails || dev.Update.DialogMode != UpdateDialogChangelog || len(fx) != 1 || !fx[0].UpdateNotes.IncludeHistory {
+		t.Fatalf("manual dev changelog: overlay=%v fx=%+v", dev.Overlay, fx)
 	}
 }

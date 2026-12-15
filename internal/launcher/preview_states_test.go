@@ -17,15 +17,40 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
-// previewUpdate is a hand-written launcher release for review frames only.
+const previewCoverURL = "https://raw.githubusercontent.com/nerv-base/Oddward/v0.4.1/docs/screenshots/oddward-v0.4.1-cover.png"
+
+// previewUpdate is a launcher release fixture for review frames only.
 func previewUpdate(phase state.UpdatePhase, downloaded int64) state.UpdateState {
+	md := previewReleaseNotesMarkdown()
 	return state.UpdateState{
-		Phase:      phase,
-		Current:    "0.1.0",
-		Version:    "0.2.0",
-		Notes:      "· 启动器支持自更新：新版本在独立目录中校验后切换\n· 新增网络设置：系统代理、自定义代理与 GitHub 加速\n· 修复公告卡在小窗口下的截断",
-		Size:       17 << 20,
-		Downloaded: downloaded,
+		Phase:                phase,
+		Current:              "0.4.0",
+		Version:              "0.4.1",
+		Published:            "2026-12-15T06:00:00Z",
+		Notes:                "Oddward v0.4.1 游戏内活动叠加层、密码登录、塔吉多资讯与顺滑转场",
+		Size:                 11 << 20,
+		Downloaded:           downloaded,
+		ShowNotesAfterUpdate: true,
+		DialogMode:           state.UpdateDialogOffer,
+		NotesFrom:            "0.4.0",
+		NotesTo:              "0.4.1",
+		NotesStatus:          state.UpdateNotesReady,
+		NotesMarkdown:        md,
+		NotesSource:          "github-api",
+		NotesVersions:        1,
+	}
+}
+
+func previewReleaseNotesMarkdown() string {
+	if raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "releases", "v0.4.1.md")); err == nil && len(raw) > 0 {
+		return "# Oddward v0.4.1 — 游戏内活动叠加层、密码登录、塔吉多资讯与顺滑转场\n\n" + strings.TrimSpace(string(raw))
+	}
+	return "# Oddward v0.4.1\n\n![头图插画](" + previewCoverURL + ")\n\n## 这次更新了什么\n\n- **游戏内网页活动叠加层**：支持原生无痕 WebView2 承载。\n- **原生密码登录**：支持手机号密码与老虎账号密码。"
+}
+
+func preloadPreviewUpdateCover(s *Shell) {
+	if art, err := LoadArtwork(filepath.Join("..", "..", "docs", "screenshots", "oddward-v0.4.1-cover.png")); err == nil && art != nil {
+		s.SetUpdateNotesImage(previewCoverURL, art)
 	}
 }
 
@@ -259,18 +284,58 @@ func TestRenderMockStateFrames(t *testing.T) {
 		}},
 		{"27-update-panel", func(s *Shell, _ *ui.Tester) {
 			loaded(s)
+			preloadPreviewUpdateCover(s)
+			s.OpenURL = func(string) {}
 			s.Model.Update = previewUpdate(state.SelfUpdateAvailable, 0)
 			s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.UpdateDetails})
 		}},
+		{"27b-update-panel-scrolled", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			preloadPreviewUpdateCover(s)
+			s.OpenURL = func(string) {}
+			s.Model.Update = previewUpdate(state.SelfUpdateAvailable, 0)
+			s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.UpdateDetails})
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Scroll(ui.Point{X: 780, Y: 400}, 0, 460)
+			tt.Advance(500 * time.Millisecond)
+			tt.Frame()
+		}},
 		{"28-update-downloading", func(s *Shell, _ *ui.Tester) {
 			loaded(s)
+			preloadPreviewUpdateCover(s)
+			s.OpenURL = func(string) {}
 			s.Model.Update = previewUpdate(state.SelfUpdateDownloading, 7<<20)
 			s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.UpdateDetails})
 		}},
 		{"29-update-ready-blocked", func(s *Shell, _ *ui.Tester) {
 			loaded(s)
+			preloadPreviewUpdateCover(s)
+			s.OpenURL = func(string) {}
 			s.Model.Flow = state.Running
-			s.Model.Update = previewUpdate(state.SelfUpdateReady, 17<<20)
+			s.Model.Update = previewUpdate(state.SelfUpdateReady, 11<<20)
+			s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.UpdateDetails})
+		}},
+		{"29b-update-post-changelog", func(s *Shell, _ *ui.Tester) {
+			loaded(s)
+			preloadPreviewUpdateCover(s)
+			s.OpenURL = func(string) {}
+			u := previewUpdate(state.SelfUpdateCurrent, 0)
+			u.Current = "0.4.1"
+			u.DialogMode = state.UpdateDialogChangelog
+			u.NotesFrom = "0.3.3"
+			u.NotesTo = "0.4.1"
+			u.NotesIncludeHistory = false
+			u.NotesVersions = 2
+			s.Model.Update = u
+			s.Model.Overlay = state.UpdateDetails
+		}},
+		{"29c-update-panel-hc", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			preloadPreviewUpdateCover(s)
+			s.OpenURL = func(string) {}
+			tt.SetPreferences(ui.Preferences{HighContrast: true, ReduceTransparency: true, ReduceMotion: true})
+			s.Model.Update = previewUpdate(state.SelfUpdateAvailable, 0)
 			s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.UpdateDetails})
 		}},
 		{"30-settings-version", func(s *Shell, _ *ui.Tester) {

@@ -197,6 +197,9 @@ type Event struct {
 	Accounts []SavedAccount
 	// Gallery carries scalar fields for gallery events without making Model uncomparable.
 	Gallery GalleryPayload
+	// UpdatePublished and UpdateNotesVersions carry release-note metadata.
+	UpdatePublished     string
+	UpdateNotesVersions int
 }
 
 type EffectKind uint16
@@ -250,6 +253,8 @@ type Effect struct {
 	CloseToTray, AccentFollow, CheckUpdates bool
 	// Gallery carries parameters for gallery effects.
 	Gallery GalleryEffectData
+	// UpdateNotes carries query parameters for FetchUpdateNotes.
+	UpdateNotes UpdateNotesEffect
 }
 
 // NewsStatus is the state of the official announcement feed. There is no
@@ -362,6 +367,7 @@ func Initial() Model {
 		CloseToTray: true, AccentFollow: true, CheckUpdates: true,
 		Token: 1, News: NewsPending,
 		Gallery: InitialGalleryState(),
+		Update:  UpdateState{ShowNotesAfterUpdate: true},
 	}
 }
 

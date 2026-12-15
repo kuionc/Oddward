@@ -19,6 +19,9 @@ func (s *Shell) generalSection() {
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .09)))
 		s.settingRow("check-updates", "启动时检查 Oddward 更新",
 			"发现有新版本时在标题栏提示；关闭后可以在关于页手动检查。", s.Model.CheckUpdates, false, state.ToggleCheckUpdates)
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .09)))
+		s.settingRow("show-update-notes", "更新后显示更新内容",
+			"升级到新版本后首次启动时展示本次更新说明。", s.Model.Update.ShowNotesAfterUpdate, false, state.ToggleShowUpdateNotes)
 	})
 }
 

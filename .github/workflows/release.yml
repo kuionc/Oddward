@@ -87,13 +87,19 @@ jobs:
           if (!$text) { $text = "Oddward ${{ steps.version.outputs.version }}" }
           Set-Content -LiteralPath $notes -Value $text -Encoding utf8NoBOM
           "ODDWARD_NOTES=$notes" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          $rich = "docs/releases/v${{ steps.version.outputs.version }}.md"
+          if (Test-Path -LiteralPath $rich -PathType Leaf) {
+            "ODDWARD_RELEASE_NOTES=$rich" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          } else {
+            "ODDWARD_RELEASE_NOTES=$notes" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          }
       # Builds the pure Go + MyGo Native UI launcher, the stub, the
       # signed update package and the installer (no .NET SDK required).
       - name: Build, sign and package
         shell: pwsh
         env:
           ODDWARD_UPDATE_KEY: ${{ secrets.ODDWARD_UPDATE_KEY }}
-        run: ./scripts/build-release.ps1 -Version '${{ steps.version.outputs.version }}' -Notes $env:ODDWARD_NOTES
+        run: ./scripts/build-release.ps1 -Version '${{ steps.version.outputs.version }}' -Notes $env:ODDWARD_NOTES -ReleaseNotes $env:ODDWARD_RELEASE_NOTES
       - name: Write release checksums
         shell: pwsh
         run: |
@@ -120,5 +126,5 @@ jobs:
           $files = Get-ChildItem "artifacts/release/$version/publish" -File | ForEach-Object FullName
           $pre = @()
           if ($version.Contains('-')) { $pre = @('--prerelease') }
-          gh release create $env:GITHUB_REF_NAME --draft --verify-tag @pre --title "Oddward $version" --notes-file $env:ODDWARD_NOTES @files
+          gh release create $env:GITHUB_REF_NAME --draft --verify-tag @pre --title "Oddward $version" --notes-file $env:ODDWARD_RELEASE_NOTES @files
           if ($LASTEXITCODE -ne 0) { throw 'gh release create failed.' }

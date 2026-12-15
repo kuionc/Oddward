@@ -71,6 +71,7 @@ Oddward/
   app-X.Y.Z/
     .ready
     oddward-launcher.exe
+    release-notes.md
     licenses/
 ```
 

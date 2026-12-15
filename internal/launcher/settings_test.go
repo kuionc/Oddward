@@ -92,7 +92,7 @@ func TestLauncherSettingsOnlyShowsLauncherControls(t *testing.T) {
 	}
 }
 
-func TestLauncherUpdateDetailsStayBesideRail(t *testing.T) {
+func TestLauncherUpdateDetailsCenteredModal(t *testing.T) {
 	m := normalFixture(state.ManagedReady)
 	m.ReducedMotion = true
 	m.Update.Phase, m.Update.Version = state.SelfUpdateAvailable, "0.2.0"
@@ -104,14 +104,13 @@ func TestLauncherUpdateDetailsStayBesideRail(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wantSettingsDrawer(t, tt, "Oddward 更新", railWidth+sheetInset)
-}
-
-func wantSettingsDrawer(t *testing.T, tt *ui.Tester, label string, left float32) {
-	t.Helper()
-	dialog, ok := tt.AccessByRole(ui.RoleDialog, label)
-	if !ok || dialog.Bounds.X != left {
-		t.Fatalf("expected %q at X=%g, found=%t bounds=%+v", label, left, ok, dialog.Bounds)
+	dialog, ok := tt.AccessByRole(ui.RoleDialog, "Oddward 更新")
+	if !ok {
+		t.Fatal("expected centered update modal dialog")
+	}
+	r := dialog.Bounds
+	if r.W < 800 || r.H < 500 || !near(r.X+r.W/2, 512, 2) || !near(r.Y+r.H/2, 315.5, 2) {
+		t.Fatalf("expected wide centered update modal in 1024x631 window, got %+v", r)
 	}
 }
 

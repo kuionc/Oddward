@@ -56,11 +56,13 @@ type shellSignals struct {
 	overlayContent *ui.Signal[uint64]
 	mediaBar       *ui.Signal[uint64]
 
-	staminaOpen   *ui.Signal[bool]
-	newsCollapsed *ui.Signal[bool]
-	transferPeek  *ui.Signal[bool]
-	locateShown   *ui.Signal[bool]
-	mediaBarShown *ui.Signal[bool]
+	staminaOpen      *ui.Signal[bool]
+	newsCollapsed    *ui.Signal[bool]
+	transferPeek     *ui.Signal[bool]
+	locateShown      *ui.Signal[bool]
+	mediaBarShown    *ui.Signal[bool]
+	updateDialogMode *ui.Signal[state.UpdateDialogMode]
+	updateNotesMD    *ui.Signal[string]
 
 	// Input form signals synchronized with Shell's plain form fields.
 	managedPath   *ui.Signal[string]
@@ -146,11 +148,13 @@ func (s *Shell) ensureSignals() *shellSignals {
 		overlayContent: ui.NewSignal[uint64](0),
 		mediaBar:       ui.NewSignal[uint64](0),
 
-		staminaOpen:   ui.NewSignal(s.staminaOpen),
-		newsCollapsed: ui.NewSignal(s.newsCollapsed),
-		transferPeek:  ui.NewSignal(s.transferPeek),
-		locateShown:   ui.NewSignal(s.locateShown),
-		mediaBarShown: ui.NewSignal(s.mediaBarShown()),
+		staminaOpen:      ui.NewSignal(s.staminaOpen),
+		newsCollapsed:    ui.NewSignal(s.newsCollapsed),
+		transferPeek:     ui.NewSignal(s.transferPeek),
+		locateShown:      ui.NewSignal(s.locateShown),
+		mediaBarShown:    ui.NewSignal(s.mediaBarShown()),
+		updateDialogMode: ui.NewSignal(s.Model.Update.DialogMode),
+		updateNotesMD:    ui.NewSignal(s.updateNotesDisplayMarkdown()),
 
 		managedPath:   ui.NewSignal(s.ManagedPathInput),
 		downloadRate:  ui.NewSignal(s.DownloadForm.Rate),
@@ -239,6 +243,10 @@ func (s *Shell) markDirty(mask dirtyMask) {
 	syncBoolSignal(sig.newsCollapsed, s.newsCollapsed)
 	syncBoolSignal(sig.transferPeek, s.transferPeek)
 	syncBoolSignal(sig.mediaBarShown, s.mediaBarShown())
+	if sig.updateDialogMode.Peek() != s.Model.Update.DialogMode {
+		sig.updateDialogMode.Set(s.Model.Update.DialogMode)
+	}
+	syncStringSignal(sig.updateNotesMD, s.updateNotesDisplayMarkdown())
 
 	if mask&dirtyStage != 0 {
 		bumpCounter(sig.stage)

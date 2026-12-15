@@ -27,6 +27,10 @@ func (s *Shell) overlayMount() {
 			})
 			return
 		}
+		if ov == state.UpdateDetails {
+			s.updateDialogMount()
+			return
+		}
 		s.overlaySheet(ov)
 	})
 }
@@ -42,7 +46,7 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 	cancelDownload := ov == state.ConfirmDownloadCancel
 	centered := gameSettings || ov == state.LocateGame || cancelDownload
 	switch ov {
-	case state.Scenarios, state.UpdateDetails:
+	case state.Scenarios:
 		align, leftInset = style.Start, railWidth+sheetInset
 		enterPose, exitPose = style.X(-sheetEnterDistance), style.X(-sheetExitDistance)
 	}
@@ -63,8 +67,6 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 		}
 	case state.LaunchNotice:
 		title = "首次启动确认"
-	case state.UpdateDetails:
-		title = "Oddward 更新"
 	}
 	shade, tint := style.RGBA(5, 7, 14, .46), style.RGBA(12, 15, 26, .64)
 	if centered {
@@ -72,15 +74,15 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 		enterPose, exitPose = style.Scale(0.96), style.Scale(0.97)
 		shade, tint = style.RGBA(5, 7, 14, .42), style.RGBA(12, 15, 26, .62)
 	}
-	prefs := c.Preferences()
-	opaque := prefs.HighContrast || prefs.ReduceTransparency
 	ui.Overlay(func() {
-		backAttrs := []style.Attr{
+		ui.Box().Key("modal-backdrop").Style(
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Background(shade),
-		}
-		backAttrs = append(backAttrs, s.overlayBackdropMotionAttrs(opaque)...)
-		ui.Box().Key("modal-backdrop").Style(backAttrs...)
+			style.Dynamic(func() style.Attr {
+				prefs := c.Preferences()
+				return style.Of(s.overlayBackdropMotionAttrs(prefs.HighContrast || prefs.ReduceTransparency)...)
+			}),
+		)
 
 		wrapAttrs := []style.Attr{
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
@@ -162,8 +164,6 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 						case state.LaunchNotice:
 							s.managedNoticePanel()
 							ui.Box().Style(style.Grow(1))
-						case state.UpdateDetails:
-							s.updatePanel()
 						}
 					})
 				}

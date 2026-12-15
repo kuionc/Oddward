@@ -3,8 +3,12 @@
 package launcher
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"sync"
 	"testing"
 	"time"
@@ -159,7 +163,7 @@ func TestSkippingAVersionPersistsAndHidesThePill(t *testing.T) {
 	s, tt := updatableShell(t, f, 1280, 720)
 	waitFor(t, tt, "check", func() bool { return s.Model.Update.Phase == state.SelfUpdateAvailable })
 	_ = tt.Click("Oddward 新版本 v0.2.0")
-	if err := tt.Click("跳过此版本"); err != nil {
+	if err := tt.Click("忽略此版本更新"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, tt, "skip saved", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.skipped) == 1 })
@@ -168,6 +172,12 @@ func TestSkippingAVersionPersistsAndHidesThePill(t *testing.T) {
 	}
 	if _, ok := tt.Find("Oddward 新版本 v0.2.0"); ok {
 		t.Fatal("a skipped version must not keep nagging")
+	}
+	if clickFailed(tt, "启动器设置") || clickFailed(tt, "关于") {
+		t.Fatal("about section unreachable")
+	}
+	if !tt.HasText("已忽略 v0.2.0 更新") {
+		t.Fatal("about version row must report the ignored release")
 	}
 }
 
@@ -295,10 +305,222 @@ func TestSettingsStillFitWithTheVersionRowAtTheMinimumWindow(t *testing.T) {
 	tt.Advance(time.Second)
 	tt.Frame()
 	panel, _ := tt.AccessByRole(ui.RoleGroup, "启动器设置内容")
-	for _, label := range []string{"检查更新", "常规", "外观", "下载与网络", "文件", "关于"} {
+	for _, label := range []string{"更新日志", "检查更新", "常规", "外观", "下载与网络", "文件", "关于"} {
 		r, ok := tt.Find(label)
 		if !ok || r.Y+r.H > panel.Bounds.Y+panel.Bounds.H-20 {
 			t.Fatalf("%s clipped: %+v in %+v", label, r, panel.Bounds)
 		}
 	}
+}
+
+type fakeUpdateNotes struct {
+	mu       sync.Mutex
+	res      UpdateNotesResult
+	err      error
+	imgBytes []byte
+	queries  []UpdateNotesQuery
+	seen     []string
+	show     []bool
+}
+
+func (f *fakeUpdateNotes) FetchNotes(_ context.Context, q UpdateNotesQuery) (UpdateNotesResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queries = append(f.queries, q)
+	if f.err != nil {
+		return UpdateNotesResult{}, f.err
+	}
+	return f.res, nil
+}
+
+func (f *fakeUpdateNotes) FetchImage(context.Context, string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.imgBytes) == 0 {
+		return nil, errors.New("no image")
+	}
+	return f.imgBytes, nil
+}
+
+func (f *fakeUpdateNotes) SaveLastSeenVersion(_ context.Context, v string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.seen = append(f.seen, v)
+	return nil
+}
+
+func (f *fakeUpdateNotes) SaveShowNotesAfterUpdate(_ context.Context, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.show = append(f.show, enabled)
+	return nil
+}
+
+func solidCoverPNG(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestUpdateOfferRendersDualPaneMarkdownAndFramedCover(t *testing.T) {
+	coverURL := "https://raw.githubusercontent.com/nerv-base/Oddward/v0.4.1/docs/screenshots/oddward-v0.4.1-cover.png"
+	coverShade := color.RGBA{R: 35, G: 215, B: 115, A: 255}
+	notesBackend := &fakeUpdateNotes{
+		res: UpdateNotesResult{
+			Markdown: "![测试插画](" + coverURL + ")\n\n# Oddward v0.4.1\n\n## 这次更新了什么\n\n- **游戏内活动叠加层**：支持原生承载。",
+			Source:   "github-api",
+			Versions: 2,
+		},
+		imgBytes: solidCoverPNG(t, 200, 300, coverShade),
+	}
+	f := &fakeUpdates{
+		offer: UpdateOffer{
+			Version:   "0.4.1",
+			Published: "2026-12-15T06:00:00Z",
+			Notes:     "短摘要",
+			Size:      11 << 20,
+			Newer:     true,
+		},
+		restartOK: true,
+	}
+	s, tt := updatableShell(t, f, 1280, 720)
+	s.UpdateNotesBackend = notesBackend
+	var openedURL string
+	s.OpenURL = func(raw string) { openedURL = raw }
+
+	waitFor(t, tt, "check", func() bool { return s.Model.Update.Phase == state.SelfUpdateAvailable })
+	if err := tt.Click("Oddward 新版本 v0.4.1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, "markdown loaded", func() bool { return s.Model.Update.NotesStatus == state.UpdateNotesReady })
+	waitFor(t, tt, "cover image loaded", func() bool {
+		sl := s.updateNotesMedia.slot(coverURL)
+		return sl.sig.Peek() != nil
+	})
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	dialog, ok := tt.AccessByRole(ui.RoleDialog, "Oddward 更新")
+	if !ok || !near(dialog.Bounds.X+dialog.Bounds.W/2, 640, 2) {
+		t.Fatalf("expected centered dual-pane dialog in 1280x720, got found=%v bounds=%+v", ok, dialog.Bounds)
+	}
+	for _, want := range []string{"发现新版本", "v0.4.1", "已合并 2 个版本", "这次更新了什么", "游戏内活动叠加层"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing expected update text %q", want)
+		}
+	}
+	// Verify the cover illustration actually painted its emerald test pixels inside the dialog.
+	img := tt.Image()
+	foundCoverPixel := false
+	for y := int(dialog.Bounds.Y) + 20; y < int(dialog.Bounds.Y+dialog.Bounds.H)-40 && !foundCoverPixel; y += 6 {
+		for x := int(dialog.Bounds.X) + 20; x < int(dialog.Bounds.X+dialog.Bounds.W)-20; x += 6 {
+			px := img.RGBAAt(x, y)
+			if px.G > 170 && px.G > px.R+80 && px.G > px.B+40 {
+				foundCoverPixel = true
+				break
+			}
+		}
+	}
+	if !foundCoverPixel {
+		t.Fatal("expected cover illustration pixels inside update dialog")
+	}
+
+	if err := tt.Click("在 GitHub 查看 Release"); err != nil {
+		t.Fatal(err)
+	}
+	if openedURL != "https://github.com/nerv-base/Oddward/releases/tag/v0.4.1" {
+		t.Fatalf("unexpected release url %q", openedURL)
+	}
+}
+
+func TestPostUpdatePromptAndAboutChangelogFlow(t *testing.T) {
+	notesBackend := &fakeUpdateNotes{
+		res: UpdateNotesResult{
+			Markdown: "# Oddward v0.4.1\n\n更新后自动展示测试正文。",
+			Source:   "github-api",
+			Versions: 2,
+		},
+	}
+	m := settled(state.Ready)
+	m.Update = state.UpdateState{
+		Phase:                state.SelfUpdateCurrent,
+		Current:              "0.4.1",
+		ShowNotesAfterUpdate: true,
+	}
+	s := NewShell(m)
+	t.Cleanup(s.Dispose)
+	s.UpdateNotesBackend = notesBackend
+	s.PostUpdatePromptPending = true
+	s.PostUpdatePromptFrom = "0.3.3"
+
+	tt := ui.NewTester(s.View, 1280, 720)
+	tt.Frame()
+	waitFor(t, tt, "post-update changelog opened and loaded", func() bool {
+		return s.Model.Overlay == state.UpdateDetails && s.Model.Update.NotesStatus == state.UpdateNotesReady
+	})
+	tt.Frame()
+
+	dialog, ok := tt.AccessByRole(ui.RoleDialog, "最近更新内容")
+	if !ok || !near(dialog.Bounds.X+dialog.Bounds.W/2, 640, 2) {
+		t.Fatalf("expected centered post-update changelog dialog, got found=%v bounds=%+v", ok, dialog.Bounds)
+	}
+	if !tt.HasText("v0.3.3 → v0.4.1") || !tt.HasText("更新后自动展示测试正文。") {
+		t.Fatal("post-update changelog missing version range or body")
+	}
+	waitFor(t, tt, "last seen persisted", func() bool {
+		notesBackend.mu.Lock()
+		defer notesBackend.mu.Unlock()
+		return len(notesBackend.seen) == 1 && notesBackend.seen[0] == "0.4.1"
+	})
+
+	if err := tt.Click("我知道了"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Model.Overlay != state.NoOverlay {
+		t.Fatalf("expected overlay closed after ack, got %v", s.Model.Overlay)
+	}
+
+	// Open changelog manually from About page.
+	if clickFailed(tt, "启动器设置") || clickFailed(tt, "关于") || clickFailed(tt, "更新日志") {
+		t.Fatal("failed to open changelog from About")
+	}
+	waitFor(t, tt, "about history loaded", func() bool {
+		notesBackend.mu.Lock()
+		defer notesBackend.mu.Unlock()
+		return len(notesBackend.queries) >= 2 && notesBackend.queries[1].IncludeHistory
+	})
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleDialog, "更新日志"); !ok {
+		t.Fatal("expected About changelog dialog")
+	}
+}
+
+func TestExtractReleaseHeroCover(t *testing.T) {
+	t.Run("extracts cover and artist credit after h1", func(t *testing.T) {
+		md := "# Oddward v0.4.1\n\n![封面](https://raw.githubusercontent.com/nerv-base/Oddward/v0.4.1/docs/screenshots/oddward-v0.4.1-cover.png)\n\n*头图插画：[@Ryuwa](https://www.pixiv.net/users/15858722)。*\n\n## 这次更新了什么\n\n正文内容。"
+		hero, stripped := extractReleaseHeroCover(md)
+		if hero.ImageURL == "" || hero.CreditPrefix != "头图插画" || hero.CreditLinkLabel != "@Ryuwa" || hero.CreditLinkURL != "https://www.pixiv.net/users/15858722" {
+			t.Fatalf("unexpected hero: %+v", hero)
+		}
+		if stripped != "# Oddward v0.4.1\n\n## 这次更新了什么\n\n正文内容。" {
+			t.Fatalf("unexpected stripped markdown:\n%s", stripped)
+		}
+	})
+
+	t.Run("does not steal inline screenshots after body prose", func(t *testing.T) {
+		md := "# Oddward v0.4.1\n\n开头介绍段落。\n\n![截图](https://raw.githubusercontent.com/nerv-base/Oddward/v0.4.1/docs/screenshots/home.png)"
+		hero, stripped := extractReleaseHeroCover(md)
+		if hero.ImageURL != "" || stripped != md {
+			t.Fatalf("inline body screenshot must stay in flow: hero=%+v stripped=%q", hero, stripped)
+		}
+	})
 }

@@ -219,7 +219,7 @@ func main() {
 		s.ManagedStore = system.NativeSettingsStore{Store: store}
 		s.InitialManagedRoot = *gameRoot
 		s.Model.Network, s.NetworkBackend = netState, system.SystemNetwork{Network: network, Store: store}
-		selfUpdate(s, executable, network, store, saved)
+		selfUpdate(s, executable, dataRoot, db, network, store, saved)
 		if brandingStore != nil {
 			adapter := brandingCacheAdapter{cache: brandingStore}
 			s.BrandingCache = adapter

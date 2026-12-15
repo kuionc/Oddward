@@ -237,15 +237,20 @@ type Shell struct {
 	brandingStarted bool
 	brandingRetryAt time.Time
 	// GameDownloads performs native work through the injected system boundary.
-	GameDownloads     GameDownloads
-	download          downloadWork
-	DownloadForm      DownloadForm
-	UpdateBackend     UpdateBackend
-	NetworkBackend    NetworkBackend
-	NetworkForm       NetworkForm
-	workOut           chan state.Event
-	updateProgress    chan state.Event
-	updateAutoChecked bool
+	GameDownloads           GameDownloads
+	download                downloadWork
+	DownloadForm            DownloadForm
+	UpdateBackend           UpdateBackend
+	UpdateNotesBackend      UpdateNotesBackend
+	PostUpdatePromptFrom    string
+	PostUpdatePromptPending bool
+	postUpdatePrompted      bool
+	updateNotesMedia        updateNotesMedia
+	NetworkBackend          NetworkBackend
+	NetworkForm             NetworkForm
+	workOut                 chan state.Event
+	updateProgress          chan state.Event
+	updateAutoChecked       bool
 	// CheckInBackend signs and reads the saved Tajiduo link. A nil backend
 	// leaves the page in its unlinked state and touches no network.
 	CheckInBackend CheckInBackend
@@ -387,6 +392,7 @@ func (s *Shell) Dispose() {
 	s.stopAllTimers()
 	s.cancel()
 	s.disposeGallery()
+	s.updateNotesMedia.dispose()
 	s.cancelManagedWork()
 	s.pending = nil
 	s.newsPending, s.detailPending, s.brandingPending = false, false, false

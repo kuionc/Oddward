@@ -12,9 +12,8 @@ import (
 
 // liquidGlass renders MyGo's native GPU/CPU Liquid Glass material (backdrop
 // blur, curved edge lens refraction, and interactive press/hover feedback)
-// elevated with Oddward's prismatic optical rim, chromatic corner dispersion,
-// and diagonal liquid meniscus sheen. Falls back cleanly to a crisp opaque
-// surface in reduced-transparency and high-contrast modes.
+// finished with a clean uniform hairline border. Falls back cleanly to a crisp
+// opaque surface in reduced-transparency and high-contrast modes.
 type liquidGlass struct {
 	Style       glass.Style
 	Tint        s.Color
@@ -22,14 +21,10 @@ type liquidGlass struct {
 	Interactive bool
 	// OpaqueFill overrides the reduced-transparency fallback surface when non-zero.
 	OpaqueFill s.Color
-	// RimTint optionally adds an explicit hairline accent stroke.
+	// RimTint optionally overrides the uniform hairline border color.
 	RimTint s.Color
-	// Accent optionally supplies the version-derived bounce-light color for the
-	// bottom-right caustic reflection.
+	// Accent is accepted for callers passing a version tone; kept neutral on glass rims.
 	Accent s.Color
-	// NoPrism suppresses the chromatic corner dispersion when a quieter glass
-	// surface is desired.
-	NoPrism bool
 }
 
 func (g liquidGlass) AttachMaterial(e ui.Element) ui.Material {
@@ -92,96 +87,19 @@ func paintLiquidGlass(p *ui.Painter, box ui.Rect, radii [4]float32, spec liquidG
 		return
 	}
 	inner.PaintMaterial(p, box, radii)
-	accent := spec.Accent
-	if accent.A == 0 {
-		accent = accentReadable(p.Theme().Accent)
-	}
-	companion := accentCompanion(accent)
-	// Diagonal liquid meniscus sheen: bright upper-left catchlight fading into a
-	// whisper of art-reactive caustic bounce light at the lower-right corner.
+	// Gentle neutral top-down depth veil without harsh corner glare or color smears.
 	p.FillGradient(box, ui.LinearGradient{
-		Angle: 142,
+		Angle: 180,
 		Stops: []ui.GradientStop{
-			{Color: pureWhite.Alpha(.13), At: 0},
-			{Color: pureWhite.Alpha(.03), At: .30},
-			{Color: s.Transparent, At: .60},
-			{Color: accent.Alpha(.09), At: 1},
+			{Color: pureWhite.Alpha(.045), At: 0},
+			{Color: s.Transparent, At: .38},
 		},
 	}, rad)
-	if !spec.NoPrism {
-		paintPrismaticRim(p, box, rad, accent, companion, 1.0)
-	}
+	border := pureWhite.Alpha(.12)
 	if spec.RimTint.A > 0 {
-		p.Border(box, spec.RimTint, 1, rad)
+		border = spec.RimTint
 	}
-}
-
-// paintPrismaticRim traces physically inspired curved specular catchlights and
-// subtle chromatic prism dispersion fringes along a rounded glass perimeter.
-func paintPrismaticRim(p *ui.Painter, box ui.Rect, rad float32, accent, companion s.Color, intensity float32) {
-	if box.W < 8 || box.H < 8 || intensity <= 0 {
-		return
-	}
-	const k = 0.55228475
-	r := min(rad, min(box.W, box.H)/2)
-	// Subtle continuous glass envelope.
-	p.Border(box, pureWhite.Alpha(.13*intensity), 1, r)
-
-	x0, y0 := box.X+0.6, box.Y+0.6
-	x1, y1 := box.X+box.W-0.6, box.Y+box.H-0.6
-	rc := max(r-0.6, 0)
-	topSpan := min((x1-x0-2*rc)*0.56, 140)
-	leftSpan := min((y1-y0-2*rc)*0.44, 64)
-	botSpan := min((x1-x0-2*rc)*0.48, 120)
-	rightSpan := min((y1-y0-2*rc)*0.42, 58)
-
-	// 1. Primary top-left white specular catchlight arc.
-	var tl ui.Path
-	tl.MoveTo(x0, y0+rc+leftSpan).
-		LineTo(x0, y0+rc).
-		CubeTo(x0, y0+rc-k*rc, x0+rc-k*rc, y0, x0+rc, y0).
-		LineTo(x0+rc+topSpan, y0)
-	p.StrokePath(&tl, 1.25, pureWhite.Alpha(.54*intensity))
-
-	// 2. Anomaly chromatic dispersion fringe (cool cyan/companion prism split)
-	// hugging just inside the curved upper-left bezel.
-	ix0, iy0 := x0+1.1, y0+1.1
-	irc := max(rc-1.1, 0)
-	coolPrism := companion.Mix(s.Hex("#78ECFF"), .42)
-	var dispTL ui.Path
-	dispTL.MoveTo(ix0, iy0+irc+leftSpan*0.62).
-		LineTo(ix0, iy0+irc).
-		CubeTo(ix0, iy0+irc-k*irc, ix0+irc-k*irc, iy0, ix0+irc, iy0).
-		LineTo(ix0+irc+topSpan*0.66, iy0)
-	p.StrokePath(&dispTL, 1.0, coolPrism.Alpha(.34*intensity))
-
-	// 3. Bottom-right caustic bounce arc tinted by the dynamic art accent.
-	var br ui.Path
-	br.MoveTo(x1, y1-rc-rightSpan).
-		LineTo(x1, y1-rc).
-		CubeTo(x1, y1-rc+k*rc, x1-rc+k*rc, y1, x1-rc, y1).
-		LineTo(x1-rc-botSpan, y1)
-	p.StrokePath(&br, 1.15, accent.Alpha(.44*intensity))
-
-	// 4. Tight opposing specular apex glint at bottom-right (internal bounce).
-	var glintBR ui.Path
-	glintBR.MoveTo(x1, y1-rc).
-		CubeTo(x1, y1-rc+k*rc, x1-rc+k*rc, y1, x1-rc, y1)
-	p.StrokePath(&glintBR, 1.0, pureWhite.Alpha(.28*intensity))
-
-	// 5. Crisp horizontal top-lip specular gleam on wider decks & panels.
-	inset := max(r, 12)
-	if box.W > 2*inset+28 {
-		p.FillGradient(ui.Rect{X: box.X + inset, Y: box.Y + 0.5, W: box.W - 2*inset, H: 1}, ui.LinearGradient{
-			Angle: 90,
-			Stops: []ui.GradientStop{
-				{Color: s.Transparent, At: 0},
-				{Color: pureWhite.Alpha(.44 * intensity), At: .24},
-				{Color: coolPrism.Alpha(.30 * intensity), At: .58},
-				{Color: s.Transparent, At: 1},
-			},
-		}, 0)
-	}
+	p.Border(box, border, 1, rad)
 }
 
 // frostedSurface blurs the in-window backdrop evenly and layers an atmospheric
@@ -211,17 +129,16 @@ func (f frostedSurface) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]float
 
 func (f frostedSurface) String() string { return "frosted-veil" }
 
-// crystallineSurface draws a sculptural top-lit optical glass card over a
-// blurred sub-page veil, with optional top-edge prismatic aura bloom and
-// corner specular catchlights while avoiding nested backdrop muddiness.
+// crystallineSurface draws a clean translucent card over a blurred sub-page
+// veil, with optional top-edge aura bloom and a uniform subtle hairline border.
 type crystallineSurface struct {
 	Tint    s.Color
 	Border  s.Color
 	TopGlow s.Color
-	// Aura adds a soft radial prism flare along the top edge of the card (used
-	// for wish pool signatures, check-in passes, and hero character cards).
+	// Aura adds a soft radial flare along the top edge of the card (used for
+	// wish pool signatures, check-in passes, and hero character cards).
 	Aura s.Color
-	// Accent optionally tints the lower-right optical bounce arc.
+	// Accent is accepted for callers passing a version tone.
 	Accent s.Color
 }
 
@@ -246,73 +163,36 @@ func (cs crystallineSurface) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]
 	}
 	p.FillRadii(box, radii, base)
 
-	// Optional signature top-edge radial prism flare.
+	// Optional signature top-edge radial aura wash.
 	if cs.Aura.A > 0 {
 		p.FillRadialGradient(box, ui.RadialGradient{
 			Center: ui.Point{X: .48, Y: 0},
 			Radius: min(max(box.W*.65, 160), 340),
 			Stops: []ui.GradientStop{
-				{Color: cs.Aura.Alpha(.20), At: 0},
-				{Color: cs.Aura.Alpha(.06), At: .48},
+				{Color: cs.Aura.Alpha(.18), At: 0},
+				{Color: cs.Aura.Alpha(.05), At: .48},
 				{Color: s.Transparent, At: 1},
 			},
 		}, rad)
 	}
 
-	accent := cs.Accent
-	if accent.A == 0 {
-		accent = cs.Aura
-	}
-	if accent.A == 0 {
-		accent = accentReadable(p.Theme().Accent)
-	}
-	companion := accentCompanion(accent)
-
-	// Diagonal optical crystal sheen across the card face.
+	// Quiet neutral top-down depth sheen.
 	p.FillGradient(box, ui.LinearGradient{
-		Angle: 145,
+		Angle: 180,
 		Stops: []ui.GradientStop{
-			{Color: pureWhite.Alpha(.10), At: 0},
-			{Color: pureWhite.Alpha(.025), At: .32},
-			{Color: s.Transparent, At: .66},
-			{Color: accent.Alpha(.06), At: 1},
+			{Color: pureWhite.Alpha(.035), At: 0},
+			{Color: s.Transparent, At: .34},
 		},
 	}, rad)
 
-	if cs.Border.A > 0 {
-		p.Border(box, cs.Border, 1, rad)
+	border := cs.Border
+	if border.A == 0 {
+		border = pureWhite.Alpha(.10)
 	}
-	paintPrismaticRim(p, box, rad, accent, companion, .76)
-
-	// Concentrated top-edge luminous crown when a card has a distinct aura.
-	inset := max(rad, 12)
-	if box.W > 2*inset+16 {
-		glow := cs.TopGlow
-		if glow.A == 0 && cs.Aura.A > 0 {
-			glow = cs.Aura.Mix(pureWhite, .35).Alpha(.65)
-		}
-		if glow.A > 0 {
-			p.FillGradient(ui.Rect{X: box.X + inset, Y: box.Y + 0.5, W: box.W - 2*inset, H: 1.5}, ui.LinearGradient{
-				Angle: 90,
-				Stops: []ui.GradientStop{
-					{Color: s.Transparent, At: 0},
-					{Color: glow, At: .26},
-					{Color: glow.Mix(pureWhite, .35), At: .52},
-					{Color: glow, At: .76},
-					{Color: s.Transparent, At: 1},
-				},
-			}, 0)
-		}
-	}
+	p.Border(box, border, 1, rad)
 }
 
 func (cs crystallineSurface) String() string { return "crystalline" }
-
-var jewelDomeStops = []ui.GradientStop{
-	{Color: pureWhite.Alpha(.34), At: 0},
-	{Color: pureWhite.Alpha(.08), At: .62},
-	{Color: s.Transparent, At: 1},
-}
 
 // appendCircularArc appends an exact cubic Bézier approximation of a circular
 // arc from startRad to endRad (<=90 deg per segment) and returns the endpoint.
@@ -344,8 +224,8 @@ func appendCircularArc(p *ui.Path, cx, cy, rad float32, startRad, endRad float64
 	return x0, y0
 }
 
-// paintJewelCapsule renders a luminous blown-glass liquid crystal pill used for
-// Oddward's signature Launch CTA and prominent safe actions.
+// paintJewelCapsule renders a crisp, subtly shaded tone pill used for
+// Oddward's Launch CTA and prominent safe actions.
 func paintJewelCapsule(p *ui.Painter, box ui.Rect, rad float32, fill, companion s.Color, glow float32) {
 	if box.W <= 0 || box.H <= 0 {
 		return
@@ -360,49 +240,26 @@ func paintJewelCapsule(p *ui.Painter, box ui.Rect, rad float32, fill, companion 
 		p.Border(box, border, 1, rad)
 		return
 	}
-	// 1. Multi-stop jewel body: luminous upper-left crown to rich vibrant base.
-	topCol := fill.Mix(pureWhite, .14)
-	botCol := fill.Mix(ink, .14).Mix(companion.Mix(ink, .22), .12)
-	p.FillGradient(box, ui.LinearGradient{
-		Angle: 148,
-		Stops: []ui.GradientStop{
-			{Color: topCol, At: 0},
-			{Color: fill, At: .48},
-			{Color: botCol, At: 1},
-		},
-	}, rad)
-
-	// 2. Backlit radial core bloom behind the leading orbital emblem.
-	p.FillRadialGradient(box, ui.RadialGradient{
-		Center: ui.Point{X: .22, Y: .36},
-		Radius: box.H * 1.15,
-		Stops: []ui.GradientStop{
-			{Color: pureWhite.Alpha(.24 + .10*glow), At: 0},
-			{Color: pureWhite.Alpha(.06), At: .46},
-			{Color: s.Transparent, At: 1},
-		},
-	}, rad)
-
-	// 3. Curved upper liquid-glass meniscus highlight dome.
-	if box.W > 12 && box.H > 12 {
-		dome := ui.Rect{X: box.X + 2, Y: box.Y + 1.5, W: box.W - 4, H: box.H * .48}
-		p.FillGradient(dome, ui.LinearGradient{
-			Angle: 180,
-			Stops: jewelDomeStops,
-		}, max(rad-2, 0))
-	}
-
-	// 4. Lower internal caustic bounce glow.
+	topCol := fill.Mix(pureWhite, .08)
+	botCol := fill.Mix(ink, .08).Mix(companion.Mix(ink, .20), .06)
 	p.FillGradient(box, ui.LinearGradient{
 		Angle: 180,
 		Stops: []ui.GradientStop{
-			{Color: s.Transparent, At: .66},
-			{Color: fill.Mix(pureWhite, .55).Alpha(.26), At: 1},
+			{Color: topCol, At: 0},
+			{Color: fill, At: .52},
+			{Color: botCol, At: 1},
 		},
 	}, rad)
-
-	// 5. Crisp prismatic outer rim.
-	paintPrismaticRim(p, box, rad, fill.Mix(pureWhite, .50), companion, 1.05)
+	if glow > .05 {
+		p.FillGradient(box, ui.LinearGradient{
+			Angle: 180,
+			Stops: []ui.GradientStop{
+				{Color: pureWhite.Alpha(.08 * min(glow, 1)), At: 0},
+				{Color: s.Transparent, At: .55},
+			},
+		}, rad)
+	}
+	p.Border(box, pureWhite.Alpha(.20), 1, rad)
 }
 
 // paintOrbitalGauge draws a precision circular optical ring gauge starting at

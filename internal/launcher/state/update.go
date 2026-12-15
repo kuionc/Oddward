@@ -18,21 +18,65 @@ const (
 	SelfUpdateReady
 )
 
+// UpdateNotesStatus tracks loading of rich Markdown release notes.
+type UpdateNotesStatus uint8
+
+const (
+	UpdateNotesIdle UpdateNotesStatus = iota
+	UpdateNotesLoading
+	UpdateNotesReady
+	UpdateNotesError
+)
+
+// UpdateDialogMode distinguishes the dual-pane update offer dialog from the
+// single-pane changelog / post-update reading dialog.
+type UpdateDialogMode uint8
+
+const (
+	UpdateDialogOffer UpdateDialogMode = iota
+	UpdateDialogChangelog
+)
+
+// UpdateNotesEffect carries parameters for FetchUpdateNotes.
+type UpdateNotesEffect struct {
+	From           string
+	To             string
+	Fallback       string
+	IncludeHistory bool
+}
+
 // UpdateState is the self-update projection the titlebar and panels draw.
 type UpdateState struct {
 	Phase   UpdatePhase
 	Current string
 	Note    string
 	// The offered release.
-	Version, Notes string
-	Size           int64
-	Downloaded     int64
-	Error          string
+	Version, Notes, Published string
+	Size                      int64
+	Downloaded                int64
+	Error                     string
 	// Skipped is the version the user chose to skip; automatic checks stay
 	// quiet about it.
 	Skipped string
-	manual  bool
-	Request uint64
+	// ShowNotesAfterUpdate controls whether post-update changelog opens once
+	// after upgrading to a newer release.
+	ShowNotesAfterUpdate bool
+	// LastSeenVersion is the most recent version whose post-update notes were
+	// acknowledged or suppressed.
+	LastSeenVersion string
+	// DialogMode and Notes* drive the Starward-inspired Markdown release notes view.
+	DialogMode          UpdateDialogMode
+	NotesFrom           string
+	NotesTo             string
+	NotesIncludeHistory bool
+	NotesStatus         UpdateNotesStatus
+	NotesMarkdown       string
+	NotesSource         string
+	NotesVersions       int
+	NotesError          string
+	NotesRequest        uint64
+	manual              bool
+	Request             uint64
 }
 
 // UpdateDetails is the update panel.
@@ -51,6 +95,14 @@ const (
 	UpdateSkip
 	UpdateRestart
 	UpdateRestarted
+	// UpdateOpenChangelog opens UpdateDetails in reading mode (About changelog
+	// or post-update auto-announcement when Enabled is true).
+	UpdateOpenChangelog
+	UpdateNotesLoaded
+	UpdateNotesFailed
+	UpdateNotesRetry
+	ToggleShowUpdateNotes
+	UpdatePrefsLoaded
 )
 
 const (
@@ -59,6 +111,9 @@ const (
 	// SaveSkippedVersion persists Effect.Path.
 	SaveSkippedVersion
 	RestartForUpdate
+	FetchUpdateNotes
+	SaveLastSeenVersion
+	SaveShowUpdateNotes
 )
 
 // UpdateOffered reports whether a release is waiting for the user.
@@ -83,7 +138,81 @@ func reduceUpdate(m Model, e Event) (Model, []Effect, bool) {
 		if UpdateOffered(u.Phase) && m.Overlay != ConfirmQuit {
 			m.Overlay = UpdateDetails
 			m.Bar = MediaBarHidden
+			prevFrom, prevTo, prevHist := u.NotesFrom, u.NotesTo, u.NotesIncludeHistory
+			u.DialogMode = UpdateDialogOffer
+			u.NotesFrom, u.NotesTo, u.NotesIncludeHistory = u.Current, u.Version, false
+			sameTarget := prevFrom == u.NotesFrom && prevTo == u.NotesTo && prevHist == u.NotesIncludeHistory
+			if !sameTarget || u.NotesStatus != UpdateNotesReady || u.NotesMarkdown == "" {
+				return requestUpdateNotes(m, u.Notes)
+			}
 		}
+	case UpdateOpenChangelog:
+		if m.Overlay == ConfirmQuit {
+			break
+		}
+		if e.Enabled && m.Overlay != NoOverlay {
+			// Do not interrupt an already-open modal during automatic startup prompt.
+			break
+		}
+		target := e.Message
+		if target == "" {
+			target = u.Current
+		}
+		includeHistory := !e.Enabled
+		prevFrom, prevTo, prevHist := u.NotesFrom, u.NotesTo, u.NotesIncludeHistory
+		m.Overlay = UpdateDetails
+		m.Bar = MediaBarHidden
+		u.DialogMode = UpdateDialogChangelog
+		u.NotesFrom, u.NotesTo, u.NotesIncludeHistory = e.Path, target, includeHistory
+		var fx []Effect
+		if e.Enabled && target != "" && u.LastSeenVersion != target {
+			u.LastSeenVersion = target
+			fx = append(fx, Effect{Kind: SaveLastSeenVersion, Path: target})
+		}
+		sameTarget := prevFrom == u.NotesFrom && prevTo == u.NotesTo && prevHist == u.NotesIncludeHistory
+		if !sameTarget || u.NotesStatus != UpdateNotesReady || u.NotesMarkdown == "" {
+			next, fetchFx, _ := requestUpdateNotes(m, "")
+			return next, append(fx, fetchFx...), true
+		}
+		return m, fx, true
+	case UpdateNotesLoaded:
+		if e.Token != u.NotesRequest {
+			break
+		}
+		u.NotesStatus = UpdateNotesReady
+		u.NotesMarkdown = e.Body
+		u.NotesSource = e.Message
+		u.NotesVersions = e.UpdateNotesVersions
+		if u.NotesVersions <= 0 && u.NotesMarkdown != "" {
+			u.NotesVersions = 1
+		}
+		u.NotesError = ""
+	case UpdateNotesFailed:
+		if e.Token != u.NotesRequest {
+			break
+		}
+		u.NotesStatus = UpdateNotesError
+		u.NotesError = e.Message
+		if u.NotesError == "" {
+			u.NotesError = "加载更新公告失败"
+		}
+	case UpdateNotesRetry:
+		if m.Overlay != UpdateDetails {
+			break
+		}
+		fallback := ""
+		if u.DialogMode == UpdateDialogOffer {
+			fallback = u.Notes
+		}
+		return requestUpdateNotes(m, fallback)
+	case ToggleShowUpdateNotes:
+		if (m.Page == LauncherSettings && m.Overlay == NoOverlay) || m.Overlay == UpdateDetails {
+			u.ShowNotesAfterUpdate = !u.ShowNotesAfterUpdate
+			return m, []Effect{{Kind: SaveShowUpdateNotes, Enabled: u.ShowNotesAfterUpdate}}, true
+		}
+	case UpdatePrefsLoaded:
+		u.LastSeenVersion = e.Message
+		u.ShowNotesAfterUpdate = e.Enabled
 	case UpdateCheck:
 		switch u.Phase {
 		case SelfUpdateIdle, SelfUpdateCurrent, SelfUpdateFailed, SelfUpdateAvailable:
@@ -109,7 +238,10 @@ func reduceUpdate(m Model, e Event) (Model, []Effect, bool) {
 			u.Phase = SelfUpdateCurrent
 			break
 		}
-		u.Phase, u.Version, u.Notes, u.Size, u.Downloaded = SelfUpdateAvailable, e.Message, e.Body, e.Total, 0
+		if u.Version != e.Message {
+			u.NotesStatus, u.NotesMarkdown, u.NotesSource, u.NotesVersions, u.NotesError = UpdateNotesIdle, "", "", 0, ""
+		}
+		u.Phase, u.Version, u.Notes, u.Published, u.Size, u.Downloaded = SelfUpdateAvailable, e.Message, e.Body, e.UpdatePublished, e.Total, 0
 	case UpdateDownload:
 		if u.Phase == SelfUpdateAvailable {
 			u.Request++
@@ -157,4 +289,21 @@ func reduceUpdate(m Model, e Event) (Model, []Effect, bool) {
 		return m, nil, false
 	}
 	return m, nil, true
+}
+
+func requestUpdateNotes(m Model, fallback string) (Model, []Effect, bool) {
+	u := &m.Update
+	u.NotesRequest++
+	u.NotesStatus = UpdateNotesLoading
+	u.NotesError = ""
+	return m, []Effect{{
+		Kind:  FetchUpdateNotes,
+		Token: u.NotesRequest,
+		UpdateNotes: UpdateNotesEffect{
+			From:           u.NotesFrom,
+			To:             u.NotesTo,
+			Fallback:       fallback,
+			IncludeHistory: u.NotesIncludeHistory,
+		},
+	}}, true
 }
