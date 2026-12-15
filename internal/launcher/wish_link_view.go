@@ -36,10 +36,8 @@ func (s *Shell) wishLinkOverlayMount() {
 func (s *Shell) wishLinkDialogMount() {
 	c := ui.Current()
 	sig := s.ensureSignals()
-	prefs := c.Preferences()
-	opaque := prefs.HighContrast || prefs.ReduceTransparency
 	ui.Overlay(func() {
-		backAttrs := []style.Attr{
+		ui.Box().Key("wish-link-backdrop").Style(
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Background(func() style.Color {
 				if p := c.Preferences(); p.HighContrast || p.ReduceTransparency {
@@ -47,9 +45,11 @@ func (s *Shell) wishLinkDialogMount() {
 				}
 				return style.RGBA(5, 7, 12, .64)
 			}),
-		}
-		backAttrs = append(backAttrs, s.overlayBackdropMotionAttrs(opaque)...)
-		ui.Box().Key("wish-link-backdrop").Style(backAttrs...)
+			style.Dynamic(func() style.Attr {
+				prefs := c.Preferences()
+				return style.Of(s.overlayBackdropMotionAttrs(prefs.HighContrast || prefs.ReduceTransparency)...)
+			}),
+		)
 
 		wrapAttrs := []style.Attr{
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),

@@ -727,15 +727,19 @@ func (v *ViewShell) phoneForm(formGen uint64) {
 	ui.DynamicOn(func() state.LoginTab {
 		return v.stateSig.Get().Form.Tab
 	}, func(tab state.LoginTab) {
-		attrs := []style.Attr{style.Width(fieldWidth)}
-		if !c.Preferences().ReduceMotion {
-			attrs = append(attrs,
-				style.Enter(style.Opacity(0), style.Y(6)),
-				style.Exit(style.Opacity(0)),
-				ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}, ExitDuration: 110 * time.Millisecond}),
-			)
-		}
-		ui.Column().Key("login_tab_body").Style(attrs...).Children(func() {
+		ui.Column().Key("login_tab_body").Style(
+			style.Width(fieldWidth),
+			style.Dynamic(func() style.Attr {
+				if c.Preferences().ReduceMotion {
+					return style.Attr{}
+				}
+				return style.Of(
+					style.Enter(style.Opacity(0), style.Y(6)),
+					style.Exit(style.Opacity(0)),
+					ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}, ExitDuration: 110 * time.Millisecond}),
+				)
+			}),
+		).Children(func() {
 			if tab == state.TabPassword {
 				v.passwordInputs(formGen)
 			} else {
@@ -806,14 +810,17 @@ func (v *ViewShell) loginTabSwitcher() {
 								style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 4, Spread: 0, Color: style.RGBA(0, 0, 0, 0.12)}),
 							)
 						}),
-					}
-					if !c.Preferences().ReduceMotion {
-						pillAttrs = append(pillAttrs, ui.Animate(&ui.Transition{
-							Match:     loginTabMatch{},
-							Position:  true,
-							Size:      true,
-							Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.08}},
-						}))
+						style.Dynamic(func() style.Attr {
+							if c.Preferences().ReduceMotion {
+								return style.Attr{}
+							}
+							return ui.Animate(&ui.Transition{
+								Match:     loginTabMatch{},
+								Position:  true,
+								Size:      true,
+								Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.08}},
+							})
+						}),
 					}
 					ui.Box().Key("login_tab_pill").Style(pillAttrs...).PassThrough(true)
 				})

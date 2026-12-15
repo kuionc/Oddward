@@ -21,14 +21,14 @@ closure with the `mygo_noinspector` release tag.
 | Component and pinned version | License | Included text |
 | --- | --- | --- |
 | Go runtime and standard library, `go1.27.3` | BSD-3-Clause with additional patent grant | `go/LICENSE.txt`, `go/PATENTS.txt` |
-| `github.com/egoist/mygo` `v1.0.0-beta.10` | MIT | `mygo/LICENSE.txt` |
+| `github.com/egoist/mygo` `v1.0.0-beta.13` | MIT | `mygo/LICENSE.txt` |
 | MyGo `internal/shader` and `internal/shaderir`, same release | Apache-2.0 | `mygo/shader-LICENSE.txt` |
 | `github.com/ebitengine/purego` `v0.11.1` | Apache-2.0 | `purego/LICENSE.txt` |
 | `github.com/go-text/typesetting` `v0.3.5` | Unlicense OR BSD-3-Clause | `typesetting/LICENSE.txt` (both alternatives) |
-| `golang.org/x/image` `v0.46.0` | BSD-3-Clause with additional patent grant | `golang-x-image/LICENSE.txt`, `golang-x-image/PATENTS.txt` |
+| `golang.org/x/image` `v0.49.0` | BSD-3-Clause with additional patent grant | `golang-x-image/LICENSE.txt`, `golang-x-image/PATENTS.txt` |
 | `golang.org/x/net` `v0.59.0` | BSD-3-Clause with additional patent grant | `golang-x-net/LICENSE.txt`, `golang-x-net/PATENTS.txt` |
-| `golang.org/x/sys` `v0.49.0` | BSD-3-Clause with additional patent grant | `golang-x-sys/LICENSE.txt`, `golang-x-sys/PATENTS.txt` |
-| `golang.org/x/text` `v0.43.0` | BSD-3-Clause with additional patent grant | `golang-x-text/LICENSE.txt`, `golang-x-text/PATENTS.txt` |
+| `golang.org/x/sys` `v0.51.0` | BSD-3-Clause with additional patent grant | `golang-x-sys/LICENSE.txt`, `golang-x-sys/PATENTS.txt` |
+| `golang.org/x/text` `v0.45.0` | BSD-3-Clause with additional patent grant | `golang-x-text/LICENSE.txt`, `golang-x-text/PATENTS.txt` |
 | `modernc.org/sqlite` `v1.62.0` (pure-Go SQLite driver; no SQLite DLL or C toolchain is required) | BSD-3-Clause | `modernc-sqlite/LICENSE.txt`, `modernc-sqlite/THIRD-PARTY.md` |
 | SQLite amalgamation generated into `modernc.org/sqlite` `v1.62.0` (SQLite 3.54.1) | Public domain | `modernc-sqlite/SQLITE.txt` |
 | `modernc.org/libc` `v1.80.1` | BSD-3-Clause | `modernc-libc/LICENSE.txt`, `modernc-libc/THIRD-PARTY.md` |
