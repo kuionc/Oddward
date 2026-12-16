@@ -2,7 +2,10 @@
 
 package launcher
 
-import "github.com/nerv-base/Oddward/internal/gacha"
+import (
+	"github.com/nerv-base/Oddward/internal/gacha"
+	"github.com/nerv-base/Oddward/internal/launcher/state"
+)
 
 // prefetchWishIcons warms the record icons the first screen of a just-loaded
 // archive shows. The page only asks for icons while painting, so without this
@@ -10,7 +13,7 @@ import "github.com/nerv-base/Oddward/internal/gacha"
 // late. Rows are picked in column order, one row per pool at a time, so the
 // three columns fill together instead of the limited pool taking all workers.
 func (s *Shell) prefetchWishIcons(archive gacha.Archive) {
-	if !s.wishIconsEnabled() {
+	if s.Model.Page != state.WishAnalysis || !s.wishIconsEnabled() {
 		return
 	}
 	rows := wishFirstScreenRows(s.viewportW, s.viewportH)

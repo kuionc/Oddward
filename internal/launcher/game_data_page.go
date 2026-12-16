@@ -5,6 +5,7 @@ package launcher
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -27,6 +28,7 @@ type gameDataPageData struct {
 	StatusFailure state.CheckInFailure
 	Role          state.CheckInRole
 	CanLaunch     bool
+	Image         func(string) *ui.Bitmap
 
 	OnLoad      func()
 	OnStatus    func()
@@ -39,19 +41,18 @@ func (s *Shell) gameDataPage(data gameDataPageData) {
 	toneText := s.toneText()
 	surface := canvas("gamedata-surface")
 	surface.Children(func() {
-		ui.Column().Key("gamedata-header").Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(checkinInset), style.Top(checkinHeaderTop), style.Gap(6)).Children(func() {
-			s.pageKicker("HETHEREAU DOSSIER")
+		ui.Column().Key("gamedata-header").Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(checkinInset), style.Top(checkinHeaderTop), style.Gap(5)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 				ui.Text("游戏数据").Style(style.FontSize(checkinTextTitle), style.FontWeight(700), style.Grow(1))
 				if data.Loaded && data.Linked && !data.NeedsRelink {
 					s.checkInQuietButton("gamedata-refresh", "刷新", data.StatusPhase == state.CheckStatusLoading).
-						Style(style.Height(36)).OnClick(func() { gameDataInvoke(data.OnStatus) })
+						OnClick(func() { gameDataInvoke(data.OnStatus) })
 				}
 			})
 			s.gameDataSourceLine(data)
 		})
 		ui.ScrollView().Key("gamedata-body").Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(checkinInset), style.Top(checkinBodyTop), style.Bottom(checkinBottomInset)).Scrollbars(true).Children(func() {
-			ui.Column().Key("gamedata-body-column").Style(style.Width(style.Fill), style.Gap(checkinBodyGap)).Children(func() {
+			ui.Column().Key("gamedata-body-column").Style(style.Width(style.Fill), style.Gap(14)).Children(func() {
 				if !data.Loaded {
 					s.gameDataLoadCard(data)
 					return
@@ -65,25 +66,25 @@ func (s *Shell) gameDataPage(data gameDataPageData) {
 					hasLeft := len(details.Characters) > 0
 					hasRight := len(details.Areas) > 0 || details.RealEstate.Total > 0 || details.Vehicle.Total > 0
 					ui.DynamicOn(func() bool {
-						return c.Size().Get().Width >= 980 && hasLeft && hasRight
+						return c.Size().Get().Width >= 960 && hasLeft && hasRight
 					}, func(wide bool) {
 						if wide {
 							ui.Row().Key("gamedata-bento").Style(style.Width(style.Fill), style.Gap(18), style.Align(style.Start)).Children(func() {
 								ui.Column().Style(style.Grow(58), style.Basis(0), style.MinWidth(0)).Children(func() {
-									s.gameDataCharactersCard(details.Characters, data.Role.CharCount, toneText, 3)
+									s.gameDataCharactersCard(details.Characters, data.Role.CharCount, toneText, 2, data.Image)
 								})
-								ui.Column().Style(style.Grow(42), style.Basis(0), style.MinWidth(0), style.Gap(16)).Children(func() {
-									s.gameDataAreasCard(details.Areas, toneText, 1)
-									s.gameDataCollectionsCard(details.RealEstate, details.Vehicle, toneText)
+								ui.Column().Style(style.Grow(42), style.Basis(0), style.MinWidth(0)).Children(func() {
+									s.gameDataExplorationAndAssetsSheet(details.Areas, details.RealEstate, details.Vehicle, toneText)
 								})
 							})
 						} else {
-							s.gameDataCharactersCard(details.Characters, data.Role.CharCount, toneText, 4)
-							s.gameDataAreasCard(details.Areas, toneText, 2)
-							s.gameDataCollectionsCard(details.RealEstate, details.Vehicle, toneText)
+							s.gameDataCharactersCard(details.Characters, data.Role.CharCount, toneText, 2, data.Image)
+							s.gameDataExplorationAndAssetsSheet(details.Areas, details.RealEstate, details.Vehicle, toneText)
 						}
 					})
 				}
+				ui.Text("数值来自塔吉多；未提供的字段显示为空，不做推算。").
+					Style(style.FontSize(checkinTextCaption), style.TextColor(muted), style.Padding(0, 4), style.LineHeight(1.5))
 			})
 		})
 	})
@@ -119,7 +120,7 @@ func (s *Shell) gameDataSourceLine(data gameDataPageData) {
 }
 
 func (s *Shell) gameDataLoadCard(data gameDataPageData) {
-	card := checkInCard("gamedata-load")
+	card := checkInCard("gamedata-load").Style(style.Padding(24))
 	card.Children(func() {
 		title, body := "正在读取游戏数据", "读取完成后会显示角色、探索、房产和载具信息。"
 		if data.LoadFailure != state.CheckInFailureNone {
@@ -134,7 +135,7 @@ func (s *Shell) gameDataLoadCard(data gameDataPageData) {
 }
 
 func (s *Shell) gameDataAccountCard(data gameDataPageData) {
-	card := checkInCard("gamedata-account")
+	card := checkInCard("gamedata-account").Style(style.Padding(24), style.Gap(12))
 	card.Label("游戏账号与塔吉多关联")
 	card.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(checkinSpaceSM)).Children(func() {
@@ -174,33 +175,46 @@ func (s *Shell) gameDataAccountCard(data gameDataPageData) {
 }
 
 func (s *Shell) gameDataRoleCard(data gameDataPageData, toneText style.Color) {
-	card := checkInAuraCard("gamedata-role", s.tone()).Style(style.Gap(14))
+	card := checkInAuraCard("gamedata-role", s.tone()).Style(style.Padding(16, 22), style.Gap(12))
 	card.Label("角色概览")
 	card.Children(func() {
 		role := data.Role
+		haveRole := role.RoleID != "" || role.Name != ""
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(14)).Children(func() {
-			s.roleAvatarBadge(role.Name, 46)
+			s.roleAvatarBadge(role.Name, 44)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(10)).Children(func() {
 					name := role.Name
 					if name == "" {
 						name = data.RoleID
 					}
 					ui.Text(name).Style(style.FontSize(18), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true), style.Shrink(1))
-					ui.Row().Style(style.Height(20), style.Padding(0, 8), style.Radius(10), style.Align(style.Center), style.Background(style.RGBA(255, 255, 255, .07))).Children(func() {
-						ui.Text("角色概览").Style(style.FontSize(11), style.FontWeight(600), style.TextColor(muted), style.SingleLine(true))
-					})
+					ui.Text("角色概览").Style(style.FontSize(11.5), style.FontWeight(500), style.TextColor(muted), style.SingleLine(true))
 				})
-				meta := "UID " + data.RoleID
+				var metaParts []string
+				metaParts = append(metaParts, "UID "+data.RoleID)
 				if role.Server != "" {
-					meta += " · " + role.Server
+					metaParts = append(metaParts, role.Server)
 				}
-				ui.Text(meta).Style(style.Font(monoFont), style.FontSize(12), style.TextColor(muted), style.SingleLine(true), style.Shrink(1))
+				if haveRole {
+					metaParts = append(metaParts,
+						fmt.Sprintf("角色等级 %d", role.Level),
+						fmt.Sprintf("鉴别等级 %d", role.WorldLevel),
+						fmt.Sprintf("登录 %d 天", role.LoginDays),
+					)
+					if role.CharCount > 0 {
+						metaParts = append(metaParts, fmt.Sprintf("角色 %d", role.CharCount))
+					}
+					if role.AchievementTotal > 0 {
+						metaParts = append(metaParts, fmt.Sprintf("成就 %d/%d", role.Achievement, role.AchievementTotal))
+					}
+				}
+				meta := strings.Join(metaParts, " · ")
+				ui.Text(meta).Style(style.Font(monoFont), style.FontSize(12), style.TextColor(muted), style.SingleLine(true), style.Shrink(1)).Tooltip(meta)
 			})
 			ui.Text(s.checkInFetchedLine(checkInPageData{Role: role, StatusPhase: data.StatusPhase})).
 				Style(style.FontSize(checkinTextCaption), style.TextColor(muted), style.SingleLine(true))
 		})
-		haveRole := role.RoleID != "" || role.Name != ""
 		switch data.StatusPhase {
 		case state.CheckStatusFailed:
 			reason := checkInFailureText(data.StatusFailure)
@@ -233,47 +247,46 @@ func (s *Shell) gameDataRoleCard(data gameDataPageData, toneText style.Color) {
 			}
 		}
 
+		accentHairline(toneText)
 		s.roleResourceGrid(role, toneText)
-
-		// Crisp secondary badges strip.
-		secondary := fmt.Sprintf("角色等级 %d · 鉴别等级 %d · 登录 %d 天", role.Level, role.WorldLevel, role.LoginDays)
-		if role.CharCount > 0 {
-			secondary += fmt.Sprintf(" · 角色 %d", role.CharCount)
-		}
-		if role.Server != "" {
-			secondary += " · " + role.Server
-		}
-		if role.AchievementTotal > 0 {
-			secondary += fmt.Sprintf(" · 成就 %d/%d", role.Achievement, role.AchievementTotal)
-		}
-		ui.Row().Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(12), style.Background(style.RGBA(255, 255, 255, .04)), style.Align(style.Center)).Children(func() {
-			ui.Text(secondary).Style(style.FontSize(checkinTextBody), style.TextColor(paper.Alpha(.84)), style.SingleLine(true), style.Shrink(1)).Tooltip(secondary)
-		})
-		ui.Text("数值来自塔吉多；未提供的字段显示为空，不做推算。").Style(style.FontSize(checkinTextCaption), style.TextColor(muted), style.LineHeight(1.5))
 	})
 }
 
-func (s *Shell) gameDataCharactersCard(characters []state.CheckInCharacter, total int, toneText style.Color, perRow int) {
+func (s *Shell) gameDataCharactersCard(characters []state.CheckInCharacter, total int, toneText style.Color, perRow int, lookup func(string) *ui.Bitmap) {
 	if len(characters) == 0 {
 		return
 	}
-	card := checkInCard("gamedata-characters")
+	card := checkInCard("gamedata-characters").Style(style.Padding(16, 22), style.Gap(10))
 	card.Label("角色收集")
 	card.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(checkinSpaceSM)).Children(func() {
-			ui.Text("角色收集").Style(style.FontSize(checkinTextHelp), style.FontWeight(700))
+			ui.Text("角色收集").Style(style.FontSize(15), style.FontWeight(700))
 			ui.Box().Style(style.Grow(1))
 			label := fmt.Sprintf("已读取 %d 名", len(characters))
 			if total > len(characters) {
 				label += fmt.Sprintf(" · 服务器报告共 %d 名", total)
 			}
-			ui.Row().Style(style.Height(22), style.Padding(0, 10), style.Radius(11), style.Align(style.Center), style.Background(style.RGBA(255, 255, 255, .06))).Children(func() {
-				ui.Text(label).Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
+			mono(label, 11.5).Style(style.TextColor(muted))
+		})
+		hairlineRule()
+		for start := 0; start < len(characters); start += perRow {
+			start := start
+			if start > 0 {
+				hairlineRule()
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Gap(20), style.Align(style.Stretch)).Children(func() {
+				for i := 0; i < perRow; i++ {
+					if i > 0 {
+						verticalHairline()
+					}
+					if start+i < len(characters) {
+						s.gameDataCharacterEntry(characters[start+i], start+i, toneText, lookup)
+					} else {
+						ui.Box().Style(style.Grow(1), style.Basis(0))
+					}
+				}
 			})
-		})
-		s.gameDataGrid(len(characters), perRow, func(i int) {
-			s.gameDataCharacterCard(characters[i], toneText)
-		})
+		}
 	})
 }
 
@@ -291,121 +304,153 @@ func gameDataQualityColor(code string, fallback style.Color) style.Color {
 	return fallback
 }
 
-func (s *Shell) gameDataCharacterCard(ch state.CheckInCharacter, toneText style.Color) {
+// gameDataCharacterEntry renders one borderless roster entry with the
+// character's cached official square portrait (framed by a subtle quality rim)
+// and falls back to a clean initial monogram when the image is unavailable.
+func (s *Shell) gameDataCharacterEntry(ch state.CheckInCharacter, idx int, toneText style.Color, lookup func(string) *ui.Bitmap) {
+	c := ui.Current()
+	prefs := c.Preferences()
+	opaque := prefs.HighContrast || prefs.ReduceTransparency
 	qColor := gameDataQualityColor(ch.Quality, toneText)
-	card := ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(12, 14), style.Radius(15), style.Overflow(style.Clip), style.Background(style.RGBA(255, 255, 255, .048)), style.BorderWidth(1), style.BorderColor(qColor.Alpha(.22)), style.Gap(7))
-	card.Label("角色 " + ch.Name)
-	card.Children(func() {
-		// Luminous quality top radial prism flare + glowing crown bar.
-		ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Height(56), ui.GradientFill(ui.RadialGradient{
-			Center: ui.Point{X: .5, Y: 0},
-			Radius: 96,
-			Stops: []ui.GradientStop{
-				{Color: qColor.Alpha(.20), At: 0},
-				{Color: style.Transparent, At: 1},
-			},
-		})).PassThrough(true)
-
-		ui.Box().Style(style.Position(style.Absolute), style.Left(14), style.Right(14), style.Top(0), style.Height(2), style.Radius(1), style.Background(qColor.Alpha(.90))).PassThrough(true)
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(6)).Children(func() {
-			ui.Text(ch.Name).Style(style.FontSize(14), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true), style.Grow(1), style.Shrink(1))
-			if quality := gameDataQualityLabel(ch.Quality); quality != "" {
-				ui.Row().Style(style.Height(20), style.Padding(0, 7), style.Radius(10), style.Align(style.Center), style.Background(qColor.Alpha(.16)), style.BorderWidth(1), style.BorderColor(qColor.Alpha(.40))).Children(func() {
-					mono(quality, 11).Style(style.FontWeight(700), style.TextColor(qColor))
-				})
+	var img *ui.Bitmap
+	if lookup != nil && ch.ID != "" {
+		img = lookup(ch.ID)
+	}
+	iconKey := fmt.Sprintf("gamedata-char-icon-%d-%s", idx, ch.ID)
+	bg := qColor.Alpha(.12)
+	border := qColor.Alpha(.58)
+	if opaque {
+		bg = s.theme.Surface
+		border = qColor
+	}
+	entry := ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(3, 2), style.Align(style.Center), style.Gap(11))
+	entry.Label("角色 " + ch.Name)
+	entry.Children(func() {
+		if img != nil {
+			ui.Box().Style(
+				style.Width(gameDataAvatarSize), style.Height(gameDataAvatarSize), style.NoShrink(true),
+				style.Radius(gameDataAvatarRadius), style.Overflow(style.Clip),
+				style.Background(bg), style.BorderWidth(1.5), style.BorderColor(border),
+			).Children(func() {
+				ui.Image(img).Fit(ui.Contain).Key(iconKey).Style(style.Width(style.Fill), style.Height(style.Fill)).Label(ch.Name)
+			})
+		} else {
+			initial := "?"
+			if r, _ := utf8.DecodeRuneInString(ch.Name); r != utf8.RuneError && ch.Name != "" {
+				initial = string(r)
 			}
-		})
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(6)).Children(func() {
-			if element := gameDataElementLabel(ch.ElementType); element != "" {
-				s.gameDataChip(element, toneText)
-			}
-			if ch.Level > 0 {
-				mono(fmt.Sprintf("Lv.%d", ch.Level), 12).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.88)))
-			}
-			if ch.Awaken > 0 {
-				ui.Textf("觉醒 %d", ch.Awaken).Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
-			}
-		})
-		if ch.MixLevel > 0 || ch.Likeability > 0 {
+			ui.Box().Key(iconKey).Role(ui.RoleImage).Label(ch.Name+"，头像不可用").Style(
+				style.Width(gameDataAvatarSize), style.Height(gameDataAvatarSize), style.NoShrink(true),
+				style.Radius(gameDataAvatarRadius), style.Overflow(style.Clip),
+				style.Background(bg), style.BorderWidth(1.5), style.BorderColor(border),
+				style.Justify(style.Center), style.Align(style.Center),
+			).Children(func() {
+				ui.Text(initial).Style(style.FontSize(15), style.FontWeight(700), style.TextColor(qColor.Mix(pureWhite, .28)), style.SingleLine(true)).PassThrough(true)
+			})
+		}
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(7)).Children(func() {
+				ui.Text(ch.Name).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(paper), style.SingleLine(true), style.Shrink(1))
+				if quality := gameDataQualityLabel(ch.Quality); quality != "" {
+					mono(quality, 11.5).Style(style.FontWeight(700), style.TextColor(qColor))
+				}
+				if element := gameDataElementLabel(ch.ElementType); element != "" {
+					ui.Text(element).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(toneText.Alpha(.86)), style.SingleLine(true))
+				}
+				ui.Box().Style(style.Grow(1))
+				if ch.Level > 0 {
+					mono(fmt.Sprintf("Lv.%d", ch.Level), 12.5).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.88)))
+				}
+			})
 			var parts []string
+			if ch.Awaken > 0 {
+				parts = append(parts, fmt.Sprintf("觉醒 %d", ch.Awaken))
+			}
 			if ch.MixLevel > 0 {
 				parts = append(parts, fmt.Sprintf("共鸣 %d", ch.MixLevel))
 			}
 			if ch.Likeability > 0 {
 				parts = append(parts, fmt.Sprintf("好感 %d", ch.Likeability))
 			}
-			ui.Text(strings.Join(parts, " · ")).Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
-		}
-	})
-}
-
-func (s *Shell) gameDataChip(text string, tone style.Color) {
-	ui.Row().Style(style.Height(20), style.Padding(0, 8), style.Radius(10), style.Background(tone.Alpha(.14)), style.BorderWidth(checkinHairlineWidth), style.BorderColor(tone.Alpha(.38)), style.Align(style.Center)).
-		Children(func() {
-			ui.Text(text).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(tone), style.SingleLine(true))
-		})
-}
-
-func (s *Shell) gameDataAreasCard(areas []state.CheckInArea, toneText style.Color, cols int) {
-	if len(areas) == 0 {
-		return
-	}
-	card := checkInCard("gamedata-areas")
-	card.Label("区域探索")
-	card.Children(func() {
-		ui.Text("区域探索").Style(style.FontSize(checkinTextHelp), style.FontWeight(700))
-		for start := 0; start < len(areas); start += cols {
-			start := start
-			ui.Row().Style(style.Width(style.Fill), style.Gap(checkinStatGap), style.Align(style.Stretch)).Children(func() {
-				for i := 0; i < cols; i++ {
-					if start+i < len(areas) {
-						area := areas[start+i]
-						s.checkInStat(area.Name, area.Progress, area.Total, toneText)
-					} else {
-						ui.Box().Style(style.Grow(1), style.Basis(0))
-					}
-				}
-			})
-		}
-		ui.Text("进度来自塔吉多；尚未解锁的区域可能没有进度。").
-			Style(style.FontSize(checkinTextCaption), style.TextColor(muted), style.LineHeight(1.5))
-	})
-}
-
-func (s *Shell) gameDataCollectionsCard(realEstate, vehicle state.CheckInCollection, toneText style.Color) {
-	if realEstate.Total == 0 && vehicle.Total == 0 {
-		return
-	}
-	card := checkInCard("gamedata-collections")
-	card.Label("房产与载具")
-	card.Children(func() {
-		ui.Text("房产与载具").Style(style.FontSize(checkinTextHelp), style.FontWeight(700))
-		ui.Row().Style(style.Width(style.Fill), style.Gap(checkinStatGap), style.Align(style.Stretch)).Children(func() {
-			gameDataCollection("房产", realEstate, toneText)
-			gameDataCollection("载具", vehicle, toneText)
-		})
-	})
-}
-
-func gameDataCollection(label string, collection state.CheckInCollection, tone style.Color) {
-	ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(14, 16), style.Radius(14), style.Background(style.RGBA(255, 255, 255, .045)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .08)), style.Gap(8)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Text(label).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(paper), style.SingleLine(true), style.Grow(1))
-			if collection.ShowName != "" {
-				ui.Row().Style(style.Height(20), style.Padding(0, 8), style.Radius(10), style.Align(style.Center), style.Background(style.RGBA(255, 255, 255, .07))).Children(func() {
-					ui.Text("当前展示 "+collection.ShowName).Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
-				})
+			if len(parts) > 0 {
+				ui.Text(strings.Join(parts, " · ")).Style(style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true))
 			}
 		})
-		text := "—"
-		ratio := float32(0)
-		if collection.Total > 0 {
-			text = fmt.Sprintf("%d / %d", collection.Own, collection.Total)
-			ratio = min(max(float32(collection.Own)/float32(collection.Total), 0), 1)
+	})
+}
+
+// gameDataExplorationAndAssetsSheet unites Areas + Real Estate & Vehicles inside
+// one calm hairline-separated glass plane with zero nested boxes.
+func (s *Shell) gameDataExplorationAndAssetsSheet(areas []state.CheckInArea, realEstate, vehicle state.CheckInCollection, toneText style.Color) {
+	hasAreas := len(areas) > 0
+	hasCollections := realEstate.Total > 0 || vehicle.Total > 0
+	if !hasAreas && !hasCollections {
+		return
+	}
+	sheet := checkInCard("gamedata-dossier-right").Style(style.Padding(16, 22), style.Gap(12))
+	sheet.Children(func() {
+		if hasAreas {
+			ui.Column().Key("gamedata-areas").Label("区域探索").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+				ui.Text("区域探索").Style(style.FontSize(14.5), style.FontWeight(700))
+				for _, area := range areas {
+					gameDataAreaRow(area, toneText)
+				}
+				ui.Text("进度来自塔吉多；尚未解锁的区域可能没有进度。").
+					Style(style.FontSize(checkinTextCaption), style.TextColor(muted), style.LineHeight(1.4))
+			})
 		}
-		mono(text, 21).Style(style.FontWeight(700), style.TextColor(paper))
+		if hasAreas && hasCollections {
+			hairlineRule()
+		}
+		if hasCollections {
+			ui.Column().Key("gamedata-collections").Label("房产与载具").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+				ui.Text("房产与载具").Style(style.FontSize(14.5), style.FontWeight(700))
+				ui.Row().Style(style.Width(style.Fill), style.Gap(18), style.Align(style.Stretch)).Children(func() {
+					gameDataCollectionCell("房产", realEstate, toneText)
+					verticalHairline()
+					gameDataCollectionCell("载具", vehicle, accentReadable(s.toneCompanion()))
+				})
+			})
+		}
+	})
+}
+
+func gameDataAreaRow(area state.CheckInArea, tone style.Color) {
+	ratio := float32(0)
+	countText := "—"
+	pctText := ""
+	if area.Total > 0 {
+		ratio = min(max(float32(area.Progress)/float32(area.Total), 0), 1)
+		countText = fmt.Sprintf("%d / %d", area.Progress, area.Total)
+		pctText = fmt.Sprintf("%.0f%%", ratio*100)
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
+			ui.Text(area.Name).Style(style.FontSize(13), style.FontWeight(500), style.TextColor(paper), style.SingleLine(true), style.Grow(1), style.Shrink(1))
+			mono(countText, 11.5).Style(style.TextColor(muted))
+			if pctText != "" {
+				mono(pctText, 12).Style(style.FontWeight(700), style.TextColor(tone))
+			}
+		})
+		progressTrack(ratio, 3.5, tone)
+	})
+}
+
+func gameDataCollectionCell(label string, collection state.CheckInCollection, tone style.Color) {
+	ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Padding(0), style.Gap(5)).Children(func() {
+		ui.Text(label).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(muted), style.SingleLine(true))
 		if collection.Total > 0 {
-			progressTrack(ratio, checkinMeterHeight, tone)
+			ui.Row().Style(style.Align(style.End), style.Gap(4)).Children(func() {
+				mono(fmt.Sprintf("%d", collection.Own), 20).Style(style.FontWeight(700), style.TextColor(paper))
+				mono(fmt.Sprintf("/ %d", collection.Total), 11.5).Style(style.TextColor(muted), style.Padding(0, 0, 2, 0))
+			})
+			ratio := min(max(float32(collection.Own)/float32(collection.Total), 0), 1)
+			progressTrack(ratio, 3.5, tone)
+		} else {
+			mono("—", 20).Style(style.FontWeight(700), style.TextColor(paper))
+		}
+		if collection.ShowName != "" {
+			ui.Text("当前展示 "+collection.ShowName).Style(style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true)).Tooltip("当前展示 " + collection.ShowName)
 		}
 	})
 }
@@ -442,21 +487,6 @@ func gameDataElementLabel(code string) string {
 		return "相"
 	}
 	return ""
-}
-
-func (s *Shell) gameDataGrid(count, perRow int, item func(int)) {
-	for start := 0; start < count; start += perRow {
-		start := start
-		ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Stretch)).Children(func() {
-			for i := 0; i < perRow; i++ {
-				if start+i < count {
-					item(start + i)
-				} else {
-					ui.Box().Style(style.Grow(1), style.Basis(0))
-				}
-			}
-		})
-	}
 }
 
 func gameDataInvoke(fn func()) {

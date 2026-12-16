@@ -98,10 +98,9 @@ func (s *Shell) wishPage(data wishPageData) {
 	}
 	surface := canvas("wish-surface")
 	surface.Children(func() {
-		ui.Column().Key("wish-header").Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(wishInset), style.Top(wishHeaderTop), style.Gap(6)).Children(func() {
-			s.pageKicker("WISH ARCHIVE")
+		ui.Column().Key("wish-header").Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(wishInset), style.Top(wishHeaderTop), style.Gap(5)).Children(func() {
 			ui.Row().Style(style.Height(wishHeaderHeight), style.Gap(wishSpaceXL), style.Align(style.Center)).Children(func() {
-				ui.Row().Style(style.Align(style.Center), style.Gap(12), style.Grow(1), style.MinWidth(0)).Children(func() {
+				ui.Row().Style(style.Align(style.Center), style.Gap(14), style.Grow(1), style.MinWidth(0)).Children(func() {
 					ui.Text("抽卡分析").Style(style.FontSize(wishTextTitle), style.FontWeight(700), style.SingleLine(true))
 					if !data.Loading && !data.Failed && !data.Corrupt && data.Archive.RoleID != "" {
 						var totalDraws int64
@@ -114,10 +113,11 @@ func (s *Shell) wishPage(data wishPageData) {
 							totalS += ps.SCount
 						}
 						if totalDraws > 0 || totalS > 0 {
-							ui.Row().Style(style.Height(26), style.Padding(0, 10), style.Radius(13), style.Align(style.Center), style.Gap(8), style.Background(style.RGBA(255, 255, 255, .06)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .10))).Children(func() {
-								mono(fmt.Sprintf("总计 %d 抽", totalDraws), 11.5).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.90)))
-								ui.Box().Style(style.Width(1), style.Height(10), style.Background(style.RGBA(255, 255, 255, .14)))
-								mono(fmt.Sprintf("S 级 %d 条", totalS), 11.5).Style(style.FontWeight(700), style.TextColor(style.Hex("#F5C451")))
+							ui.Row().Style(style.Align(style.Center), style.Gap(10), style.Padding(4, 0, 0, 0)).Children(func() {
+								ui.Box().Style(style.Width(1), style.Height(14), style.Background(style.RGBA(255, 255, 255, .14))).PassThrough(true)
+								mono(fmt.Sprintf("总计 %d 抽", totalDraws), 12.5).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.86)))
+								ui.Text("·").Style(style.FontSize(12), style.TextColor(muted))
+								mono(fmt.Sprintf("S 级 %d 条", totalS), 12.5).Style(style.FontWeight(700), style.TextColor(toneText))
 							})
 						}
 					}
@@ -275,11 +275,11 @@ func (s *Shell) wishUpdateControl(data wishPageData) {
 		case t.Cooldown > 0:
 			label = fmt.Sprintf("%d 秒后可更新", t.Cooldown)
 		}
-		outerBg := style.RGBA(255, 255, 255, .07)
+		outerBg := style.RGBA(255, 255, 255, .06)
 		outerBorder := style.RGBA(255, 255, 255, .13)
 		if !disabled {
-			outerBg = s.tone().Alpha(.16)
-			outerBorder = s.toneText().Alpha(.42)
+			outerBg = style.RGBA(255, 255, 255, .10)
+			outerBorder = s.toneText().Alpha(.50)
 		}
 		hoverBorder := style.BorderColor(s.toneText().Alpha(.72))
 		outer := ui.Row().Style(
@@ -480,7 +480,6 @@ func wishPoolAvgColor(pool gacha.Pool, stats gacha.PoolStatistics) style.Color {
 }
 
 func (s *Shell) wishPool(data wishPageData, pool gacha.Pool, width, height float32, highlighted *ui.Signal[string]) {
-	c := ui.Current()
 	stats := data.Stats.Pools[pool]
 	name := wishPoolName(pool)
 	poolAura := wishPoolAura(pool)
@@ -489,75 +488,62 @@ func (s *Shell) wishPool(data wishPageData, pool gacha.Pool, width, height float
 	if stats.SCount > stats.Anomalous && stats.AveragePity > 0 {
 		avgRatio = float32(gacha.Ratio(pool, int(math.Round(stats.AveragePity))))
 	}
-	tileBg := func() style.Color {
-		prefs := c.Preferences()
-		if prefs.HighContrast || prefs.ReduceTransparency {
-			return s.theme.SurfaceHover
-		}
-		return style.RGBA(255, 255, 255, .045)
-	}
 	ui.Column().Key("wish-pool-"+string(pool)).Label(name).Role(ui.RoleGroup).
-		Style(style.Width(width), style.Height(height), style.NoShrink(true), style.Radius(wishCardRadius), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -4, Color: style.RGBA(0, 0, 0, .30)})).Material(crystallineSurface{Aura: poolAura, Accent: poolAura}).
+		Style(style.Width(width), style.Height(height), style.NoShrink(true), style.Radius(wishCardRadius), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 26, Spread: -6, Color: style.RGBA(0, 0, 0, .20)})).Material(crystallineSurface{Aura: poolAura, Accent: poolAura}).
 		Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(wishCardPaddingY, wishCardPaddingX), style.Gap(8)).Children(func() {
-				// Pool Title + Signature Prism Dot + Count Pill
+			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(16, 18), style.Gap(10)).Children(func() {
+				// Pool title + date span: clean single-plane header without nested badge boxes.
 				ui.Column().Style(style.Width(style.Fill), style.Gap(3)).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Height(wishPoolHeaderHeight), style.Align(style.Center), style.Gap(8)).Children(func() {
-						ui.Box().Style(style.Width(7), style.Height(7), style.Radius(3.5), style.Background(poolAura), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 10, Spread: 0, Color: poolAura.Alpha(.75)})).PassThrough(true)
+						ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(poolAura)).PassThrough(true)
 						ui.Text(name).Style(style.FontSize(wishTextPool), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true), style.Grow(1), style.Shrink(1))
-						ui.Row().Style(style.Height(22), style.Padding(0, 10), style.Radius(11), style.Align(style.Center), style.Background(poolAura.Alpha(.15)), style.BorderWidth(1), style.BorderColor(poolAura.Alpha(.38))).Tooltip("已出 S 记录").Children(func() {
-							mono(fmt.Sprint(stats.SCount), 12).Style(style.FontWeight(700), style.TextColor(poolAura.Mix(pureWhite, .28)))
-						})
+						if !stats.Earliest.IsZero() {
+							span := gacha.FormatTime(stats.Earliest, data.Location) + " — " + gacha.FormatTime(stats.Latest, data.Location)
+							ui.Text(span).Style(style.Font(monoFont), style.FontSize(10.5), style.TextColor(muted), style.SingleLine(true), style.Shrink(1)).Tooltip(span)
+						}
 					})
-					if !stats.Earliest.IsZero() {
-						span := gacha.FormatTime(stats.Earliest, data.Location) + " - " + gacha.FormatTime(stats.Latest, data.Location)
-						ui.Text(span).Style(style.FontSize(wishTextFootnote), style.TextColor(muted), style.SingleLine(true)).Tooltip(span)
-					}
 				})
 
-				// Optical Bento KPI Strip: Real Orbital Average Gauge + S Count
-				ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-					ui.Row().Style(style.Grow(1.25), style.Shrink(1), style.Padding(8, 10), style.Radius(13), style.Background(tileBg), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .08)), style.Align(style.Center), style.Gap(9)).Children(func() {
-						ui.Box().Style(style.Width(36), style.Height(36), style.NoShrink(true)).PassThrough(true).Draw(func(pt *ui.Painter, r ui.Rect) {
-							paintOrbitalGauge(pt, r, avgRatio, 2.5, style.RGBA(255, 255, 255, .13), avgColor, avgRatio > 0)
-						})
-						ui.Column().Style(style.MinWidth(0), style.Gap(1)).Children(func() {
+				// Flat editorial KPI hero: big tabular average + right-aligned S count, zero inner boxes.
+				ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.End), style.Gap(12)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
 							ui.Text("S 平均").Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
-							mono(wishPoolStatValue(stats, fmt.Sprintf("%.1f 抽", stats.AveragePity)), 17).Style(style.FontWeight(700), style.TextColor(avgColor))
+							if stats.SCount > stats.Anomalous {
+								ui.Row().Style(style.Align(style.End), style.Gap(4)).Children(func() {
+									mono(fmt.Sprintf("%.1f", stats.AveragePity), 30).Style(style.FontWeight(700), style.TextColor(avgColor))
+									ui.Text("抽").Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(avgColor.Alpha(.85)), style.Padding(0, 0, 5, 0), style.SingleLine(true))
+								})
+							} else {
+								mono("—", 30).Style(style.FontWeight(700), style.TextColor(muted))
+							}
+						})
+						ui.Column().Style(style.Align(style.End), style.Gap(2)).Children(func() {
+							ui.Text("S 统计").Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
+							mono(wishPoolStatValue(stats, fmt.Sprintf("%d 条", stats.SCount)), 20).Style(style.FontWeight(700), style.TextColor(poolAura.Mix(pureWhite, .28)))
 						})
 					})
-					ui.Column().Style(style.Grow(0.85), style.Shrink(1), style.Padding(8, 10), style.Radius(13), style.Background(tileBg), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .08)), style.Justify(style.Center), style.Gap(1)).Children(func() {
-						ui.Text("S 统计").Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
-						mono(wishPoolStatValue(stats, fmt.Sprintf("%d 条", stats.SCount)), 17).Style(style.FontWeight(700), style.TextColor(poolAura.Mix(pureWhite, .22)))
+					progressTrack(avgRatio, 2.5, avgColor)
+					// Secondary metrics directly on the plane.
+					ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+							ui.Text("累计").Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
+							mono(wishPoolStatValue(stats, fmt.Sprintf("%d 抽", stats.SumPity)), 12).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.90)))
+						})
+						ui.Box().Style(style.Grow(1))
+						ui.Row().Style(style.Gap(5), style.Align(style.Center)).Children(func() {
+							ui.Text("最欧 / 最非").Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
+							mono(wishPoolSpread(stats), 12).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.90)))
+						})
 					})
 				})
 
-				// Secondary Metrics Row (累计 / 最欧 / 最非)
-				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Padding(0, 2), style.Align(style.Center)).Children(func() {
-					ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
-						ui.Text("累计").Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
-						mono(wishPoolStatValue(stats, fmt.Sprintf("%d 抽", stats.SumPity)), 12).Style(style.FontWeight(600), style.TextColor(paper))
-					})
-					ui.Box().Style(style.Grow(1))
-					ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
-						ui.Text("最欧 / 最非").Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
-						mono(wishPoolSpread(stats), 12).Style(style.FontWeight(600), style.TextColor(paper))
-					})
-				})
+				accentHairline(poolAura)
 
-				ui.Box().Style(style.Width(style.Fill), style.Height(wishHairlineWidth), ui.GradientFill(ui.LinearGradient{
-					Angle: 90,
-					Stops: []ui.GradientStop{
-						{Color: poolAura.Alpha(.30), At: 0},
-						{Color: pureWhite.Alpha(.10), At: .45},
-						{Color: style.Transparent, At: 1},
-					},
-				})).PassThrough(true)
-
-				ui.Row().Style(style.Width(style.Fill), style.Height(20), style.Align(style.Center)).Children(func() {
-					ui.Text("出货记录").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(paper), style.SingleLine(true))
+				ui.Row().Style(style.Width(style.Fill), style.Height(18), style.Align(style.Center)).Children(func() {
+					ui.Text("出货记录").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(paper.Alpha(.88)), style.SingleLine(true))
 					ui.Box().Style(style.Grow(1))
-					ui.Textf("%d 条", stats.SCount).Style(style.FontSize(wishTextFootnote), style.TextColor(muted), style.SingleLine(true))
+					mono(fmt.Sprintf("%d 条", stats.SCount), wishTextFootnote).Style(style.TextColor(muted))
 				})
 
 				poolIdx := wishPoolIdx(pool)
@@ -658,7 +644,7 @@ func (s *Shell) wishPreparedRecord(data wishPageData, pr *wishPreparedRow, highl
 		if img != nil {
 			ui.Image(img).Fit(ui.Contain).Key(pr.iconKey).Style(style.Width(wishIconSize), style.Height(wishIconSize), style.NoShrink(true), style.Radius(wishIconRadius)).Label(pr.name)
 		} else {
-			ui.Box().Key(pr.iconKey).Style(style.Width(wishIconSize), style.Height(wishIconSize), style.NoShrink(true), style.Radius(wishIconRadius), style.Background(style.RGBA(255, 255, 255, .07)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .08))).
+			ui.Box().Key(pr.iconKey).Style(style.Width(wishIconSize), style.Height(wishIconSize), style.NoShrink(true), style.Radius(wishIconRadius), style.Background(style.RGBA(255, 255, 255, .06))).
 				Role(ui.RoleImage).Label(pr.name + "，图片不可用").Children(func() {
 				ui.Text(pr.initial).Style(style.FontSize(wishTextIcon), style.TextColor(muted), style.Position(style.Absolute), style.Left(wishIconInitialLeft), style.Top(wishIconInitialTop)).PassThrough(true)
 				if pr.isArc {
@@ -706,18 +692,14 @@ func (s *Shell) wishPreparedRecord(data wishPageData, pr *wishPreparedRow, highl
 						}
 						ui.Text(pr.name).Style(titleAttrs...)
 						if !pr.known {
-							ui.Row().Style(style.Height(16), style.Padding(0, 5), style.Radius(5), style.Align(style.Center), style.Background(style.RGBA(255, 255, 255, .06)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .08))).Children(func() {
-								ui.Text("未收录").Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true))
-							})
+							ui.Text("未收录").Style(style.FontSize(10.5), style.TextColor(muted.Alpha(.72)), style.SingleLine(true))
 						}
 					})
 				})
 				ui.Column().Style(style.Width(wishRecordPityWidth), style.NoShrink(true), style.Align(style.End)).Children(func() {
-					ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Align(style.Center), style.Gap(4)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Align(style.Center), style.Gap(5)).Children(func() {
 						if pr.featured {
-							ui.Row().Style(style.Height(16), style.Padding(0, 4), style.Radius(5), style.Align(style.Center), style.Background(wishUpAccent.Alpha(.18))).Children(func() {
-								ui.Text("up!").Style(style.FontSize(10), style.FontWeight(700), style.TextColor(wishUpAccent), style.SingleLine(true))
-							})
+							ui.Text("up!").Style(style.Font(monoFont), style.FontSize(10.5), style.FontWeight(700), style.TextColor(wishUpAccent), style.SingleLine(true))
 						}
 						ui.Text(pr.pityText).Style(style.Font(monoFont), style.FontSize(wishTextNumber), style.FontWeight(600), style.TextColor(bandColor), style.SingleLine(true))
 					})
@@ -734,14 +716,15 @@ func (s *Shell) wishSnapshot(meta gacha.PoolMeta, luckTitle string) {
 		summary += " · 规则表可能过期"
 		summaryColor = s.wishWarningColor()
 	}
-	ui.Row().Key("wish-snapshot-"+string(meta.Pool)).Style(style.Width(style.Fill), style.Padding(6, 10), style.Radius(wishSnapshotRadius), style.Background(style.RGBA(255, 255, 255, .05)), style.BorderWidth(wishHairlineWidth), style.BorderColor(style.RGBA(255, 255, 255, .09)), style.Align(style.Center), style.Gap(8)).Children(func() {
-		ui.Text(summary).Style(style.Font(monoFont), style.FontSize(wishTextIndex), style.TextColor(summaryColor), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip(summary)
-		if luckTitle != "" {
-			aura := wishPoolAura(meta.Pool)
-			ui.Row().Style(style.Height(21), style.Padding(0, 9), style.Radius(10.5), style.Align(style.Center), style.Background(aura.Alpha(.18)), style.BorderWidth(1), style.BorderColor(aura.Alpha(.42))).Children(func() {
-				ui.Text(luckTitle).Style(style.FontSize(wishTextIndex), style.FontWeight(700), style.TextColor(aura.Mix(pureWhite, .32)), style.SingleLine(true))
-			})
-		}
+	ui.Column().Key("wish-snapshot-"+string(meta.Pool)).Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+		hairlineRule()
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(10)).Children(func() {
+			ui.Text(summary).Style(style.Font(monoFont), style.FontSize(wishTextIndex), style.TextColor(summaryColor), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip(summary)
+			if luckTitle != "" {
+				aura := wishPoolAura(meta.Pool)
+				ui.Text(luckTitle).Style(style.FontSize(11.5), style.FontWeight(700), style.TextColor(aura.Mix(pureWhite, .24)), style.SingleLine(true))
+			}
+		})
 	})
 }
 

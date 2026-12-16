@@ -896,27 +896,25 @@ func (s *Shell) versionSetting() {
 	}
 	ui.Row().Key("version-setting").Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-				ui.Text("当前版本").Style(style.FontSize(14), style.FontWeight(500))
-				ui.Row().Style(style.Height(22), style.Padding(0, 8), style.Radius(11), style.Align(style.Center), style.Background(style.RGBA(255, 255, 255, .08))).Children(func() {
-					mono(version, 11).Style(style.TextColor(paper))
-				})
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text("当前版本").Style(style.FontSize(14), style.FontWeight(500), style.TextColor(muted))
+				mono(version, 13.5).Style(style.FontWeight(700), style.TextColor(paper))
 			})
 			if status != "" {
 				ui.Text(status).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
 			}
 		})
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			s.quietButton("open-changelog", "更新日志", false).Style(style.Height(34), style.Radius(10), style.Padding(0, 14)).OnClick(func() {
+			s.quietButton("open-changelog", "更新日志", false).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.UpdateOpenChangelog, Message: u.Current})
 			})
 			if state.UpdateOffered(u.Phase) {
-				s.accentButton("open-update", "查看更新").Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
+				s.accentButton("open-update", "查看更新").Style(style.Height(34), style.Radius(17), style.Padding(0, 16)).OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.UpdateDetails})
 				})
 			} else {
 				busy := u.Phase == state.SelfUpdateUnsupported || u.Phase == state.SelfUpdateChecking
-				s.quietButton("check-update", "检查更新", busy).Style(style.Height(34), style.Radius(10), style.Padding(0, 14)).OnClick(func() {
+				s.quietButton("check-update", "检查更新", busy).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.UpdateCheck, Enabled: true})
 				})
 			}
