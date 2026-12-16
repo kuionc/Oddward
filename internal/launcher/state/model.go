@@ -197,6 +197,8 @@ type Event struct {
 	Accounts []SavedAccount
 	// Gallery carries scalar fields for gallery events without making Model uncomparable.
 	Gallery GalleryPayload
+	// Storage carries disk-usage scan and cache-clear responses.
+	Storage StoragePayload
 	// UpdatePublished and UpdateNotesVersions carry release-note metadata.
 	UpdatePublished     string
 	UpdateNotesVersions int
@@ -253,6 +255,8 @@ type Effect struct {
 	CloseToTray, AccentFollow, CheckUpdates bool
 	// Gallery carries parameters for gallery effects.
 	Gallery GalleryEffectData
+	// StorageKind selects which cache bucket EffectStorageClear removes.
+	StorageKind StorageCacheKind
 	// UpdateNotes carries query parameters for FetchUpdateNotes.
 	UpdateNotes UpdateNotesEffect
 }
@@ -304,6 +308,7 @@ type Model struct {
 	Wish                WishState
 	CheckIn             CheckInState
 	Gallery             GalleryState
+	Storage             StorageState
 	DemoPaused          bool
 	NewsTab             uint8
 	NewsIndex           uint8
@@ -428,6 +433,9 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 		return next, effects
 	}
 	if next, effects, handled := reduceGallery(m, e); handled {
+		return next, effects
+	}
+	if next, effects, handled := reduceStorage(m, e); handled {
 		return next, effects
 	}
 	start := func(flow Flow, reset bool) (Model, []Effect) {

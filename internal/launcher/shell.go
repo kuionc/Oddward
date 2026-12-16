@@ -210,9 +210,15 @@ type Shell struct {
 	SaveUIChoices func(closeToTray, accentFollow, checkUpdates bool)
 	// HomeAccounts lists remembered accounts; HomeAccountUse makes one the next
 	// account the game login window proposes. Both stay nil in tests.
-	HomeAccounts    func(ctx context.Context, request uint64) ([]state.SavedAccount, string, error)
-	HomeAccountUse  func(ctx context.Context, id string) error
-	DataDir         string
+	HomeAccounts   func(ctx context.Context, request uint64) ([]state.SavedAccount, string, error)
+	HomeAccountUse func(ctx context.Context, id string) error
+	DataDir        string
+	// LocalDataDir is the local application cache/database root (%LOCALAPPDATA%\Oddward)
+	// when distinct from DataDir (%APPDATA%\Oddward).
+	LocalDataDir    string
+	LogsDir         string
+	StorageBackend  StorageBackend
+	storageOut      chan state.Event
 	theme           *ui.Theme
 	clockPaused     bool
 	now             time.Time
@@ -301,6 +307,7 @@ func NewShell(m state.Model) *Shell {
 		workOut:     make(chan state.Event, 8), updateProgress: make(chan state.Event, 1),
 		checkinOut: make(chan state.Event, 8),
 		accountOut: make(chan state.Event, 1),
+		storageOut: make(chan state.Event, 8),
 	}
 	s.StaminaIcon = decodeBundledIcon(staminaIconData)
 	s.CityStaminaIcon = decodeBundledIcon(cityStaminaIconData)
@@ -347,7 +354,7 @@ func (s *Shell) Dispatch(e state.Event) {
 
 func (s *Shell) apply(fx []state.Effect) {
 	for _, f := range fx {
-		if s.applyDownloadEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) {
+		if s.applyDownloadEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) || s.applyStorageEffect(f) {
 			continue
 		}
 		switch f.Kind {
@@ -782,6 +789,7 @@ func (s *Shell) tick(c *ui.Context) {
 	s.syncUpdate()
 	s.syncCheckIn()
 	s.syncGallery()
+	s.syncStorage()
 	s.rescheduleTimers()
 }
 
