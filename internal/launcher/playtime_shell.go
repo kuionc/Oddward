@@ -219,7 +219,7 @@ func (s *Shell) syncPlayTime() {
 			if res.event.Kind == state.PlayTimeLoad {
 				res.event.Now = s.now
 			}
-			if res.snapshot != nil && res.event.Token == s.Model.PlayTime.Request {
+			if res.snapshot != nil && res.event.Token == s.Model.PlayTime.LoadRequest {
 				s.playtime.snapshot = *res.snapshot
 			}
 			s.Dispatch(res.event)
@@ -246,6 +246,20 @@ func (s *Shell) playTimeRefNow() time.Time {
 	return now
 }
 
+// playTimeLiveDelta reports real elapsed wall time since FetchedAt while a
+// game session is actively running, or 0 otherwise.
+func (s *Shell) playTimeLiveDelta() time.Duration {
+	sum := s.playtime.snapshot.Summary
+	if !sum.ActiveRunning || sum.ActiveStartedAt.IsZero() || s.playtime.snapshot.FetchedAt.IsZero() {
+		return 0
+	}
+	now := s.playTimeRefNow()
+	if !now.After(s.playtime.snapshot.FetchedAt) {
+		return 0
+	}
+	return now.Sub(s.playtime.snapshot.FetchedAt)
+}
+
 // playTimeLiveSummary returns the snapshot summary adjusted only by real elapsed
 // wall time since FetchedAt when an observed game session is currently running.
 func (s *Shell) playTimeLiveSummary() (PlayTimeSummary, time.Duration) {
@@ -255,8 +269,7 @@ func (s *Shell) playTimeLiveSummary() (PlayTimeSummary, time.Duration) {
 	}
 	now := s.playTimeRefNow()
 	activeElapsed := max(now.Sub(sum.ActiveStartedAt), 0)
-	if !s.playtime.snapshot.FetchedAt.IsZero() && now.After(s.playtime.snapshot.FetchedAt) {
-		delta := now.Sub(s.playtime.snapshot.FetchedAt)
+	if delta := s.playTimeLiveDelta(); delta > 0 {
 		sum.TotalDuration += delta
 		sum.TodayDuration += delta
 		sum.WeekDuration += delta
@@ -266,4 +279,57 @@ func (s *Shell) playTimeLiveSummary() (PlayTimeSummary, time.Duration) {
 		}
 	}
 	return sum, activeElapsed
+}
+
+// playTimeLiveDays projects a day series (7d/30d bars, yearly heatmap, or
+// monthly calendar) with live elapsed time added to today's bucket while a game
+// session is actively running, recomputing intensity tiers consistently.
+func (s *Shell) playTimeLiveDays(days []PlayTimeDay) []PlayTimeDay {
+	delta := s.playTimeLiveDelta()
+	if delta <= 0 || len(days) == 0 {
+		return days
+	}
+	todayKey := s.playTimeRefNow().Local().Format("2006-01-02")
+	todayIdx := -1
+	for i := range days {
+		if days[i].Date == todayKey {
+			todayIdx = i
+			break
+		}
+	}
+	if todayIdx < 0 {
+		return days
+	}
+	out := make([]PlayTimeDay, len(days))
+	copy(out, days)
+	out[todayIdx].Duration += delta
+	var maxDur time.Duration
+	for _, d := range out {
+		if d.Duration > maxDur {
+			maxDur = d.Duration
+		}
+	}
+	if maxDur > 0 {
+		for i := range out {
+			out[i].Level = playTimeDayLevel(out[i].Duration, maxDur)
+		}
+	}
+	return out
+}
+
+func playTimeDayLevel(d, maxDur time.Duration) uint8 {
+	if d <= 0 || maxDur <= 0 {
+		return 0
+	}
+	ratio := float64(d) / float64(maxDur)
+	switch {
+	case ratio > 0.75:
+		return 4
+	case ratio > 0.50:
+		return 3
+	case ratio > 0.25:
+		return 2
+	default:
+		return 1
+	}
 }

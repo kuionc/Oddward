@@ -26,6 +26,9 @@ type PlayTimeBackend struct {
 	loc       *time.Location
 	heartbeat time.Duration
 	changes   chan struct{}
+
+	mu     sync.Mutex
+	active map[*trackedNativeSession]struct{}
 }
 
 // NewPlayTimeBackend opens the playtime ledger and reconciles any session left
@@ -57,7 +60,26 @@ func newPlayTimeBackend(ctx context.Context, db *database.DB, now func() time.Ti
 		loc:       loc,
 		heartbeat: heartbeat,
 		changes:   make(chan struct{}, 1),
+		active:    make(map[*trackedNativeSession]struct{}),
 	}, nil
+}
+
+// Close synchronously seals any still-running tracked session up to the current
+// instant before the database closes on launcher shutdown.
+func (b *PlayTimeBackend) Close() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	list := make([]*trackedNativeSession, 0, len(b.active))
+	for s := range b.active {
+		list = append(list, s)
+	}
+	b.mu.Unlock()
+	now := b.now()
+	for _, s := range list {
+		s.finalize(now, nil, playtime.StatusInterrupted)
+	}
 }
 
 // Changes returns a coalesced signal channel that fires whenever a tracked game
@@ -222,6 +244,9 @@ func (b *PlayTimeBackend) trackSession(ctx context.Context, inner nativeSessionA
 		hbCancel:  hbCancel,
 		hbDone:    make(chan struct{}),
 	}
+	b.mu.Lock()
+	b.active[t] = struct{}{}
+	b.mu.Unlock()
 	go t.heartbeatLoop(hbCtx)
 	return t
 }
@@ -253,6 +278,11 @@ func (t *trackedNativeSession) heartbeatLoop(ctx context.Context) {
 
 func (t *trackedNativeSession) finalize(endedAt time.Time, exitCode *uint32, status playtime.Status) {
 	t.finishOnce.Do(func() {
+		defer func() {
+			t.backend.mu.Lock()
+			delete(t.backend.active, t)
+			t.backend.mu.Unlock()
+		}()
 		t.hbCancel()
 		<-t.hbDone
 		writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

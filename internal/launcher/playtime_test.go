@@ -51,6 +51,12 @@ func (f *fakePlayTimeBackend) Delete(_ context.Context, id int64) error {
 	}
 	f.snapshot.Sessions = kept
 	f.snapshot.Summary.LaunchCount = len(kept)
+	if f.changes != nil {
+		select {
+		case f.changes <- struct{}{}:
+		default:
+		}
+	}
 	return nil
 }
 
@@ -459,5 +465,62 @@ func TestPlayTimeDialogChartsCalendarDeleteAndExport(t *testing.T) {
 	fake.mu.Unlock()
 	if len(delIDs) != 1 || delIDs[0] != 103 {
 		t.Fatalf("deletedIDs = %v, want [103]", delIDs)
+	}
+	// Verify delete did NOT strand Busy even when backend.Changes() fires concurrently.
+	if s.Model.PlayTime.Busy {
+		t.Fatal("PlayTime.Busy remained stuck true after delete completed")
+	}
+
+	// Verify closing a load error banner dismisses it cleanly.
+	s.Model.PlayTime.Error = "模拟读取失败"
+	s.Model.PlayTime.Notice = ""
+	s.markDirty(dirtyOverlay)
+	tt.Advance(40 * time.Millisecond)
+	if !tt.HasText("模拟读取失败") {
+		t.Fatal("load error banner did not render")
+	}
+	if err := tt.Click("关闭提示"); err != nil {
+		t.Fatalf("click close notice button: %v", err)
+	}
+	tt.Advance(200 * time.Millisecond)
+	if s.Model.PlayTime.Error != "" || tt.HasText("模拟读取失败") {
+		t.Fatalf("closing error banner did not clear PlayTime.Error: %q", s.Model.PlayTime.Error)
+	}
+}
+
+func TestPlayTimeLiveDaysAdvanceAllChartsWhileRunning(t *testing.T) {
+	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.Local)
+	snap := samplePlayTimeSnapshot(now, true)
+	s := NewShell(normalFixture(state.ManagedRunning))
+	defer s.Dispose()
+	s.now = now
+	s.SetPlayTimeSnapshot(snap)
+
+	// Advance 25 minutes while game stays running without reloading from DB.
+	s.now = now.Add(25 * time.Minute)
+	wantToday := 95*time.Minute + 25*time.Minute
+
+	sum, live := s.playTimeLiveSummary()
+	if sum.TodayDuration != wantToday || live != 47*time.Minute {
+		t.Fatalf("live summary = (today=%v live=%v), want (%v, 47m)", sum.TodayDuration, live, wantToday)
+	}
+	for name, series := range map[string][]PlayTimeDay{
+		"Recent7":     s.playTimeLiveDays(s.playtime.snapshot.Recent7),
+		"Recent30":    s.playTimeLiveDays(s.playtime.snapshot.Recent30),
+		"YearHeatmap": s.playTimeLiveDays(s.playtime.snapshot.YearHeatmap),
+		"MonthDays":   s.playTimeLiveDays(s.playtime.snapshot.MonthDays),
+	} {
+		var found bool
+		for _, d := range series {
+			if d.Date == "2026-12-16" {
+				found = true
+				if d.Duration != wantToday {
+					t.Fatalf("%s today duration = %v, want %v", name, d.Duration, wantToday)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing today bucket 2026-12-16", name)
+		}
 	}
 }

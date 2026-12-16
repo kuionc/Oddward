@@ -437,9 +437,9 @@ func (s *Shell) playTimeTrendCardMount(sig *shellSignals) {
 
 func (s *Shell) playTimeTrendDays(rng state.PlayTimeChartRange) ([]PlayTimeDay, string) {
 	if rng == state.PlayTimeRange30Days {
-		return s.playtime.snapshot.Recent30, "近 30 天"
+		return s.playTimeLiveDays(s.playtime.snapshot.Recent30), "近 30 天"
 	}
-	return s.playtime.snapshot.Recent7, "近 7 天"
+	return s.playTimeLiveDays(s.playtime.snapshot.Recent7), "近 7 天"
 }
 
 func (s *Shell) playTimeTrendBarsBody(days []PlayTimeDay, selectedDate string, toneText style.Color, sig *shellSignals) {
@@ -631,7 +631,7 @@ func (s *Shell) playTimeActivityCardMount(sig *shellSignals) {
 						target = pt.SelectedDate
 					}
 					if target != "" {
-						if d, ok := findPlayTimeDay(snap, target); ok {
+						if d, ok := s.findPlayTimeDay(target); ok {
 							mono(fmt.Sprintf("%s · %s", d.Date, state.FormatPlayTimeFull(d.Duration)), 11).
 								Style(style.FontWeight(600), style.TextColor(toneText), style.SingleLine(true))
 							return
@@ -654,9 +654,9 @@ func (s *Shell) playTimeActivityCardMount(sig *shellSignals) {
 					pt := s.Model.PlayTime
 					snap := s.playtime.snapshot
 					if pt.CalendarMode == state.PlayTimeCalMonth {
-						s.playTimeMonthCalendar(snap.MonthDays, pt.SelectedDate, s.toneText(), sig)
+						s.playTimeMonthCalendar(s.playTimeLiveDays(snap.MonthDays), pt.SelectedDate, s.toneText(), sig)
 					} else {
-						s.playTimeYearHeatmapView(snap.YearHeatmap, pt.SelectedDate, s.toneText(), sig)
+						s.playTimeYearHeatmapView(s.playTimeLiveDays(snap.YearHeatmap), pt.SelectedDate, s.toneText(), sig)
 					}
 				})
 			})
@@ -979,7 +979,7 @@ func (s *Shell) playTimeSessionRow(sess PlayTimeSession, pt state.PlayTimeState,
 					mono("v"+sess.GameVersion, 10.5).Style(style.TextColor(muted), style.SingleLine(true))
 				}
 				if sess.Status == PlayTimeInterrupted {
-					ui.Text("仅计至上次确认运行时间").Style(style.FontSize(10.5), style.TextColor(muted), style.SingleLine(true))
+					ui.Text("启动器中断观察，仅计入已确认运行时间").Style(style.FontSize(10.5), style.TextColor(muted), style.SingleLine(true))
 				}
 			})
 		})
@@ -1148,8 +1148,14 @@ func playTimeCalendarCellColor(level uint8, toneText style.Color) style.Color {
 	}
 }
 
-func findPlayTimeDay(snap PlayTimeSnapshot, date string) (PlayTimeDay, bool) {
-	for _, list := range [][]PlayTimeDay{snap.YearHeatmap, snap.MonthDays, snap.Recent30, snap.Recent7} {
+func (s *Shell) findPlayTimeDay(date string) (PlayTimeDay, bool) {
+	snap := s.playtime.snapshot
+	for _, list := range [][]PlayTimeDay{
+		s.playTimeLiveDays(snap.YearHeatmap),
+		s.playTimeLiveDays(snap.MonthDays),
+		s.playTimeLiveDays(snap.Recent30),
+		s.playTimeLiveDays(snap.Recent7),
+	} {
 		for _, d := range list {
 			if d.Date == date {
 				return d, true

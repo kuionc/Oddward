@@ -231,7 +231,7 @@ func (s *Shell) homePlayTimePopoverTiles(sum PlayTimeSummary) {
 }
 
 func (s *Shell) homePlayTimeMiniChart(toneText style.Color) {
-	days := s.playtime.snapshot.Recent7
+	days := s.playTimeLiveDays(s.playtime.snapshot.Recent7)
 	var weekTotal time.Duration
 	var maxDur time.Duration
 	for _, d := range days {

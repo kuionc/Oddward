@@ -92,6 +92,53 @@ func TestPlayTimeOpenPeriodStepDeleteAndExportRules(t *testing.T) {
 	}
 }
 
+func TestPlayTimeConcurrentLoadDoesNotStrandBusyOrErrorBanner(t *testing.T) {
+	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.Local)
+	m := InitialNormal()
+	m, fx := Reduce(m, Event{Kind: PlayTimeOpen, Now: now})
+	m, _ = Reduce(m, Event{Kind: PlayTimeLoaded, Token: fx[0].Token})
+
+	// 1) Interleaved PlayTimeLoad during delete must NOT drop PlayTimeDeleted or strand Busy.
+	m, _ = Reduce(m, Event{Kind: PlayTimeRequestDelete, PlayTime: PlayTimePayload{SessionID: 99}})
+	m, delFX := Reduce(m, Event{Kind: PlayTimeConfirmDelete})
+	if !m.PlayTime.Busy || len(delFX) != 1 || delFX[0].Kind != EffectPlayTimeDelete {
+		t.Fatalf("expected delete effect: state=%+v fx=%+v", m.PlayTime, delFX)
+	}
+	// Backend notify() or midnight tick fires PlayTimeLoad before PlayTimeDeleted arrives.
+	m, loadFX := Reduce(m, Event{Kind: PlayTimeLoad, Now: now})
+	m, _ = Reduce(m, Event{Kind: PlayTimeLoaded, Token: loadFX[0].Token})
+	m, reloadFX := Reduce(m, Event{Kind: PlayTimeDeleted, Token: delFX[0].Token})
+	if m.PlayTime.Busy || m.PlayTime.Notice == "" || len(reloadFX) != 1 || reloadFX[0].Kind != EffectPlayTimeLoad {
+		t.Fatalf("interleaved load stranded delete Busy: state=%+v fx=%+v", m.PlayTime, reloadFX)
+	}
+
+	// 2) Interleaved PlayTimeLoad during export pick & write must NOT drop export completion.
+	m, expFX := Reduce(m, Event{Kind: PlayTimeRequestExport, PlayTime: PlayTimePayload{ExportFormat: PlayTimeExportJSON}})
+	m, loadFX = Reduce(m, Event{Kind: PlayTimeLoad, Now: now})
+	m, _ = Reduce(m, Event{Kind: PlayTimeLoaded, Token: loadFX[0].Token})
+	m, writeFX := Reduce(m, Event{Kind: PlayTimeExportPicked, Token: expFX[0].Token, Path: `C:\tmp\playtime.json`})
+	if len(writeFX) != 1 || writeFX[0].Kind != EffectPlayTimeExport {
+		t.Fatalf("interleaved load dropped PlayTimeExportPicked: state=%+v fx=%+v", m.PlayTime, writeFX)
+	}
+	m, loadFX = Reduce(m, Event{Kind: PlayTimeLoad, Now: now})
+	m, _ = Reduce(m, Event{Kind: PlayTimeLoaded, Token: loadFX[0].Token})
+	m, _ = Reduce(m, Event{Kind: PlayTimeExported, Token: writeFX[0].Token})
+	if m.PlayTime.Busy || m.PlayTime.NoticeIsError || m.PlayTime.Notice == "" {
+		t.Fatalf("interleaved load stranded export Busy: %+v", m.PlayTime)
+	}
+
+	// 3) PlayTimeClearNotice must also dismiss a load Error banner.
+	m, failLoadFX := Reduce(m, Event{Kind: PlayTimeLoad, Now: now})
+	m, _ = Reduce(m, Event{Kind: PlayTimeLoadFailed, Token: failLoadFX[0].Token, Message: "读取失败"})
+	if m.PlayTime.Error != "读取失败" {
+		t.Fatalf("expected load error, got %q", m.PlayTime.Error)
+	}
+	m, _ = Reduce(m, Event{Kind: PlayTimeClearNotice})
+	if m.PlayTime.Error != "" || m.PlayTime.Notice != "" || m.PlayTime.NoticeIsError {
+		t.Fatalf("PlayTimeClearNotice must clear Error too: %+v", m.PlayTime)
+	}
+}
+
 func TestFormatPlayTimeHelpers(t *testing.T) {
 	if got := FormatPlayTimePill(0); got != "0 分钟" {
 		t.Fatalf("pill 0 = %q", got)

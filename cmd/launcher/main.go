@@ -126,6 +126,8 @@ func main() {
 	playTimeBackend, err := system.NewPlayTimeBackend(context.Background(), db)
 	if err != nil {
 		log.Printf("playtime backend unavailable: %v", err)
+	} else {
+		defer playTimeBackend.Close()
 	}
 	// The production backends are built before the window exists: adopting the
 	// records of an older build has to finish before the interface can read or

@@ -177,3 +177,51 @@ func TestPlayTimeBackendTracksCleanCrashAndInterruptedSessions(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayTimeBackendCloseFlushesActiveSessionBeforeDBClose(t *testing.T) {
+	ctx := context.Background()
+	db := dbtest.Open(t)
+	loc := time.FixedZone("CST", 8*3600)
+
+	var clockMu sync.Mutex
+	cur := time.Date(2026, 12, 16, 20, 0, 0, 0, loc)
+	now := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return cur
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		cur = cur.Add(d)
+		clockMu.Unlock()
+	}
+
+	// Long heartbeat so no heartbeat fires before launcher closes.
+	backend, err := newPlayTimeBackend(ctx, db, now, loc, time.Hour)
+	if err != nil {
+		t.Fatalf("newPlayTimeBackend: %v", err)
+	}
+	fake := &trackedSessionFake{
+		identity: process.Identity{PID: 7777, CreationTime: 990001},
+		version:  "0.4.2",
+		release:  make(chan struct{}),
+	}
+	sess := nativeSession{session: backend.trackSession(ctx, fake)}
+	advance(12*time.Minute + 30*time.Second)
+
+	// Simulate launcher shutdown: backend.Close() runs synchronously before db.Close().
+	backend.Close()
+
+	snap, err := backend.Load(ctx, launcher.PlayTimeQuery{Year: 2026, Month: 12})
+	if err != nil {
+		t.Fatalf("load after Close: %v", err)
+	}
+	if snap.Summary.ActiveRunning || len(snap.Sessions) != 1 {
+		t.Fatalf("unexpected snapshot after Close: %+v", snap.Summary)
+	}
+	if snap.Sessions[0].Status != launcher.PlayTimeInterrupted || snap.Sessions[0].Duration != 12*time.Minute+30*time.Second {
+		t.Fatalf("Close did not flush exact elapsed time before DB close: %+v", snap.Sessions[0])
+	}
+	close(fake.release)
+	_ = sess.Close()
+}

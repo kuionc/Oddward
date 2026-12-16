@@ -103,7 +103,8 @@ type PlayTimeState struct {
 	Error           string
 	Notice          string
 	NoticeIsError   bool
-	Request         uint64
+	LoadRequest     uint64
+	ActionRequest   uint64
 	Tab             PlayTimeTab
 	ChartRange      PlayTimeChartRange
 	CalendarMode    PlayTimeCalendarMode
@@ -123,6 +124,7 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 			return m, nil, true
 		}
 		m.Overlay = NoOverlay
+		m.PlayTime.Error = ""
 		m.PlayTime.Notice = ""
 		m.PlayTime.NoticeIsError = false
 		return m, nil, true
@@ -143,12 +145,12 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 		p.SelectedMonth = int(now.Month())
 	}
 	requestLoad := func() Effect {
-		p.Request++
+		p.LoadRequest++
 		p.Loading = true
 		p.Error = ""
 		return Effect{
 			Kind:  EffectPlayTimeLoad,
-			Token: p.Request,
+			Token: p.LoadRequest,
 			PlayTime: PlayTimeEffectData{
 				Year:  p.SelectedYear,
 				Month: p.SelectedMonth,
@@ -161,7 +163,7 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 		ensurePeriod(e.Now)
 		return m, []Effect{requestLoad()}, true
 	case PlayTimeLoaded:
-		if e.Token != p.Request {
+		if e.Token != p.LoadRequest {
 			break
 		}
 		p.Loaded = true
@@ -176,7 +178,7 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 			p.SelectedMonth = e.PlayTime.Month
 		}
 	case PlayTimeLoadFailed:
-		if e.Token != p.Request {
+		if e.Token != p.LoadRequest {
 			break
 		}
 		p.Loading = false
@@ -279,16 +281,16 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 		p.Busy = true
 		p.Notice = ""
 		p.NoticeIsError = false
-		p.Request++
+		p.ActionRequest++
 		return m, []Effect{{
 			Kind:  EffectPlayTimeDelete,
-			Token: p.Request,
+			Token: p.ActionRequest,
 			PlayTime: PlayTimeEffectData{
 				SessionID: id,
 			},
 		}}, true
 	case PlayTimeDeleted:
-		if e.Token != p.Request {
+		if e.Token != p.ActionRequest {
 			break
 		}
 		p.Busy = false
@@ -296,7 +298,7 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 		p.NoticeIsError = false
 		return m, []Effect{requestLoad()}, true
 	case PlayTimeDeleteFailed:
-		if e.Token != p.Request {
+		if e.Token != p.ActionRequest {
 			break
 		}
 		p.Busy = false
@@ -313,16 +315,16 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 		p.ExportFormat = e.PlayTime.ExportFormat
 		p.Notice = ""
 		p.NoticeIsError = false
-		p.Request++
+		p.ActionRequest++
 		return m, []Effect{{
 			Kind:  EffectPlayTimePickExport,
-			Token: p.Request,
+			Token: p.ActionRequest,
 			PlayTime: PlayTimeEffectData{
 				ExportFormat: p.ExportFormat,
 			},
 		}}, true
 	case PlayTimeExportPicked:
-		if e.Token != p.Request {
+		if e.Token != p.ActionRequest {
 			break
 		}
 		if e.Path == "" {
@@ -331,21 +333,21 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 		}
 		return m, []Effect{{
 			Kind:  EffectPlayTimeExport,
-			Token: p.Request,
+			Token: p.ActionRequest,
 			PlayTime: PlayTimeEffectData{
 				ExportFormat: p.ExportFormat,
 				Path:         e.Path,
 			},
 		}}, true
 	case PlayTimeExported:
-		if e.Token != p.Request {
+		if e.Token != p.ActionRequest {
 			break
 		}
 		p.Busy = false
 		p.Notice = "已导出游戏时长记录"
 		p.NoticeIsError = false
 	case PlayTimeExportFailed:
-		if e.Token != p.Request {
+		if e.Token != p.ActionRequest {
 			break
 		}
 		p.Busy = false
@@ -355,6 +357,7 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 		}
 		p.NoticeIsError = true
 	case PlayTimeClearNotice:
+		p.Error = ""
 		p.Notice = ""
 		p.NoticeIsError = false
 	}
