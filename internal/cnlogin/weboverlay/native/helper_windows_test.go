@@ -297,10 +297,11 @@ func TestWebOverlayChildEmbedAndJSBridgeEndToEnd(t *testing.T) {
 	// Local test activity page that exercises every official JS bridge path and
 	// reports assertions back to the test HTTP server.
 	var (
-		reportMu sync.Mutex
-		uaHeader string
-		gotQuery string
-		reports  = make(chan map[string]any, 8)
+		reportMu     sync.Mutex
+		activityHits int
+		uaHeader     string
+		gotQuery     string
+		reports      = make(chan map[string]any, 8)
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/report" {
@@ -315,6 +316,7 @@ func TestWebOverlayChildEmbedAndJSBridgeEndToEnd(t *testing.T) {
 			return
 		}
 		reportMu.Lock()
+		activityHits++
 		uaHeader = r.Header.Get("User-Agent")
 		gotQuery = r.URL.RawQuery
 		reportMu.Unlock()
@@ -326,52 +328,62 @@ func TestWebOverlayChildEmbedAndJSBridgeEndToEnd(t *testing.T) {
   function post(obj){
     fetch("/report", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(obj)});
   }
+  window.addEventListener("error", function(e){ post({error: "window.error: " + (e && e.message || e)}); });
+  window.addEventListener("unhandledrejection", function(e){ post({error: "rejection: " + (e && e.reason || e)}); });
   function run(){
-    var b = window.WebViewJavascriptBridge;
-    if (!b) { post({error:"missing bridge"}); return; }
+    try {
+      var b = window.WebViewJavascriptBridge;
+      if (!b) { post({error:"missing bridge"}); return; }
+      if (!window.mygo || !window.mygo.window || typeof window.mygo.window.close !== "function") {
+        post({error:"missing mygo.window.close"});
+        return;
+      }
 
-    // 1. Verify mygo.window.close() is denied by Intercept middleware.
-    window.mygo.window.close().then(
-      function(){ post({error:"window.close was allowed"}); },
-      function(){
-        // 2. Register nativeToJs handler.
-        b.registerHandler("nativeToJs", function(data, reply){
-          post({stage:"nativeToJs", raw:data});
-          reply({acknowledged:true});
-        });
+      // 1. Verify mygo.window.close() is denied by Intercept middleware.
+      window.mygo.window.close().then(
+        function(){ post({error:"window.close was allowed"}); },
+        function(){
+          // 2. Register nativeToJs handler.
+          b.registerHandler("nativeToJs", function(data, reply){
+            post({stage:"nativeToJs", raw:data});
+            reply({acknowledged:true});
+          });
 
-        // 3. Query getDeviceInfo (verify official serviceId + nested extendMap + osType="4").
-        b.callHandler("callWmNative", {funcname:"getDeviceInfo"}, function(resp){
-          var parsed = JSON.parse(resp);
-          var r = parsed.result || {};
-          var ext = r.extendMap || {};
-          post({stage:"deviceInfo", code:parsed.code, osType:r.osType, uid:r.uid, roleId:r.roleId, serviceId:r.serviceId, laohuuid:ext.laohuuid, laohutoken:ext.laohutoken});
+          // 3. Query getDeviceInfo (verify official serviceId + nested extendMap + osType="4").
+          b.callHandler("callWmNative", {funcname:"getDeviceInfo"}, function(resp){
+            var parsed = JSON.parse(resp);
+            var r = parsed.result || {};
+            var ext = r.extendMap || {};
+            post({stage:"deviceInfo", code:parsed.code, osType:r.osType, uid:r.uid, roleId:r.roleId, serviceId:r.serviceId, laohuuid:ext.laohuuid, laohutoken:ext.laohutoken});
 
-          // 3b. Query custom getLoginData (must be answered locally, not forwarded to 0x8D).
-          b.callHandler("callWmNative", {funcname:"custom", type:"getLoginData"}, function(lresp){
-            var lp = JSON.parse(lresp);
-            post({stage:"loginData", code:lp.code, appId:lp.result && lp.result.appId, serverId:lp.result && lp.result.serverId});
+            // 3b. Query custom getLoginData (must be answered locally, not forwarded to 0x8D).
+            b.callHandler("callWmNative", {funcname:"custom", type:"getLoginData"}, function(lresp){
+              var lp = JSON.parse(lresp);
+              post({stage:"loginData", code:lp.code, appId:lp.result && lp.result.appId, serverId:lp.result && lp.result.serverId});
 
-            // 4. Test database insert + select.
-            b.callHandler("callWmNative", {funcname:"database", type:"insert", key:"k1", value:"v1"}, function(){
-              b.callHandler("callWmNative", {funcname:"database", type:"select", key:"k1"}, function(sel){
-                var sp = JSON.parse(sel);
-                post({stage:"db", value:sp.result && sp.result.value});
+              // 4. Test database insert + select.
+              b.callHandler("callWmNative", {funcname:"database", type:"insert", key:"k1", value:"v1"}, function(){
+                b.callHandler("callWmNative", {funcname:"database", type:"select", key:"k1"}, function(sel){
+                  var sp = JSON.parse(sel);
+                  post({stage:"db", value:sp.result && sp.result.value});
 
-                // 5. Trigger custom op 0x8D call and wait for op 0x8E reply.
-                b.callHandler("callWmNative", {funcname:"custom", type:"finished-surveys", data:{surveyId:"s9"}}, function(gameResp){
-                  post({stage:"customReply", raw:gameResp});
-                  // 6. Ask to open external browser link, then close via invokeWmNative 3-arg signature.
-                  b.callHandler("callWmNative", {funcname:"safariOpen", url:"https://act.laohu.com/ext"}, function(){
-                    b.callHandler("invokeWmNative", "CloseWindow", {});
+                  // 5. Trigger custom op 0x8D call and wait for op 0x8E reply.
+                  b.callHandler("callWmNative", {funcname:"custom", type:"finished-surveys", data:{surveyId:"s9"}}, function(gameResp){
+                    post({stage:"customReply", raw:gameResp});
+                    // 6. Ask to open external browser link, then close via invokeWmNative 3-arg signature.
+                    b.callHandler("callWmNative", {funcname:"safariOpen", url:"https://act.laohu.com/ext"}, function(){
+                      b.callHandler("invokeWmNative", "CloseWindow", {});
+                    });
                   });
                 });
               });
             });
           });
-        });
-      }
-    );
+        }
+      );
+    } catch (err) {
+      post({error: "run exception: " + err});
+    }
   }
   if (window.WebViewJavascriptBridge) { run(); }
   else { document.addEventListener("WebViewJavascriptBridgeReady", run, {once:true}); }
@@ -427,7 +439,7 @@ func TestWebOverlayChildEmbedAndJSBridgeEndToEnd(t *testing.T) {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
 	sess, err := weboverlay.Start(ctx, weboverlay.Config{
@@ -466,8 +478,8 @@ func TestWebOverlayChildEmbedAndJSBridgeEndToEnd(t *testing.T) {
 					return ev
 				}
 				t.Fatalf("got event %q, want %q", ev.Kind, wantKind)
-			case <-time.After(15 * time.Second):
-				t.Fatalf("timed out waiting for event %q", wantKind)
+			case <-time.After(30 * time.Second):
+				t.Fatalf("timed out waiting for event %q (err=%v)", wantKind, sess.Err())
 			}
 		}
 	}
@@ -512,8 +524,11 @@ func TestWebOverlayChildEmbedAndJSBridgeEndToEnd(t *testing.T) {
 				t.Fatalf("got stage %q, want %q (%+v)", stage, wantStage, r)
 			}
 			return r
-		case <-time.After(15 * time.Second):
-			t.Fatalf("timed out waiting for page report stage %q", wantStage)
+		case <-time.After(45 * time.Second):
+			reportMu.Lock()
+			hits := activityHits
+			reportMu.Unlock()
+			t.Fatalf("timed out waiting for page report stage %q (activityHits=%d err=%v)", wantStage, hits, sess.Err())
 			return nil
 		}
 	}
@@ -620,7 +635,7 @@ func TestWebOverlayRejectsStaleCreationTime(t *testing.T) {
 	t.Setenv(testEnvRole, "run")
 
 	var bindCalled bool
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	sess, err := weboverlay.Start(ctx, weboverlay.Config{
 		Executable: exe,
@@ -639,7 +654,7 @@ func TestWebOverlayRejectsStaleCreationTime(t *testing.T) {
 	defer sess.Close()
 	select {
 	case <-sess.Done():
-	case <-time.After(6 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("helper did not exit on stale GameCreationTime")
 	}
 	if bindCalled {

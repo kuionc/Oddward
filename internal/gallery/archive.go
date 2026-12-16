@@ -206,21 +206,13 @@ func ArchiveFile(ctx context.Context, store *Store, archiveDir string, assetID i
 	if _, err := checkLocalPath(ctx, stagePath, false, false); err != nil {
 		return ArchiveResult{}, err
 	}
-	if err := replaceFile(stagePath, destPath); err != nil {
-		// Another Oddward process may have concurrently published the same
-		// content-addressed object. Verify destination integrity before failing.
-		if ok, verr := verifyExistingArchiveFile(ctx, destPath, expectedSHA, maxBytes); verr == nil && ok {
-			if isVid {
-				archiveVideoPoster(ctx, cleanArchive, cleanSource, before.ModifiedAt, vidDurationMS, expectedSHA)
-			}
-			if err := store.RecordArchive(ctx, assetID, relPath, store.clock(), ArchiveStatusReady); err != nil {
-				return ArchiveResult{}, err
-			}
-			return ArchiveResult{RelativePath: relPath, Deduplicated: true}, nil
-		}
-		return ArchiveResult{}, fmt.Errorf("gallery: publish archive copy: %w", err)
+	dedup, err := publishArchiveCopy(ctx, stagePath, destPath, expectedSHA, maxBytes)
+	if err != nil {
+		return ArchiveResult{}, err
 	}
-	published = true
+	if !dedup {
+		published = true
+	}
 
 	if isVid {
 		archiveVideoPoster(ctx, cleanArchive, cleanSource, before.ModifiedAt, vidDurationMS, expectedSHA)
@@ -228,7 +220,59 @@ func ArchiveFile(ctx context.Context, store *Store, archiveDir string, assetID i
 	if err := store.RecordArchive(ctx, assetID, relPath, store.clock(), ArchiveStatusReady); err != nil {
 		return ArchiveResult{}, err
 	}
-	return ArchiveResult{RelativePath: relPath, Deduplicated: false}, nil
+	return ArchiveResult{RelativePath: relPath, Deduplicated: dedup}, nil
+}
+
+const archivePublishMaxAttempts = 8
+
+func publishArchiveCopy(ctx context.Context, stagePath, destPath, expectedSHA string, maxBytes int64) (deduplicated bool, err error) {
+	return publishArchiveCopyWith(ctx, stagePath, destPath, replaceFile, func(ctx context.Context, path string) (bool, error) {
+		return verifyExistingArchiveFile(ctx, path, expectedSHA, maxBytes)
+	}, 15*time.Millisecond)
+}
+
+func publishArchiveCopyWith(
+	ctx context.Context,
+	stagePath, destPath string,
+	replaceFn func(stage, destination string) error,
+	verifyFn func(ctx context.Context, path string) (bool, error),
+	baseDelay time.Duration,
+) (deduplicated bool, err error) {
+	var lastErr error
+	for attempt := 0; attempt < archivePublishMaxAttempts; attempt++ {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
+		if attempt > 0 {
+			if ok, verr := verifyFn(ctx, destPath); verr == nil && ok {
+				return true, nil
+			}
+		}
+		err := replaceFn(stagePath, destPath)
+		if err == nil {
+			return false, nil
+		}
+		lastErr = err
+		// Another Oddward goroutine or process may have concurrently published
+		// the same content-addressed object. Verify destination integrity.
+		ok, verr := verifyFn(ctx, destPath)
+		if verr == nil && ok {
+			return true, nil
+		}
+		if !isTransientFileContention(err) && !isTransientFileContention(verr) {
+			return false, fmt.Errorf("gallery: publish archive copy: %w", err)
+		}
+		if attempt+1 < archivePublishMaxAttempts {
+			timer := time.NewTimer(baseDelay * time.Duration(attempt+1))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return false, ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	return false, fmt.Errorf("gallery: publish archive copy: %w", lastErr)
 }
 
 // archiveVideoPoster best-effort copies a companion *_KeyFrame.jpg into

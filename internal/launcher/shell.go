@@ -124,6 +124,9 @@ type Shell struct {
 	WriteClipboardImage   func([]byte) error
 	RevealFile            func(string)
 	gallery               galleryRuntime
+	PlayTimeBackend       PlayTimeBackend
+	PickPlayTimeExport    func(context.Context, string, state.PlayTimeExportFormat) (string, error)
+	playtime              playtimeRuntime
 	FixedWindow           bool
 	ManagedBackend        ManagedBackend
 	ManagedStore          ManagedStore
@@ -155,6 +158,8 @@ type Shell struct {
 	RoleAvatar *ui.Bitmap
 	// staminaOpen keeps the home daily-note popover open across frames.
 	staminaOpen bool
+	// playtimeOpen keeps the home playtime popover open across frames.
+	playtimeOpen bool
 	// newsCollapsed lets the user collapse the home broadcast deck into a
 	// compact ticker pill to maximize unobstructed wallpaper.
 	newsCollapsed bool
@@ -212,9 +217,15 @@ type Shell struct {
 	SaveUIChoices func(closeToTray, accentFollow, checkUpdates bool)
 	// HomeAccounts lists remembered accounts; HomeAccountUse makes one the next
 	// account the game login window proposes. Both stay nil in tests.
-	HomeAccounts    func(ctx context.Context, request uint64) ([]state.SavedAccount, string, error)
-	HomeAccountUse  func(ctx context.Context, id string) error
-	DataDir         string
+	HomeAccounts   func(ctx context.Context, request uint64) ([]state.SavedAccount, string, error)
+	HomeAccountUse func(ctx context.Context, id string) error
+	DataDir        string
+	// LocalDataDir is the local application cache/database root (%LOCALAPPDATA%\Oddward)
+	// when distinct from DataDir (%APPDATA%\Oddward).
+	LocalDataDir    string
+	LogsDir         string
+	StorageBackend  StorageBackend
+	storageOut      chan state.Event
 	theme           *ui.Theme
 	clockPaused     bool
 	now             time.Time
@@ -303,11 +314,13 @@ func NewShell(m state.Model) *Shell {
 		workOut:     make(chan state.Event, 8), updateProgress: make(chan state.Event, 1),
 		checkinOut: make(chan state.Event, 8),
 		accountOut: make(chan state.Event, 1),
+		storageOut: make(chan state.Event, 8),
 	}
 	s.StaminaIcon = decodeBundledIcon(staminaIconData)
 	s.CityStaminaIcon = decodeBundledIcon(cityStaminaIconData)
 	s.NetworkForm = networkForm(m.Network)
 	s.initGallery()
+	s.initPlayTime()
 	if state.Active(m.Flow) {
 		s.apply([]state.Effect{{Kind: state.Simulate, Flow: m.Flow, Token: m.Token}})
 	}
@@ -349,7 +362,7 @@ func (s *Shell) Dispatch(e state.Event) {
 
 func (s *Shell) apply(fx []state.Effect) {
 	for _, f := range fx {
-		if s.applyDownloadEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) {
+		if s.applyDownloadEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) || s.applyStorageEffect(f) || s.applyPlayTimeEffect(f) {
 			continue
 		}
 		switch f.Kind {
@@ -792,6 +805,8 @@ func (s *Shell) tick(c *ui.Context) {
 	s.syncUpdate()
 	s.syncCheckIn()
 	s.syncGallery()
+	s.syncStorage()
+	s.syncPlayTime()
 	s.rescheduleTimers()
 }
 
@@ -845,7 +860,7 @@ func (s *Shell) View() {
 		}
 	})
 	ui.Shortcut(0, ui.KeyF6, func() {
-		if s.Model.Page != state.LauncherSettings && s.Model.Overlay == state.NoOverlay {
+		if s.Model.Page != state.LauncherSettings && s.Model.Page != state.Gallery && s.Model.Overlay == state.NoOverlay {
 			s.Dispatch(state.Event{Kind: state.RevealMediaBar})
 			if s.mediaFocus.Valid() {
 				s.mediaFocus.Focus()

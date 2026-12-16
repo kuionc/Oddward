@@ -368,6 +368,7 @@ func reduceGallery(m Model, e Event) (Model, []Effect, bool) {
 		}
 		if e.Page == Gallery {
 			m.Page = Gallery
+			m.Bar = MediaBarHidden
 			g.Notice, g.NoticeWarn = "", false
 			g.Token++
 			fx := []Effect{loadGalleryEffect(*g, g.Token)}

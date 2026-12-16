@@ -29,6 +29,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 	"github.com/nerv-base/Oddward/internal/launcher/system"
+	"github.com/nerv-base/Oddward/internal/launchlog"
 	"github.com/nerv-base/Oddward/internal/launchsettings"
 	"github.com/nerv-base/Oddward/internal/netcfg"
 	"github.com/nerv-base/Oddward/internal/news"
@@ -73,6 +74,21 @@ func main() {
 	// failure here is fatal: the update stub only rolls back a version that exits
 	// non-zero before it reports itself healthy.
 	dataRoot := filepath.Dir(cachePath)
+	logsDir := filepath.Join(dataRoot, "logs")
+	logWriter, logErr := launchlog.Open(launchlog.Options{
+		Dir:    logsDir,
+		Mirror: os.Stderr,
+	})
+	if logErr != nil {
+		log.Printf("launcher file log unavailable: %v", logErr)
+	} else {
+		log.SetOutput(logWriter)
+		defer func() {
+			log.Print("oddward exited")
+			_ = logWriter.Close()
+		}()
+		log.Printf("oddward started version=%s", buildinfo.Version)
+	}
 	db, err := database.Open(context.Background(), database.Options{Path: filepath.Join(dataRoot, database.FileName)})
 	if err != nil {
 		log.Fatalf("launcher database unavailable: %v", err)
@@ -123,6 +139,12 @@ func main() {
 	} else {
 		defer galleryBackend.Close()
 	}
+	playTimeBackend, err := system.NewPlayTimeBackend(context.Background(), db)
+	if err != nil {
+		log.Printf("playtime backend unavailable: %v", err)
+	} else {
+		defer playTimeBackend.Close()
+	}
 	// The production backends are built before the window exists: adopting the
 	// records of an older build has to finish before the interface can read or
 	// write any of them.
@@ -155,6 +177,9 @@ func main() {
 		if galleryBackend != nil {
 			s.GalleryBackend = galleryBackend
 		}
+		if playTimeBackend != nil {
+			s.PlayTimeBackend = playTimeBackend
+		}
 		s.OpenGalleryVideo = video.Open
 		s.GameDownloads = downloads
 		prefs := saved.Downloads
@@ -166,6 +191,23 @@ func main() {
 		}})
 		s.Model, _ = state.Reduce(s.Model, state.Event{Kind: state.UIPreferencesLoaded, CloseToTray: saved.UI.CloseToTray, AccentFollow: saved.UI.AccentFollow, CheckUpdates: saved.UI.CheckUpdates})
 		s.DataDir = filepath.Dir(settingsPath)
+		s.LocalDataDir = dataRoot
+		s.LogsDir = logsDir
+		var clearGalleryThumbs func(context.Context) error
+		if galleryBackend != nil {
+			clearGalleryThumbs = galleryBackend.ClearThumbCache
+		}
+		var clearLogs func(context.Context) error
+		if logWriter != nil {
+			clearLogs = logWriter.Clear
+		}
+		s.StorageBackend = &system.StorageSystem{
+			DataRoot:           dataRoot,
+			SettingsDir:        s.DataDir,
+			DB:                 db,
+			ClearGalleryThumbs: clearGalleryThumbs,
+			ClearLogs:          clearLogs,
+		}
 		s.SaveUIChoices = func(closeToTray, accentFollow, checkUpdates bool) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
@@ -213,6 +255,7 @@ func main() {
 		webUIExe, webUIArgs := resolveWebUI(executable)
 		s.ManagedBackend = system.NativeManagedBackend{
 			Downloads:       downloads,
+			PlayTime:        playTimeBackend,
 			LoginUI:         loginUIExe,
 			LoginUIArgs:     loginUIArgs,
 			WebUI:           webUIExe,
@@ -367,6 +410,32 @@ func main() {
 			}
 			if path != "" && !strings.EqualFold(filepath.Ext(path), ".json") {
 				path += ".json"
+			}
+			return path, nil
+		}
+		s.PickPlayTimeExport = func(ctx context.Context, suggested string, format state.PlayTimeExportFormat) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			title, ext, filterName := "导出游戏时长记录（JSON）", ".json", "JSON"
+			filterExt := "json"
+			if format == state.PlayTimeExportCSV {
+				title, ext, filterName, filterExt = "导出游戏时长记录（CSV）", ".csv", "CSV", "csv"
+			}
+			path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+				Parent:      w,
+				Title:       title,
+				DefaultPath: suggested,
+				Filters:     []mygo.FileFilter{{Name: filterName, Extensions: []string{filterExt}}},
+			})
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", ctxErr
+			}
+			if err != nil {
+				return "", err
+			}
+			if path != "" && !strings.EqualFold(filepath.Ext(path), ext) {
+				path += ext
 			}
 			return path, nil
 		}

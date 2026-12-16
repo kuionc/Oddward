@@ -23,18 +23,18 @@ func TestPageSwitchDirectionalGlideAndSettle(t *testing.T) {
 	if err := tt.Click("抽卡分析"); err != nil {
 		t.Fatalf("click 抽卡分析: %v", err)
 	}
-	if !tt.HasText("ODDWARD // WISH ARCHIVE") {
+	if !tt.HasText("开始记录你的抽卡数据") {
 		t.Fatal("target page must be immediately accessible during transition")
 	}
-	midWish, ok := tt.Find("ODDWARD // WISH ARCHIVE")
+	midWish, ok := tt.Find("开始记录你的抽卡数据")
 	if !ok {
-		t.Fatal("wish kicker missing mid-transition")
+		t.Fatal("wish heading missing mid-transition")
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	settledWish, ok := tt.Find("ODDWARD // WISH ARCHIVE")
+	settledWish, ok := tt.Find("开始记录你的抽卡数据")
 	if !ok {
-		t.Fatal("wish kicker missing after settle")
+		t.Fatal("wish heading missing after settle")
 	}
 	if midWish.X <= settledWish.X+2 {
 		t.Fatalf("forward transition Home->Wish must enter from right: mid.X=%.2f settled.X=%.2f", midWish.X, settledWish.X)
@@ -47,15 +47,15 @@ func TestPageSwitchDirectionalGlideAndSettle(t *testing.T) {
 	if err := tt.Click("每日签到"); err != nil {
 		t.Fatalf("click 每日签到: %v", err)
 	}
-	midCheckIn, ok := tt.Find("ODDWARD // DAILY CHECK-IN")
+	midCheckIn, ok := tt.Find("尚未关联塔吉多")
 	if !ok {
-		t.Fatal("checkin kicker missing mid-transition")
+		t.Fatal("checkin status line missing mid-transition")
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	settledCheckIn, ok := tt.Find("ODDWARD // DAILY CHECK-IN")
+	settledCheckIn, ok := tt.Find("尚未关联塔吉多")
 	if !ok {
-		t.Fatal("checkin kicker missing after settle")
+		t.Fatal("checkin status line missing after settle")
 	}
 	if midCheckIn.X <= settledCheckIn.X+2 {
 		t.Fatalf("forward transition Wish->CheckIn must enter from right: mid.X=%.2f settled.X=%.2f", midCheckIn.X, settledCheckIn.X)
@@ -65,9 +65,9 @@ func TestPageSwitchDirectionalGlideAndSettle(t *testing.T) {
 	if err := tt.Click("抽卡分析"); err != nil {
 		t.Fatalf("click 抽卡分析 (back): %v", err)
 	}
-	backWish, ok := tt.Find("ODDWARD // WISH ARCHIVE")
+	backWish, ok := tt.Find("开始记录你的抽卡数据")
 	if !ok {
-		t.Fatal("wish kicker missing during backward transition")
+		t.Fatal("wish heading missing during backward transition")
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -79,15 +79,15 @@ func TestPageSwitchDirectionalGlideAndSettle(t *testing.T) {
 	if err := tt.Click("启动器设置"); err != nil {
 		t.Fatalf("click 启动器设置: %v", err)
 	}
-	midSettings, ok := tt.Find("ODDWARD // PREFERENCES")
+	midSettings, ok := tt.Find("关闭窗口时最小化到托盘")
 	if !ok {
-		t.Fatal("settings kicker missing mid-transition")
+		t.Fatal("settings heading missing mid-transition")
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	settledSettings, ok := tt.Find("ODDWARD // PREFERENCES")
+	settledSettings, ok := tt.Find("关闭窗口时最小化到托盘")
 	if !ok {
-		t.Fatal("settings kicker missing after settle")
+		t.Fatal("settings heading missing after settle")
 	}
 	if midSettings.Y <= settledSettings.Y+1.5 {
 		t.Fatalf("settings page must enter with subtle vertical depth: mid.Y=%.2f settled.Y=%.2f", midSettings.Y, settledSettings.Y)
@@ -113,13 +113,13 @@ func TestPageSwitchRespectsReducedMotion(t *testing.T) {
 		if err := tt.Click("抽卡分析"); err != nil {
 			t.Fatalf("click 抽卡分析: %v", err)
 		}
-		immediate, ok := tt.Find("ODDWARD // WISH ARCHIVE")
+		immediate, ok := tt.Find("开始记录你的抽卡数据")
 		if !ok {
-			t.Fatal("wish kicker missing")
+			t.Fatal("wish heading missing")
 		}
 		tt.Advance(time.Second)
 		tt.Frame()
-		settled, _ := tt.Find("ODDWARD // WISH ARCHIVE")
+		settled, _ := tt.Find("开始记录你的抽卡数据")
 		if math.Abs(float64(immediate.X-settled.X)) > 0.5 || math.Abs(float64(immediate.Y-settled.Y)) > 0.5 {
 			t.Fatalf("reduced motion must skip slide pose: immediate=%+v settled=%+v", immediate, settled)
 		}

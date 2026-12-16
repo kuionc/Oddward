@@ -3,15 +3,18 @@
 package launcher
 
 import (
+	"context"
+	"image/color"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/nerv-base/Oddward/internal/gamemedia"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
-func TestGameDataPageShowsRoleHomeDetails(t *testing.T) {
+func gameDataFixtureModel() state.Model {
 	m := normalFixture(state.ManagedReady)
 	m.CheckIn = state.CheckInState{
 		AccountID: "acct", RoleID: "218020980063", Loaded: true, Linked: true,
@@ -33,7 +36,11 @@ func TestGameDataPageShowsRoleHomeDetails(t *testing.T) {
 			},
 		},
 	}
-	s := NewShell(m)
+	return m
+}
+
+func TestGameDataPageShowsRoleHomeDetails(t *testing.T) {
+	s := NewShell(gameDataFixtureModel())
 	defer s.Dispose()
 	tt := ui.NewTester(s.View, 1280, 720)
 	if err := tt.Click("游戏数据"); err != nil || s.Model.Page != state.GameData {
@@ -43,6 +50,114 @@ func TestGameDataPageShowsRoleHomeDetails(t *testing.T) {
 	for _, want := range []string{"游戏数据", "角色概览", "角色收集", "区域探索", "房产与载具", "合成角色", "新港", "小屋", "载具"} {
 		if !tt.HasText(want) {
 			t.Fatalf("game data page missing %q", want)
+		}
+	}
+}
+
+func TestGameDataCharacterAvatarsLoadAndFallback(t *testing.T) {
+	// Without an image source, each character entry still exposes a clean fallback avatar.
+	s := NewShell(gameDataFixtureModel())
+	tt := ui.NewTester(s.View, 1280, 720)
+	if err := tt.Click("游戏数据"); err != nil || s.Model.Page != state.GameData {
+		t.Fatalf("game data page unreachable: %v page=%v", err, s.Model.Page)
+	}
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleImage, "合成角色，头像不可用"); !ok {
+		t.Fatal("missing character avatar fallback image when no image source is wired")
+	}
+	s.Dispose()
+
+	// With WishImages wired, the character portrait loads off-thread and replaces the placeholder.
+	s = NewShell(gameDataFixtureModel())
+	defer s.Dispose()
+	calls := make(chan string, 4)
+	s.WishImages = wishImageFixture{
+		data:  bannerTestImage(t, 48, 48, false, color.RGBA{220, 140, 70, 255}),
+		calls: calls,
+	}
+	tt = ui.NewTester(s.View, 1280, 720)
+	if err := tt.Click("游戏数据"); err != nil || s.Model.Page != state.GameData {
+		t.Fatalf("game data page unreachable: %v page=%v", err, s.Model.Page)
+	}
+	tt.Frame()
+	select {
+	case id := <-calls:
+		if id != "1019" {
+			t.Fatalf("requested character avatar id = %q, want 1019", id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("game data page did not request character avatar from WishImages")
+	}
+	waitCheckIn(t, tt, func() bool {
+		return s.wishIcons.cache["1019"] != nil
+	})
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleImage, "合成角色，头像不可用"); ok {
+		t.Fatal("fallback placeholder remained visible after character avatar loaded")
+	}
+	if _, ok := tt.Find("合成角色"); !ok {
+		t.Fatal("loaded character avatar label missing")
+	}
+	if err := tt.Click("主页"); err != nil {
+		t.Fatalf("could not leave game data page: %v", err)
+	}
+	tt.Frame()
+	if s.wishIconsEnabled() {
+		t.Fatal("icon loader stayed enabled after leaving game data page")
+	}
+}
+
+type gameDataMapImageSource struct {
+	images map[string][]byte
+}
+
+func (m gameDataMapImageSource) Image(_ context.Context, id string) ([]byte, error) {
+	if data, ok := m.images[id]; ok {
+		return data, nil
+	}
+	return nil, gamemedia.ErrNotFound
+}
+
+func TestGameDataCharacterRosterDrainsTailQueueWithPartialMissing(t *testing.T) {
+	m := gameDataFixtureModel()
+	m.CheckIn.Role.Details.Characters = []state.CheckInCharacter{
+		{ID: "1001", Name: "零", ElementType: "CHARACTER_ELEMENT_TYPE_COSMOS", Quality: "ITEM_QUALITY_ORANGE", Level: 60},
+		{ID: "1002", Name: "薄荷", ElementType: "CHARACTER_ELEMENT_TYPE_NATURE", Quality: "ITEM_QUALITY_ORANGE", Level: 60},
+		{ID: "1003", Name: "早雾", ElementType: "CHARACTER_ELEMENT_TYPE_PSYCHE", Quality: "ITEM_QUALITY_ORANGE", Level: 50},
+		{ID: "1004", Name: "娜娜莉", ElementType: "CHARACTER_ELEMENT_TYPE_INCANTATION", Quality: "ITEM_QUALITY_ORANGE", Level: 50},
+		{ID: "1005", Name: "阿德勒", ElementType: "CHARACTER_ELEMENT_TYPE_CHAOS", Quality: "ITEM_QUALITY_PURPLE", Level: 40},
+		{ID: "1006", Name: "法帝娅", ElementType: "CHARACTER_ELEMENT_TYPE_LAKSHANA", Quality: "ITEM_QUALITY_PURPLE", Level: 40},
+	}
+	pngBytes := bannerTestImage(t, 48, 48, false, color.RGBA{120, 180, 220, 255})
+	s := NewShell(m)
+	defer s.Dispose()
+	s.WishImages = gameDataMapImageSource{images: map[string][]byte{
+		"1001": pngBytes,
+		// 1002 intentionally missing (404) to prove one missing icon does not stall tail loads.
+		"1003": pngBytes,
+		"1004": pngBytes,
+		"1005": pngBytes,
+		"1006": pngBytes,
+	}}
+	tt := ui.NewTester(s.View, 1280, 720)
+	if err := tt.Click("游戏数据"); err != nil || s.Model.Page != state.GameData {
+		t.Fatalf("game data page unreachable: %v page=%v", err, s.Model.Page)
+	}
+	waitCheckIn(t, tt, func() bool {
+		for _, id := range []string{"1001", "1003", "1004", "1005", "1006"} {
+			if s.wishIcons.cache[id] == nil {
+				return false
+			}
+		}
+		return true
+	})
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleImage, "薄荷，头像不可用"); !ok {
+		t.Fatal("missing character portrait must keep fallback placeholder")
+	}
+	for _, loaded := range []string{"零", "早雾", "娜娜莉", "阿德勒", "法帝娅"} {
+		if _, ok := tt.AccessByRole(ui.RoleImage, loaded+"，头像不可用"); ok {
+			t.Fatalf("%q remained on fallback placeholder after avatar loaded", loaded)
 		}
 	}
 }

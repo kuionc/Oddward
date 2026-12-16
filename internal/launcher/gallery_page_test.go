@@ -999,6 +999,61 @@ func TestGalleryInfiniteCanvasPanZoomAndClick(t *testing.T) {
 	}
 }
 
+func TestGalleryInfiniteCanvasFillsEdgeToEdgeAndSuppressesMediaBar(t *testing.T) {
+	day := time.Date(2026, 11, 24, 16, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	assets := make([]GalleryAsset, 24)
+	for i := range assets {
+		ts := day.Add(-time.Duration(i) * time.Minute)
+		assets[i] = GalleryAsset{
+			ID: int64(i + 1), SHA256: fmt.Sprintf("%064x", i+1),
+			MIMEType: "image/png", ByteSize: 1_800_000, Width: 1920, Height: 1080,
+			ModifiedAt: ts, DisplayTime: ts, FileName: fmt.Sprintf("26_11_24_16_%02d_00.png", 50-i),
+			UIDs: []string{"100001"}, HasCached: true, Available: true,
+		}
+	}
+
+	s := NewShell(send(settled(state.Ready), state.MediaReady))
+	t.Cleanup(s.Dispose)
+	s.GalleryBackend = newFakeGalleryBackend(assets...)
+	s.WishLocation = time.FixedZone("CST", 8*3600)
+
+	tt := ui.NewTester(s.View, 1280, 720)
+	if clickFailed(tt, "相册") {
+		t.Fatal("failed to open gallery")
+	}
+	settleGallery(t, tt, func() bool { return s.Model.Gallery.Phase == state.GalleryReady && len(s.gallery.assets) == 24 })
+	tt.Frame()
+
+	// Topmost tile must touch y=0 (no top black bar) and visible tiles must span down to y=720.
+	first, ok := tt.Find(galleryAssetAccessibleLabel(assets[0]))
+	if !ok {
+		t.Fatal("lead canvas tile missing")
+	}
+	if first.Y > 1 {
+		t.Fatalf("infinite canvas left a top bar above the first tile: y=%v", first.Y)
+	}
+	var maxBottom float32
+	for _, a := range assets {
+		if r, ok := tt.Find(galleryAssetAccessibleLabel(a)); ok && r.Y+r.H > maxBottom {
+			maxBottom = r.Y + r.H
+		}
+	}
+	if maxBottom < 719 {
+		t.Fatalf("infinite canvas left a bottom bar below the tiles: maxBottom=%v", maxBottom)
+	}
+
+	// Hovering the bottom edge or pressing F6 in Gallery must never pop up the home media bar.
+	tt.MoveTo(ui.Point{X: 640, Y: 718})
+	tt.Frame()
+	tt.Key(0, ui.KeyF6)
+	tt.Frame()
+	for _, label := range []string{"暂停动态背景", "播放动态背景"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, label); ok {
+			t.Fatalf("gallery page must suppress home media bar control %q", label)
+		}
+	}
+}
+
 func TestGalleryQuiltHierarchyNoOverlapNoInteriorHoles(t *testing.T) {
 	// Verify zero overlaps, zero interior holes, and genuine multi-scale
 	// hierarchy across uniform 16:9 captures + portrait captures at many sizes.

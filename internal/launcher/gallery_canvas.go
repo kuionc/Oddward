@@ -387,19 +387,15 @@ func finalizeGalleryQuilt(cols, rows int, tiles []galleryQuiltTile) galleryQuilt
 	}
 }
 
-// cameraBounds returns the soft finite camera limits so few photos stay
-// balanced in frame without duplication, while large libraries roam smoothly
-// across all tiles edge-to-edge under the floating header HUD.
+// cameraBounds returns finite camera limits so the multi-scale photo wall fills
+// the entire viewport edge-to-edge (0..viewW, 0..viewH) with zero top/bottom
+// black bars while floating glass controls hover cleanly over the imagery.
 func (q galleryQuilt) cameraBounds(viewW, viewH, zoom float32) (minX, maxX, minY, maxY float32) {
 	if zoom <= 0 {
 		zoom = 1
 	}
-	hudTop := float32(148)
-	hudBottom := float32(64)
-
 	visW := max(viewW, 160) / zoom
-	visH := max(viewH-hudTop-hudBottom, 160) / zoom
-	hudCenterOffsetY := (hudTop - hudBottom) / (2 * zoom)
+	visH := max(viewH, 160) / zoom
 
 	if q.worldW <= visW {
 		minX, maxX = 0, 0
@@ -408,11 +404,10 @@ func (q galleryQuilt) cameraBounds(viewW, viewH, zoom float32) (minX, maxX, minY
 		minX, maxX = -halfSpanX, halfSpanX
 	}
 	if q.worldH <= visH {
-		minY, maxY = -hudCenterOffsetY, -hudCenterOffsetY
+		minY, maxY = 0, 0
 	} else {
 		halfSpanY := (q.worldH - visH) / 2
-		minY = -halfSpanY - hudCenterOffsetY
-		maxY = halfSpanY - hudCenterOffsetY
+		minY, maxY = -halfSpanY, halfSpanY
 	}
 	return minX, maxX, minY, maxY
 }
@@ -987,7 +982,17 @@ func (s *Shell) galleryCanvasTile(
 			if compact {
 				iconSz = 20
 			}
-			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Gap(5)).PassThrough(true).Children(func() {
+			ui.Column().Style(
+				style.Width(style.Fill), style.Height(style.Fill),
+				style.Justify(style.Center), style.Align(style.Center), style.Gap(5),
+				ui.GradientFill(ui.LinearGradient{
+					Angle: 140,
+					Stops: []ui.GradientStop{
+						{Color: style.Hex("#1A2030"), At: 0},
+						{Color: style.Hex("#111520"), At: 1},
+					},
+				}),
+			).PassThrough(true).Children(func() {
 				ui.Box().Style(style.TextColor(tone.Alpha(.85))).Children(func() { glyph("\uE714", iconSz) })
 				sub := "MP4 录像"
 				if asset.VideoCodec != "" {

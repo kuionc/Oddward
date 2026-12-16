@@ -229,17 +229,66 @@ func TestRoleHomeParsesStatus(t *testing.T) {
 		t.Errorf("fetched = %v", home.FetchedAt)
 	}
 }
-func TestRoleHomeTreatsAbsentWeekCopiesAsZero(t *testing.T) {
-	payload := homePayload()
-	delete(payload, "weekcopiesremainCnt")
-	c := fakeClient(t, func(w http.ResponseWriter, r *http.Request) { reply(w, payload) })
-	home, err := c.RoleHome(context.Background(), testAccess())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if home.WeekCopiesRemain != 0 {
-		t.Fatalf("week copies = %d", home.WeekCopiesRemain)
-	}
+func TestRoleHomeTreatsAbsentZeroCountersAsZero(t *testing.T) {
+	// Proto3 JSON omits scalar integer fields when their value is zero (for
+	// example dayvalue before daily tasks, spent stamina/city stamina, or zero
+	// remaining weekly clears). Missing zeroable counters must parse as 0,
+	// while a present counter with a wrong type is still a protocol change.
+	t.Run("zero dayvalue with live values", func(t *testing.T) {
+		payload := homePayload()
+		payload["staminaValue"] = 171
+		payload["citystaminaValue"] = 700
+		payload["citystaminaMaxValue"] = 700
+		payload["weekcopiesremainCnt"] = 3
+		delete(payload, "dayvalue")
+		c := fakeClient(t, func(w http.ResponseWriter, r *http.Request) { reply(w, payload) })
+		home, err := c.RoleHome(context.Background(), testAccess())
+		if err != nil {
+			t.Fatalf("absent dayvalue rejected: %v", err)
+		}
+		if home.Stamina != 171 || home.CityStamina != 700 || home.CityStaminaMax != 700 || home.DayValue != 0 || home.WeekCopiesRemain != 3 {
+			t.Fatalf("home = %+v", home)
+		}
+	})
+
+	t.Run("all zeroable counters omitted", func(t *testing.T) {
+		payload := homePayload()
+		for _, key := range []string{"worldlevel", "staminaValue", "citystaminaValue", "dayvalue", "weekcopiesremainCnt"} {
+			delete(payload, key)
+		}
+		payload["achieveProgress"] = map[string]any{"total": 300}
+		payload["areaProgress"] = []any{map[string]any{"id": "a1", "name": "新港", "total": 30}}
+		payload["realestate"] = map[string]any{"total": 9}
+		payload["vehicle"] = map[string]any{"total": 5}
+		c := fakeClient(t, func(w http.ResponseWriter, r *http.Request) { reply(w, payload) })
+		home, err := c.RoleHome(context.Background(), testAccess())
+		if err != nil {
+			t.Fatalf("absent zero counters rejected: %v", err)
+		}
+		if home.WorldLevel != 0 || home.Stamina != 0 || home.CityStamina != 0 || home.DayValue != 0 || home.WeekCopiesRemain != 0 {
+			t.Fatalf("zero counters = %+v", home)
+		}
+		if home.Achievement != 0 || home.AchievementTotal != 300 {
+			t.Fatalf("achievements = %d/%d", home.Achievement, home.AchievementTotal)
+		}
+		if len(home.Areas) != 1 || home.Areas[0].Progress != 0 || home.Areas[0].Total != 30 {
+			t.Fatalf("areas = %+v", home.Areas)
+		}
+		if home.RealEstate.Own != 0 || home.RealEstate.Total != 9 || home.Vehicle.Own != 0 || home.Vehicle.Total != 5 {
+			t.Fatalf("collections = %+v %+v", home.RealEstate, home.Vehicle)
+		}
+	})
+
+	t.Run("present non-integer counter still fails", func(t *testing.T) {
+		for _, key := range []string{"dayvalue", "staminaValue", "citystaminaValue", "weekcopiesremainCnt"} {
+			payload := homePayload()
+			payload[key] = "0"
+			c := fakeClient(t, func(w http.ResponseWriter, r *http.Request) { reply(w, payload) })
+			if _, err := c.RoleHome(context.Background(), testAccess()); !errors.Is(err, ErrProtocolChanged) {
+				t.Fatalf("%s as string: err = %v, want ErrProtocolChanged", key, err)
+			}
+		}
+	})
 }
 
 func TestRoleHomeAllowsOverflowButRejectsIdentity(t *testing.T) {
