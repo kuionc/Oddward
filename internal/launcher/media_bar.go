@@ -14,13 +14,13 @@ import (
 const consoleHeight float32 = 60
 
 func (s *Shell) mediaBarShown() bool {
-	return s.Model.Page != state.LauncherSettings && s.Model.Overlay == state.NoOverlay && (s.Model.Bar == state.MediaBarVisible || s.Model.Bar == state.MediaBarLeaving)
+	return s.Model.Page != state.LauncherSettings && s.Model.Page != state.Gallery && s.Model.Overlay == state.NoOverlay && (s.Model.Bar == state.MediaBarVisible || s.Model.Bar == state.MediaBarLeaving)
 }
 
 // Pointer and focus are observations, not playback commands. Hidden controls
 // never remain hit-testable, unlike opacity-only background strips.
 func (s *Shell) evaluateMediaBar(c *ui.Context) {
-	if c == nil || s.Model.Page == state.LauncherSettings {
+	if c == nil || s.Model.Page == state.LauncherSettings || s.Model.Page == state.Gallery {
 		return
 	}
 	sig := s.ensureSignals()

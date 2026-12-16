@@ -372,6 +372,10 @@ func Initial() Model {
 }
 
 // Reduce is the only authority for transitions. It never performs I/O.
+func mediaBarSuppressed(page Page) bool {
+	return page == LauncherSettings || page == Gallery
+}
+
 func Reduce(m Model, e Event) (Model, []Effect) {
 	if m.Closed {
 		return m, nil
@@ -379,7 +383,7 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 	// Fast path for high-frequency pointer/bar events so they don't copy the
 	// multi-KB Model struct through nine unrelated sub-reducers on every tick.
 	if e.Kind == MediaBarActivity {
-		if m.Overlay != NoOverlay || m.Page == LauncherSettings {
+		if m.Overlay != NoOverlay || mediaBarSuppressed(m.Page) {
 			return m, nil
 		}
 		occupied := e.Enabled || e.Focused
@@ -453,17 +457,17 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 	}
 	switch e.Kind {
 	case RevealMediaBar:
-		if m.Overlay == NoOverlay && m.Page != LauncherSettings {
+		if m.Overlay == NoOverlay && !mediaBarSuppressed(m.Page) {
 			m.Bar = MediaBarVisible
 			m.BarDeadline = time.Time{}
 		}
 	case HideMediaBar:
-		if m.Overlay == NoOverlay && m.Page != LauncherSettings {
+		if m.Overlay == NoOverlay && !mediaBarSuppressed(m.Page) {
 			m.Bar = MediaBarDismissed
 			m.BarDeadline = time.Time{}
 		}
 	case MediaBarActivity:
-		if m.Overlay != NoOverlay || m.Page == LauncherSettings {
+		if m.Overlay != NoOverlay || mediaBarSuppressed(m.Page) {
 			break
 		}
 		occupied := e.Enabled || e.Focused
