@@ -18,7 +18,7 @@ func TestTajiduoInstancesRefreshInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := NewTajiduoBackend(otherStore, world.backend.client, nil, nil)
+	other := NewTajiduoBackend(world.db, otherStore, world.backend.client, nil, nil)
 	defer other.Close()
 	started, resume := make(chan struct{}), make(chan struct{})
 	world.mu.Lock()
@@ -40,7 +40,7 @@ func TestTajiduoInstancesRefreshInOrder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	restarted := NewTajiduoBackend(otherStore, world.backend.client, nil, nil)
+	restarted := NewTajiduoBackend(world.db, otherStore, world.backend.client, nil, nil)
 	defer restarted.Close()
 	if _, err := restarted.RoleStatus(t.Context()); err != nil || world.count(func() int { return world.rotations }) != 3 {
 		t.Fatal("重启后未使用上次提交的续期凭据")

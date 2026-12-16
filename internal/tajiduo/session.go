@@ -17,11 +17,13 @@ const (
 )
 
 type SessionOptions struct {
-	Leeway        time.Duration
-	InitialAccess Access
-	LifecycleCtx  context.Context
-	LockRefresh   func(context.Context) (func(), error)
-	Reload        func(context.Context, Grant) (Grant, error)
+	Leeway           time.Duration
+	InitialAccess    Access
+	LifecycleCtx     context.Context
+	LockRefresh      func(context.Context) (func(), error)
+	Reload           func(context.Context, Grant) (Grant, error)
+	Recover          func(context.Context, Grant) (Grant, Access, error)
+	PersistRecovered func(expired, recovered Grant) error
 }
 
 type Session struct {
@@ -66,6 +68,7 @@ func (s *Session) MatchesGrant(saved Grant) bool {
 	defer s.mu.Unlock()
 	if s.flight != nil {
 		saved.RefreshToken = s.grant.RefreshToken
+		saved.DeviceID = s.grant.DeviceID
 	}
 	return saved == s.grant
 }
@@ -97,6 +100,15 @@ func (s *Session) InvalidateAccess(failedToken string) bool {
 }
 
 func (s *Session) Access(ctx context.Context) (Access, error) {
+	return s.acquire(ctx, false)
+}
+
+func (s *Session) RefreshNow(ctx context.Context) error {
+	_, err := s.acquire(ctx, true)
+	return err
+}
+
+func (s *Session) acquire(ctx context.Context, force bool) (Access, error) {
 	if err := ctx.Err(); err != nil {
 		return Access{}, err
 	}
@@ -113,9 +125,11 @@ func (s *Session) Access(ctx context.Context) (Access, error) {
 	}
 	flight := s.flight
 	if flight == nil {
-		if access := s.cached(); access.Token != "" {
-			s.mu.Unlock()
-			return access, nil
+		if !force {
+			if access := s.cached(); access.Token != "" {
+				s.mu.Unlock()
+				return access, nil
+			}
 		}
 		flight = &refreshFlight{done: make(chan struct{})}
 		s.flight = flight
@@ -132,8 +146,20 @@ func (s *Session) Access(ctx context.Context) (Access, error) {
 	}
 }
 
+func isTerminalSessionError(err error) bool {
+	return errors.Is(err, ErrAuthExpired) ||
+		errors.Is(err, ErrNeedsRelink) ||
+		errors.Is(err, ErrChallengeRequired) ||
+		errors.Is(err, ErrIdentityMismatch) ||
+		errors.Is(err, ErrNoBoundRole)
+}
+
 func (s *Session) refresh(flight *refreshFlight, grant Grant) {
-	ctx, cancel := context.WithTimeout(s.opts.LifecycleCtx, 20*time.Second)
+	timeout := 20 * time.Second
+	if s.opts.Recover != nil {
+		timeout = 60 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(s.opts.LifecycleCtx, timeout)
 	defer cancel()
 	next, access, err := s.rotate(ctx, grant)
 	s.mu.Lock()
@@ -141,11 +167,11 @@ func (s *Session) refresh(flight *refreshFlight, grant Grant) {
 	s.access = Access{}
 	if err == nil {
 		s.grant = next
-	}
-	if err == nil || errors.Is(err, ErrNeedsRelink) {
+		s.access = access
+	} else if errors.Is(err, ErrNeedsRelink) && access.Token != "" {
 		s.access = access
 	}
-	if errors.Is(err, ErrAuthExpired) || errors.Is(err, ErrNeedsRelink) {
+	if isTerminalSessionError(err) {
 		s.terminal = err
 	}
 	flight.access, flight.err = access, err
@@ -166,7 +192,7 @@ func (s *Session) rotate(ctx context.Context, grant Grant) (Grant, Access, error
 		if err != nil {
 			return grant, Access{}, err
 		}
-		if current.CenterUID != grant.CenterUID || current.DeviceID != grant.DeviceID ||
+		if !validGrant(current) || current.CenterUID != grant.CenterUID ||
 			current.LaohuUserID != grant.LaohuUserID || current.RoleID != grant.RoleID {
 			return grant, Access{}, ErrIdentityMismatch
 		}
@@ -176,16 +202,53 @@ func (s *Session) rotate(ctx context.Context, grant Grant) (Grant, Access, error
 		s.mu.Unlock()
 	}
 	next, access, err := s.client.Refresh(ctx, grant)
-	if err != nil {
+	if err == nil {
+		if err := ctx.Err(); err != nil {
+			return grant, Access{}, err
+		}
+		if s.persist == nil || s.persist(next) != nil {
+			return next, access, ErrNeedsRelink
+		}
+		return next, access, nil
+	}
+	if !errors.Is(err, ErrAuthExpired) || s.opts.Recover == nil {
 		return grant, Access{}, err
+	}
+	recovered, recAccess, recErr := s.opts.Recover(ctx, grant)
+	if recErr != nil {
+		if errors.Is(recErr, ErrCredentialRejected) {
+			return grant, Access{}, ErrAuthExpired
+		}
+		return grant, Access{}, recErr
+	}
+	if grant.RoleID == "" {
+		return grant, Access{}, ErrNoBoundRole
+	}
+	if !validGrant(recovered) || !validAccess(recAccess) {
+		return grant, Access{}, ErrProtocolChanged
+	}
+	if recovered.CenterUID != grant.CenterUID || recovered.LaohuUserID != grant.LaohuUserID || recovered.RoleID != grant.RoleID ||
+		recAccess.DeviceID != recovered.DeviceID || recAccess.CenterUID != recovered.CenterUID ||
+		recAccess.LaohuUserID != recovered.LaohuUserID || recAccess.RoleID != recovered.RoleID {
+		return grant, Access{}, ErrIdentityMismatch
 	}
 	if err := ctx.Err(); err != nil {
 		return grant, Access{}, err
 	}
-	if s.persist == nil || s.persist(next) != nil {
-		return next, access, ErrNeedsRelink
+	var persistErr error
+	switch {
+	case s.opts.PersistRecovered != nil:
+		persistErr = s.opts.PersistRecovered(grant, recovered)
+	case s.persist != nil:
+		persistErr = s.persist(recovered)
+	default:
+		persistErr = ErrNeedsRelink
 	}
-	return next, access, nil
+	if persistErr != nil {
+		// Recovery must never claim success when atomic persistence failed.
+		return grant, Access{}, ErrNeedsRelink
+	}
+	return recovered, recAccess, nil
 }
 
 func DoRead[Result any](ctx context.Context, session *Session, read func(context.Context, Access) (Result, error)) (Result, error) {

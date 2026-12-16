@@ -214,7 +214,8 @@ func newCheckInWorld(t *testing.T, linked bool) *checkInWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.backend = NewTajiduoBackend(store, client, archives, records)
+	world.backend = NewTajiduoBackend(db, store, client, archives, records)
+	t.Cleanup(world.backend.Close)
 	world.db, world.store, world.accountID, world.dir = db, store, account.ID, dir
 	return world
 }

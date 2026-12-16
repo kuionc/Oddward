@@ -492,3 +492,90 @@ func TestTajiduoLinkRejectsInvalidGrant(t *testing.T) {
 		t.Fatalf("a rejected grant wrote a mirror: %v", err)
 	}
 }
+
+func TestTajiduoRecoverUpdatesDeviceAndRefreshAtomically(t *testing.T) {
+	s, dir, _ := newTestStore(t)
+	now := time.Unix(1730000000, 0).UTC()
+	s.now = func() time.Time { return now }
+	a := mustSave(t, s, "A", sampleSecret(1))
+	g := sampleGrant(1)
+	mustLink(t, s, a.ID, g)
+	linkedAt, ok, err := s.TajiduoUpdatedAt(a.ID)
+	if err != nil || !ok || linkedAt.IsZero() {
+		t.Fatalf("TajiduoUpdatedAt after link = (%v, %v, %v)", linkedAt, ok, err)
+	}
+
+	now = now.Add(2 * time.Hour)
+	recovered := g
+	recovered.DeviceID = strings.ToUpper(sampleSecret(1).DeviceID)
+	recovered.RefreshToken = "refresh-recovered-SECRETVALUE"
+	if err := s.RecoverTajiduo(a.ID, g.RefreshToken, recovered); err != nil {
+		t.Fatalf("RecoverTajiduo: %v", err)
+	}
+	got, err := s.UnlockTajiduo(a.ID)
+	if err != nil || got != recovered {
+		t.Fatalf("UnlockTajiduo after recover = (%+v, %v), want %+v", got, err, recovered)
+	}
+	raw, err := os.ReadFile(tajiduoPath(dir, a.ID))
+	if err != nil || !bytes.Equal(raw, tajiduoRowBytes(t, s, a.ID)) {
+		t.Fatalf("mirror out of sync after recover: %v", err)
+	}
+	recoveredAt, ok, err := s.TajiduoUpdatedAt(a.ID)
+	if err != nil || !ok || !recoveredAt.After(linkedAt) {
+		t.Fatalf("TajiduoUpdatedAt after recover = (%v, %v, %v), want > %v", recoveredAt, ok, err, linkedAt)
+	}
+
+	// Stale expected refresh token must fail with ErrTajiduoConflict and leave DB untouched.
+	stale := recovered
+	stale.RefreshToken = "refresh-stale-SECRETVALUE"
+	if err := s.RecoverTajiduo(a.ID, g.RefreshToken, stale); !errors.Is(err, ErrTajiduoConflict) {
+		t.Fatalf("RecoverTajiduo with stale expected = %v, want ErrTajiduoConflict", err)
+	}
+	if got, err := s.UnlockTajiduo(a.ID); err != nil || got != recovered {
+		t.Fatalf("conflicted recover mutated grant: %+v %v", got, err)
+	}
+}
+
+func TestTajiduoRecoverRejectsIdentityRoleOrUnlinked(t *testing.T) {
+	s, dir, _ := newTestStore(t)
+	a := mustSave(t, s, "A", sampleSecret(1))
+	g := sampleGrant(1)
+	mustLink(t, s, a.ID, g)
+
+	cases := []struct {
+		name string
+		edit func(*TajiduoGrant)
+		want error
+	}{
+		{"blank role", func(x *TajiduoGrant) { x.RoleID = "" }, ErrInvalidSecret},
+		{"different role", func(x *TajiduoGrant) { x.RoleID = "role-other" }, ErrTajiduoImmutable},
+		{"different center uid", func(x *TajiduoGrant) { x.CenterUID = "center-other" }, ErrTajiduoImmutable},
+		{"different laohu uid", func(x *TajiduoGrant) { x.LaohuUserID = "uid-other" }, ErrTajiduoMismatch},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			next := g
+			next.RefreshToken = "refresh-new"
+			tc.edit(&next)
+			if err := s.RecoverTajiduo(a.ID, g.RefreshToken, next); !errors.Is(err, tc.want) {
+				t.Fatalf("RecoverTajiduo(%s) = %v, want %v", tc.name, err, tc.want)
+			}
+		})
+	}
+
+	// Unlinked account must refuse recovery and must not recreate mirror.
+	if err := s.UnlinkTajiduo(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.TajiduoUpdatedAt(a.ID); err != nil || ok {
+		t.Fatalf("TajiduoUpdatedAt after unlink = (%v, %v), want false", ok, err)
+	}
+	next := g
+	next.RefreshToken = "refresh-after-unlink"
+	if err := s.RecoverTajiduo(a.ID, g.RefreshToken, next); !errors.Is(err, ErrNoTajiduo) {
+		t.Fatalf("RecoverTajiduo after unlink = %v, want ErrNoTajiduo", err)
+	}
+	if _, err := os.Stat(tajiduoPath(dir, a.ID)); !os.IsNotExist(err) {
+		t.Fatalf("rejected recover recreated mirror: %v", err)
+	}
+}

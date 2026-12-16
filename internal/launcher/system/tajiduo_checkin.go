@@ -175,11 +175,12 @@ func (b *TajiduoBackend) CheckInState(ctx context.Context, refresh bool) (launch
 		}
 		signed, err := tajiduo.DoRead(ctx, link.session, b.client.CommunitySignState)
 		if err != nil {
-			if failure := checkInFailureKind(err); failure == state.CheckInFailureAuth || failure == state.CheckInFailureMismatch {
+			failure := checkInFailureKind(err)
+			if link.session.NeedsRelink() || failure == state.CheckInFailureAuth || failure == state.CheckInFailureMismatch {
 				out.NeedsRelink, out.Fail = true, failure
 				return out, nil
 			}
-			out.Fail = checkInFailureKind(err)
+			out.Fail = failure
 			return out, nil
 		}
 		if signed {

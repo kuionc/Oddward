@@ -56,6 +56,14 @@ type WishLinkState struct {
 	Failure                 WishLinkFailure
 	Fetch                   WishFetchPhase
 	CooldownUntil, SMSUntil time.Time
+	AutoRecover             bool
+	AutoRecoverSaved        bool
+	AutoRecoverError        bool
+	AutoRecoverToken        uint64
+	Keepalive               bool
+	KeepaliveSaved          bool
+	KeepaliveError          bool
+	KeepaliveToken          uint64
 }
 
 const (
@@ -79,6 +87,10 @@ const (
 	WishFetchRequest
 	WishFetchDone
 	WishLinkStatus
+	WishLinkAutoRecoverToggle
+	WishLinkAutoRecoverSaved
+	WishLinkKeepaliveToggle
+	WishLinkKeepaliveSaved
 )
 const (
 	TajiduoSendSMS EffectKind = 70 + iota
@@ -90,7 +102,15 @@ const (
 	TajiduoCancel
 	TajiduoUnlink
 	WishFetch
+	TajiduoSaveAutoRecover
+	TajiduoSaveKeepalive
 )
+
+// CanConfigureSession reports whether the active account holds an intact
+// Tajiduo link whose opt-in session preferences can be configured.
+func (l WishLinkState) CanConfigureSession() bool {
+	return l.AccountID != "" && (l.Phase == WishLinked || (l.Phase == WishNeedsRelink && l.RoleID != ""))
+}
 
 func WishLinkCooldown(until, now time.Time) int {
 	left := until.Sub(now)
@@ -100,7 +120,7 @@ func WishLinkCooldown(until, now time.Time) int {
 	return int((left + time.Second - 1) / time.Second)
 }
 func reduceWishLink(m Model, e Event) (Model, []Effect, bool) {
-	if e.Kind < WishLinkStart || e.Kind > WishLinkStatus {
+	if e.Kind < WishLinkStart || e.Kind > WishLinkKeepaliveSaved {
 		return m, nil, false
 	}
 	if m.Closed {
@@ -112,7 +132,11 @@ func reduceWishLink(m Model, e Event) (Model, []Effect, bool) {
 			return m, nil, true
 		}
 		if l.AccountID != e.WishAccountID {
-			*l = WishLinkState{Token: l.Token + 1}
+			*l = WishLinkState{
+				Token:            l.Token + 1,
+				AutoRecoverToken: l.AutoRecoverToken + 1,
+				KeepaliveToken:   l.KeepaliveToken + 1,
+			}
 		}
 		l.AccountID, l.RoleID = e.WishAccountID, e.WishRoleID
 		l.Phase = WishLinkNone
@@ -121,6 +145,23 @@ func reduceWishLink(m Model, e Event) (Model, []Effect, bool) {
 		}
 		if e.WishRelink {
 			l.Phase = WishNeedsRelink
+		}
+		if !l.CanConfigureSession() {
+			l.AutoRecover, l.AutoRecoverSaved, l.AutoRecoverError = false, false, false
+			l.Keepalive, l.KeepaliveSaved, l.KeepaliveError = false, false, false
+		} else {
+			pendingAuto := l.AutoRecover != l.AutoRecoverSaved
+			l.AutoRecoverSaved = e.WishAutoRecover
+			if !pendingAuto {
+				l.AutoRecover = e.WishAutoRecover
+				l.AutoRecoverError = false
+			}
+			pendingKeep := l.Keepalive != l.KeepaliveSaved
+			l.KeepaliveSaved = e.WishKeepalive
+			if !pendingKeep {
+				l.Keepalive = e.WishKeepalive
+				l.KeepaliveError = false
+			}
 		}
 		return m, nil, true
 	}
@@ -186,6 +227,10 @@ func reduceWishLink(m Model, e Event) (Model, []Effect, bool) {
 			l.Phase, l.Failure, l.RoleID = WishLinked, WishLinkFailureNone, e.WishRoleID
 		case WishLinkUnlinked:
 			l.Phase, l.Failure, l.RoleID = WishLinkNone, WishLinkFailureNone, ""
+			l.AutoRecover, l.AutoRecoverSaved, l.AutoRecoverError = false, false, false
+			l.Keepalive, l.KeepaliveSaved, l.KeepaliveError = false, false, false
+			l.AutoRecoverToken++
+			l.KeepaliveToken++
 		case WishFetchDone:
 			l.Fetch, l.Failure, l.RoleID = WishFetchIdle, WishLinkFailureNone, e.WishRoleID
 			m.Wish.RoleID, m.Wish.Phase = e.WishRoleID, WishReady
@@ -220,6 +265,52 @@ func reduceWishLink(m Model, e Event) (Model, []Effect, bool) {
 	case WishLinkUnlink:
 		if l.Phase != WishLinkNone && !l.Busy && m.Wish.Confirm.Kind == WishConfirmNone {
 			m.Wish.Confirm = WishConfirmation{Kind: WishConfirmUnlink}
+		}
+	case WishLinkAutoRecoverToggle:
+		if !l.CanConfigureSession() || l.AutoRecover == e.Enabled {
+			return m, nil, true
+		}
+		l.AutoRecoverToken++
+		l.AutoRecover = e.Enabled
+		l.AutoRecoverError = false
+		return m, []Effect{{Kind: TajiduoSaveAutoRecover, Token: l.AutoRecoverToken, Path: l.AccountID, Enabled: e.Enabled}}, true
+	case WishLinkAutoRecoverSaved:
+		if e.Token == 0 || (e.WishAccountID != "" && e.WishAccountID != l.AccountID) {
+			return m, nil, true
+		}
+		l.AutoRecoverSaved = e.Enabled
+		if e.WishLinkFailure != WishLinkFailureNone {
+			if e.Token == l.AutoRecoverToken {
+				l.AutoRecover = e.Enabled
+				l.AutoRecoverError = true
+			}
+			return m, nil, true
+		}
+		if e.Token == l.AutoRecoverToken {
+			l.AutoRecoverError = false
+		}
+	case WishLinkKeepaliveToggle:
+		if !l.CanConfigureSession() || l.Keepalive == e.Enabled {
+			return m, nil, true
+		}
+		l.KeepaliveToken++
+		l.Keepalive = e.Enabled
+		l.KeepaliveError = false
+		return m, []Effect{{Kind: TajiduoSaveKeepalive, Token: l.KeepaliveToken, Path: l.AccountID, Enabled: e.Enabled}}, true
+	case WishLinkKeepaliveSaved:
+		if e.Token == 0 || (e.WishAccountID != "" && e.WishAccountID != l.AccountID) {
+			return m, nil, true
+		}
+		l.KeepaliveSaved = e.Enabled
+		if e.WishLinkFailure != WishLinkFailureNone {
+			if e.Token == l.KeepaliveToken {
+				l.Keepalive = e.Enabled
+				l.KeepaliveError = true
+			}
+			return m, nil, true
+		}
+		if e.Token == l.KeepaliveToken {
+			l.KeepaliveError = false
 		}
 	}
 	return m, nil, true

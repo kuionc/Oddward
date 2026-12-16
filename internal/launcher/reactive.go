@@ -367,6 +367,9 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 	}
 	if prev.Wish != next.Wish {
 		mask |= dirtyWish | dirtyOverlay
+		if prev.Wish.Link != next.Wish.Link {
+			mask |= dirtySettings
+		}
 	}
 	if prev.Gallery != next.Gallery {
 		mask |= dirtyGallery | dirtyGalleryCanvas | dirtyGalleryViewer | dirtyStage | dirtySettings

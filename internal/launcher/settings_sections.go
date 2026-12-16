@@ -23,6 +23,98 @@ func (s *Shell) generalSection() {
 		s.settingRow("show-update-notes", "更新后显示更新内容",
 			"升级到新版本后首次启动时展示本次更新说明。", s.Model.Update.ShowNotesAfterUpdate, false, state.ToggleShowUpdateNotes)
 	})
+	s.tajiduoSessionCard()
+}
+
+func (s *Shell) tajiduoAccountLabel(accountID string) string {
+	if accountID == "" {
+		return ""
+	}
+	for i := 0; i < int(s.Model.HomeAccounts.Count); i++ {
+		if a := s.Model.HomeAccounts.Accounts[i]; a.ID == accountID {
+			return a.Label
+		}
+	}
+	return ""
+}
+
+// tajiduoSessionCard exposes opt-in per-account Tajiduo session recovery and
+// low-frequency background keepalive controls under General settings.
+func (s *Shell) tajiduoSessionCard() {
+	c := ui.Current()
+	prefs := c.Preferences()
+	opaque := prefs.HighContrast || prefs.ReduceTransparency
+	l := s.Model.Wish.Link
+	toneText := s.toneText()
+	warnColor := s.wishWarningColor()
+
+	configurable := !s.Model.HomeAccounts.Saving && l.CanConfigureSession()
+	accountPrefix := ""
+	if label := s.tajiduoAccountLabel(l.AccountID); label != "" {
+		accountPrefix = "当前账号 " + label + " · "
+	}
+
+	badgeText := "未保存账号"
+	badgeColor := muted
+	summary := "尚未保存游戏账号；登录游戏并在「抽卡分析」关联塔吉多后可配置以下选项。"
+	switch {
+	case s.Model.HomeAccounts.Saving:
+		badgeText = "切换中"
+		summary = "正在切换当前游戏账号，请稍候…"
+	case l.AccountID == "":
+	case l.Phase == state.WishLinked:
+		badgeText = "已关联"
+		badgeColor = toneText
+		summary = accountPrefix + "按当前账号单独保存，解除关联时会自动清空。"
+	case l.Phase == state.WishNeedsRelink && l.RoleID != "":
+		badgeText = "关联已失效"
+		badgeColor = warnColor
+		summary = accountPrefix + "续期凭据已失效；开启自动恢复可在下次使用时尝试恢复，或前往「抽卡分析」重新关联。"
+	case l.Phase == state.WishNeedsRelink:
+		badgeText = "关联已损坏"
+		badgeColor = warnColor
+		summary = accountPrefix + "本地塔吉多关联数据已损坏，请前往「抽卡分析」重新关联。"
+	default:
+		badgeText = "未关联"
+		summary = accountPrefix + "当前账号尚未关联塔吉多；在「抽卡分析」完成关联后可开启以下选项。"
+	}
+
+	pillFill := badgeColor.Alpha(.15)
+	pillBorder := badgeColor.Alpha(.42)
+	if opaque {
+		pillFill = s.theme.Surface
+		pillBorder = badgeColor
+	}
+
+	s.settingsGroupCard("tajiduo-session-card", func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+				ui.Text("塔吉多会话").Style(style.FontSize(15), style.FontWeight(700), style.TextColor(paper))
+				ui.Text(summary).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
+			})
+			ui.Row().Style(
+				style.Height(24), style.Padding(0, 10), style.Radius(12), style.Align(style.Center), style.Gap(6),
+				style.Background(pillFill), style.BorderWidth(1), style.BorderColor(pillBorder),
+			).Children(func() {
+				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(badgeColor))
+				ui.Text(badgeText).Style(style.FontSize(11.5), style.FontWeight(600), style.TextColor(badgeColor), style.SingleLine(true))
+			})
+		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .09)))
+		s.settingRow("tajiduo-auto-recover", "登录失效时自动恢复",
+			"仅在续期凭据失效时尝试用当前已保存的游戏账号恢复，不发短信、不自动改绑角色；可能挤下手机端塔吉多登录，遇人机验证、账号或角色不一致即停止。",
+			l.AutoRecover, !configurable, state.WishLinkAutoRecoverToggle)
+		if l.AutoRecoverError {
+			ui.Text("无法保存「登录失效时自动恢复」，已恢复原状态。").Style(style.FontSize(12), style.TextColor(warnColor), style.LineHeight(1.5))
+		}
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .09)))
+		s.settingRow("tajiduo-keepalive", "后台低频保持塔吉多登录",
+			"仅在 Oddward 运行或最小化到托盘时每 12 小时低频续期会话，不注册系统计划任务，不触发抽卡同步或自动签到；不保证永久在线，遇失效或人机验证自动停止。",
+			l.Keepalive, !configurable, state.WishLinkKeepaliveToggle)
+		if l.KeepaliveError {
+			ui.Text("无法保存「后台低频保持塔吉多登录」，已恢复原状态。").Style(style.FontSize(12), style.TextColor(warnColor), style.LineHeight(1.5))
+		}
+	})
 }
 
 // appearanceSection groups every visual preference, including a live optical

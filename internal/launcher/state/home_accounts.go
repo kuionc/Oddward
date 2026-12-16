@@ -68,7 +68,11 @@ func reduceHomeAccounts(m Model, e Event) (Model, []Effect, bool) {
 		m.HomeAccounts.Previous, m.HomeAccounts.Saving = m.HomeAccounts.Current, true
 		m.HomeAccounts.Current, m.HomeAccounts.Open = account.ID, false
 		m.CheckIn = m.CheckIn.Reset(account.ID)
-		m.Wish.Link = WishLinkState{Token: m.Wish.Link.Token + 1}
+		m.Wish.Link = WishLinkState{
+			Token:            m.Wish.Link.Token + 1,
+			AutoRecoverToken: m.Wish.Link.AutoRecoverToken + 1,
+			KeepaliveToken:   m.Wish.Link.KeepaliveToken + 1,
+		}
 		return m, []Effect{{Kind: RememberHomeAccount, Path: account.ID}}, true
 	case HomeAccountRemembered:
 		if !m.HomeAccounts.Saving || e.Path != m.HomeAccounts.Current {

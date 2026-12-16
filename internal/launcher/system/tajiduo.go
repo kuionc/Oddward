@@ -9,6 +9,7 @@ import (
 
 	"github.com/nerv-base/Oddward/internal/checkin"
 	"github.com/nerv-base/Oddward/internal/cnlogin/accounts"
+	"github.com/nerv-base/Oddward/internal/database"
 	"github.com/nerv-base/Oddward/internal/gacha"
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
@@ -18,16 +19,24 @@ import (
 // TajiduoBackend serializes staged links and local attachment commits. Secrets
 // stay here and inside Session; no raw error is returned across the UI boundary.
 type TajiduoBackend struct {
-	mu         sync.Mutex
-	ctx        context.Context
-	cancel     context.CancelFunc
-	generation uint64
-	accounts   *accounts.Store
-	client     *tajiduo.Client
-	archives   *WishArchives
-	checkin    *checkin.Store
-	sessions   map[string]*tajiduoLink
-	devices    map[string]string
+	mu               sync.Mutex
+	ctx              context.Context
+	cancel           context.CancelFunc
+	generation       uint64
+	db               *database.DB
+	accounts         *accounts.Store
+	client           *tajiduo.Client
+	archives         *WishArchives
+	checkin          *checkin.Store
+	sessions         map[string]*tajiduoLink
+	devices          map[string]string
+	keepaliveCfg     KeepaliveConfig
+	keepaliveStarted bool
+	keepaliveID      string
+	keepaliveGen     uint64
+	keepaliveCancel  context.CancelFunc
+	keepaliveWG      sync.WaitGroup
+	onStateChange    func()
 }
 type tajiduoLink struct {
 	session   *tajiduo.Session
@@ -40,10 +49,22 @@ type tajiduoLink struct {
 }
 
 var _ launcher.WishLinkBackend = (*TajiduoBackend)(nil)
+var _ launcher.TajiduoSessionBackend = (*TajiduoBackend)(nil)
 
-func NewTajiduoBackend(store *accounts.Store, client *tajiduo.Client, archives *WishArchives, records *checkin.Store) *TajiduoBackend {
+func NewTajiduoBackend(db *database.DB, store *accounts.Store, client *tajiduo.Client, archives *WishArchives, records *checkin.Store) *TajiduoBackend {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &TajiduoBackend{ctx: ctx, cancel: cancel, accounts: store, client: client, archives: archives, checkin: records, sessions: map[string]*tajiduoLink{}, devices: map[string]string{}}
+	return &TajiduoBackend{
+		ctx:          ctx,
+		cancel:       cancel,
+		db:           db,
+		accounts:     store,
+		client:       client,
+		archives:     archives,
+		checkin:      records,
+		sessions:     map[string]*tajiduoLink{},
+		devices:      map[string]string{},
+		keepaliveCfg: DefaultKeepaliveConfig(),
+	}
 }
 func tajiduoFailure(err error) error {
 	if err == nil {
@@ -98,6 +119,10 @@ func fromAccountGrant(g accounts.TajiduoGrant) tajiduo.Grant {
 }
 func (b *TajiduoBackend) Close() {
 	b.cancel()
+	b.mu.Lock()
+	b.stopKeepaliveLocked()
+	b.mu.Unlock()
+	b.keepaliveWG.Wait()
 }
 
 func (b *TajiduoBackend) discardLocked(id string) {
@@ -123,11 +148,14 @@ func (b *TajiduoBackend) selectLocked(id string) {
 
 func (b *TajiduoBackend) AccountChanged() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if id, err := b.accounts.Last(); err == nil {
-		b.generation++
-		b.selectLocked(id)
+	if b.accounts != nil {
+		if id, err := b.accounts.Last(); err == nil {
+			b.generation++
+			b.selectLocked(id)
+		}
 	}
+	b.mu.Unlock()
+	b.reconcileKeepalive()
 }
 
 func (b *TajiduoBackend) installLocked(id string, grant tajiduo.Grant, initial tajiduo.Access, committed bool) *tajiduoLink {
@@ -150,6 +178,17 @@ func (b *TajiduoBackend) installLocked(id string, grant tajiduo.Grant, initial t
 			}
 			return fromAccountGrant(saved), err
 		}
+		opts.Recover = func(ctx context.Context, expired tajiduo.Grant) (tajiduo.Grant, tajiduo.Access, error) {
+			return b.recoverGrant(ctx, id, link, expired)
+		}
+		opts.PersistRecovered = func(expired, recovered tajiduo.Grant) error {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.sessions[id] != link || b.current(ctx, id) != nil {
+				return context.Canceled
+			}
+			return b.accounts.RecoverTajiduo(id, expired.RefreshToken, toAccountGrant(recovered))
+		}
 	}
 	link.session = tajiduo.NewSessionWithOptions(b.client, grant, func(next tajiduo.Grant) error {
 		if !committed {
@@ -164,6 +203,74 @@ func (b *TajiduoBackend) installLocked(id string, grant tajiduo.Grant, initial t
 	}, opts)
 	b.sessions[id] = link
 	return link
+}
+
+func (b *TajiduoBackend) isActiveLink(id string, link *tajiduoLink) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sessions[id] == link
+}
+
+// recoverGrant performs a single opt-in credential recovery for an expired
+// Refresh Token, strictly bound to the same saved account, user-center
+// identity, and already-bound role. It never sends SMS, never rebinds roles,
+// and stops on challenge, rejection, mismatch, or persistence failure.
+func (b *TajiduoBackend) recoverGrant(ctx context.Context, id string, link *tajiduoLink, expired tajiduo.Grant) (tajiduo.Grant, tajiduo.Access, error) {
+	if !b.autoRecoverEnabled(ctx, id) {
+		return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrAuthExpired
+	}
+	if !b.isActiveLink(id, link) {
+		return tajiduo.Grant{}, tajiduo.Access{}, context.Canceled
+	}
+	if err := b.current(ctx, id); err != nil {
+		return tajiduo.Grant{}, tajiduo.Access{}, err
+	}
+	if expired.RoleID == "" {
+		return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrNoBoundRole
+	}
+	if expired.CenterUID == "" || expired.LaohuUserID == "" {
+		return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrInvalidInput
+	}
+	secret, err := b.accounts.Unlock(id)
+	if err != nil {
+		return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrAuthExpired
+	}
+	defer secret.Wipe()
+	if secret.ChannelUID != expired.LaohuUserID {
+		return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrIdentityMismatch
+	}
+	grant, access, err := b.client.ExchangeGameCredentialWithAccess(ctx, secret.ChannelToken, secret.ChannelUID, strings.ToUpper(secret.DeviceID))
+	if err != nil {
+		switch {
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded),
+			errors.Is(err, tajiduo.ErrNetwork), errors.Is(err, tajiduo.ErrChallengeRequired),
+			errors.Is(err, tajiduo.ErrProtocolChanged):
+			return tajiduo.Grant{}, tajiduo.Access{}, err
+		default:
+			return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrAuthExpired
+		}
+	}
+	if grant.LaohuUserID != expired.LaohuUserID || grant.CenterUID != expired.CenterUID {
+		return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrIdentityMismatch
+	}
+	// Read-only role verification: confirm the server still has the exact bound role;
+	// never call BindRole and never silently switch roles.
+	roles, err := b.client.Roles(ctx, access)
+	if err != nil {
+		return tajiduo.Grant{}, tajiduo.Access{}, err
+	}
+	if roles.BoundRoleID == "" {
+		return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrNoBoundRole
+	}
+	if roles.BoundRoleID != expired.RoleID {
+		return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrIdentityMismatch
+	}
+	if !b.isActiveLink(id, link) || b.current(ctx, id) != nil {
+		return tajiduo.Grant{}, tajiduo.Access{}, context.Canceled
+	}
+	grant.RoleID = expired.RoleID
+	access.RoleID = expired.RoleID
+	return grant, access, nil
 }
 
 func (b *TajiduoBackend) savedLink(ctx context.Context, id string) (*tajiduoLink, error) {
@@ -242,6 +349,7 @@ func (b *TajiduoBackend) Status(ctx context.Context) (launcher.WishLinkStatus, e
 	if link := b.sessions[id]; link != nil && link.committed && link.session.MatchesGrant(fromAccountGrant(g)) {
 		out.NeedsRelink = link.session.NeedsRelink()
 	}
+	out.AutoRecover, out.Keepalive = b.loadSessionPrefs(ctx, id)
 	return out, nil
 }
 func (b *TajiduoBackend) SendSMS(ctx context.Context, id, phone string) error {
@@ -439,6 +547,9 @@ func (b *TajiduoBackend) Complete(ctx context.Context, id, role string) error {
 	initial := link.session.CachedAccess()
 	initial.RoleID = role
 	b.installLocked(id, g, initial, true)
+	b.mu.Unlock()
+	b.reconcileKeepalive()
+	b.mu.Lock()
 	return nil
 }
 func (b *TajiduoBackend) Cancel(ctx context.Context, id string) error {
@@ -452,15 +563,19 @@ func (b *TajiduoBackend) Cancel(ctx context.Context, id string) error {
 }
 func (b *TajiduoBackend) Unlink(ctx context.Context, id string) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if err := b.current(ctx, id); err != nil {
+		b.mu.Unlock()
 		return tajiduoFailure(err)
 	}
 	if err := b.accounts.UnlinkTajiduo(id); err != nil {
+		b.mu.Unlock()
 		return tajiduoFailure(err)
 	}
 	b.generation++
 	b.discardLocked(id)
+	b.mu.Unlock()
+	b.clearSessionPrefs(ctx, id)
+	b.reconcileKeepalive()
 	return nil
 }
 func (b *TajiduoBackend) Fetch(ctx context.Context, id, role string) (launcher.WishImportReport, error) {

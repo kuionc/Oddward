@@ -167,6 +167,47 @@ func TestRenderMockStateFrames(t *testing.T) {
 			loaded(s)
 			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
 		}},
+		{"16b-settings-tajiduo-linked", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.Model.HomeAccounts.Count = 1
+			s.Model.HomeAccounts.Current = "preview-account"
+			s.Model.HomeAccounts.Accounts[0] = state.SavedAccount{ID: "preview-account", Label: "138****0000"}
+			s.Model.Wish.Link = state.WishLinkState{
+				AccountID:        "preview-account",
+				RoleID:           "100012345",
+				Phase:            state.WishLinked,
+				AutoRecover:      true,
+				AutoRecoverSaved: true,
+				Keepalive:        true,
+				KeepaliveSaved:   true,
+			}
+			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 260)
+			tt.Advance(500 * time.Millisecond)
+			tt.Frame()
+		}},
+		{"16c-settings-tajiduo-hc", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			tt.SetPreferences(ui.Preferences{HighContrast: true, ReduceTransparency: true, ReduceMotion: true})
+			s.Model.HomeAccounts.Count = 1
+			s.Model.HomeAccounts.Current = "preview-account"
+			s.Model.HomeAccounts.Accounts[0] = state.SavedAccount{ID: "preview-account", Label: "138****0000"}
+			s.Model.Wish.Link = state.WishLinkState{
+				AccountID:        "preview-account",
+				RoleID:           "100012345",
+				Phase:            state.WishNeedsRelink,
+				AutoRecover:      true,
+				AutoRecoverSaved: true,
+			}
+			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 260)
+			tt.Advance(500 * time.Millisecond)
+			tt.Frame()
+		}},
 		{"17-scenarios", func(s *Shell, tt *ui.Tester) {
 			loaded(s)
 			s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.Scenarios})

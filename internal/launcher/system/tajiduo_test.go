@@ -102,7 +102,9 @@ func testTajiduoServer(t *testing.T, dir, uid, reject string, namesFail ...bool)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewTajiduoBackend(store, client, archives, records), store, account.ID, binds
+	backend := NewTajiduoBackend(db, store, client, archives, records)
+	t.Cleanup(backend.Close)
+	return backend, store, account.ID, binds
 }
 func TestTajiduoReadRefreshBeforeAndAfterCommit(t *testing.T) {
 	for _, path := range []string{"/apihub/api/getGameBindRole", "/apihub/awapi/yh/gacha", "/apihub/awapi/yh/characters"} {

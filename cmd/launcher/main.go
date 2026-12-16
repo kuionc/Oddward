@@ -146,9 +146,10 @@ func main() {
 	}
 	mygo.App.WhenReady(func() {
 		s := newApplicationShell(*demo)
-		tajiduoBackend := system.NewTajiduoBackend(accountStore, tajiduoClient, wishArchives, checkInRecords)
+		tajiduoBackend := system.NewTajiduoBackend(db, accountStore, tajiduoClient, wishArchives, checkInRecords)
 		s.CloseTajiduo = tajiduoBackend.Close
 		s.WishLinkBackend = tajiduoBackend
+		s.TajiduoSessionBackend = tajiduoBackend
 		s.CheckInBackend = tajiduoBackend
 		s.WishBackend, s.WishLocation = wishArchives, time.Local
 		if galleryBackend != nil {

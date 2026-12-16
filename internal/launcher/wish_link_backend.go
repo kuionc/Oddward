@@ -22,8 +22,19 @@ type WishLinkBackend interface {
 	Fetch(context.Context, string, string) (WishImportReport, error)
 }
 type WishLinkStatus struct {
-	AccountID, RoleID   string
-	Linked, NeedsRelink bool
+	AccountID, RoleID      string
+	Linked, NeedsRelink    bool
+	AutoRecover, Keepalive bool
+}
+
+// TajiduoSessionBackend persists per-account opt-in session preferences
+// (automatic credential recovery and low-frequency background keepalive)
+// and coordinates background keepalive across the launcher lifetime.
+type TajiduoSessionBackend interface {
+	SetAutoRecover(ctx context.Context, accountID string, enabled bool) error
+	SetKeepalive(ctx context.Context, accountID string, enabled bool) error
+	StartKeepalive()
+	SetOnStateChange(fn func())
 }
 type WishLinkRole struct {
 	ID, Name string

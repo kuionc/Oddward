@@ -107,6 +107,7 @@ func decodeImageRGBA(data []byte) image.Image {
 type Shell struct {
 	Model                 state.Model
 	WishLinkBackend       WishLinkBackend
+	TajiduoSessionBackend TajiduoSessionBackend
 	CloseTajiduo          func()
 	wishLink              wishLinkMedia
 	WishBackend           WishArchiveBackend
@@ -294,7 +295,7 @@ func NewShell(m state.Model) *Shell {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Shell{
 		Model: m, ctx: ctx, cancel: cancel, theme: launcherTheme(), clockPaused: m.DemoPaused, FixedWindow: m.NormalMode,
-		wishLink: wishLinkMedia{out: make(chan wishLinkResult, 4)},
+		wishLink: wishLinkMedia{out: make(chan wishLinkResult, 4), prefOut: make(chan state.Event, 4)},
 		wish:     wishArchives{out: make(chan wishArchiveResult, 4)},
 		newsOut:  make(chan newsResult, 1), detailOut: make(chan detailResult, 1), brandingOut: make(chan brandingResult, 1),
 		managedOut: make(chan managedResult, 8), managedProgress: make(chan state.Event, 1),

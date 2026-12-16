@@ -184,6 +184,7 @@ type Event struct {
 	WishLinkFailure                          WishLinkFailure
 	WishAccountID                            string
 	WishLinked, WishRelink                   bool
+	WishAutoRecover, WishKeepalive           bool
 	WishRoleID                               string
 	WishCount                                int
 	WishNewCount, WishOutside, WishConflicts int
