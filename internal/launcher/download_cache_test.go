@@ -113,8 +113,7 @@ func TestDownloadCachePickerValidatesBeforePlanningAndShowsCrossVolumeNotice(t *
 		t.Fatalf("fresh plan lost validated scratch location: %+v", r)
 	}
 	pumpDownloads(t, s, wake, func() bool {
-		phase := s.Model.Download.Phase
-		return phase == state.DownloadPreparing || phase == state.DownloadRunning
+		return s.Model.Download.AwaitingConfirmation || s.Model.Download.Phase == state.DownloadRunning
 	})
 	tt.Frame()
 	if _, ok := tt.Find("确认并开始"); ok {

@@ -197,6 +197,8 @@ type Event struct {
 	Accounts []SavedAccount
 	// Gallery carries scalar fields for gallery events without making Model uncomparable.
 	Gallery GalleryPayload
+	// Storage carries disk-usage scan and cache-clear responses.
+	Storage StoragePayload
 	// PlayTime carries scalar fields for playtime events without making Model uncomparable.
 	PlayTime PlayTimePayload
 	// UpdatePublished and UpdateNotesVersions carry release-note metadata.
@@ -255,6 +257,8 @@ type Effect struct {
 	CloseToTray, AccentFollow, CheckUpdates bool
 	// Gallery carries parameters for gallery effects.
 	Gallery GalleryEffectData
+	// StorageKind selects which cache bucket EffectStorageClear removes.
+	StorageKind StorageCacheKind
 	// PlayTime carries parameters for playtime effects.
 	PlayTime PlayTimeEffectData
 	// UpdateNotes carries query parameters for FetchUpdateNotes.
@@ -308,6 +312,7 @@ type Model struct {
 	Wish                WishState
 	CheckIn             CheckInState
 	Gallery             GalleryState
+	Storage             StorageState
 	PlayTime            PlayTimeState
 	DemoPaused          bool
 	NewsTab             uint8
@@ -377,6 +382,10 @@ func Initial() Model {
 }
 
 // Reduce is the only authority for transitions. It never performs I/O.
+func mediaBarSuppressed(page Page) bool {
+	return page == LauncherSettings || page == Gallery
+}
+
 func Reduce(m Model, e Event) (Model, []Effect) {
 	if m.Closed {
 		return m, nil
@@ -384,7 +393,7 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 	// Fast path for high-frequency pointer/bar events so they don't copy the
 	// multi-KB Model struct through nine unrelated sub-reducers on every tick.
 	if e.Kind == MediaBarActivity {
-		if m.Overlay != NoOverlay || m.Page == LauncherSettings {
+		if m.Overlay != NoOverlay || mediaBarSuppressed(m.Page) {
 			return m, nil
 		}
 		occupied := e.Enabled || e.Focused
@@ -431,6 +440,9 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 	if next, effects, handled := reduceGallery(m, e); handled {
 		return next, effects
 	}
+	if next, effects, handled := reduceStorage(m, e); handled {
+		return next, effects
+	}
 	if next, effects, handled := reducePlayTime(m, e); handled {
 		return next, effects
 	}
@@ -461,17 +473,17 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 	}
 	switch e.Kind {
 	case RevealMediaBar:
-		if m.Overlay == NoOverlay && m.Page != LauncherSettings {
+		if m.Overlay == NoOverlay && !mediaBarSuppressed(m.Page) {
 			m.Bar = MediaBarVisible
 			m.BarDeadline = time.Time{}
 		}
 	case HideMediaBar:
-		if m.Overlay == NoOverlay && m.Page != LauncherSettings {
+		if m.Overlay == NoOverlay && !mediaBarSuppressed(m.Page) {
 			m.Bar = MediaBarDismissed
 			m.BarDeadline = time.Time{}
 		}
 	case MediaBarActivity:
-		if m.Overlay != NoOverlay || m.Page == LauncherSettings {
+		if m.Overlay != NoOverlay || mediaBarSuppressed(m.Page) {
 			break
 		}
 		occupied := e.Enabled || e.Focused

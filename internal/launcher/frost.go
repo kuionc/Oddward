@@ -159,7 +159,7 @@ func (cs crystallineSurface) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]
 	}
 	base := cs.Tint
 	if base.A == 0 {
-		base = s.RGBA(14, 18, 30, .54)
+		base = s.RGBA(13, 16, 25, .44)
 	}
 	p.FillRadii(box, radii, base)
 
@@ -167,10 +167,10 @@ func (cs crystallineSurface) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]
 	if cs.Aura.A > 0 {
 		p.FillRadialGradient(box, ui.RadialGradient{
 			Center: ui.Point{X: .48, Y: 0},
-			Radius: min(max(box.W*.65, 160), 340),
+			Radius: min(max(box.W*.62, 160), 320),
 			Stops: []ui.GradientStop{
-				{Color: cs.Aura.Alpha(.18), At: 0},
-				{Color: cs.Aura.Alpha(.05), At: .48},
+				{Color: cs.Aura.Alpha(.13), At: 0},
+				{Color: cs.Aura.Alpha(.035), At: .48},
 				{Color: s.Transparent, At: 1},
 			},
 		}, rad)
@@ -180,14 +180,14 @@ func (cs crystallineSurface) PaintMaterial(p *ui.Painter, box ui.Rect, radii [4]
 	p.FillGradient(box, ui.LinearGradient{
 		Angle: 180,
 		Stops: []ui.GradientStop{
-			{Color: pureWhite.Alpha(.035), At: 0},
-			{Color: s.Transparent, At: .34},
+			{Color: pureWhite.Alpha(.028), At: 0},
+			{Color: s.Transparent, At: .30},
 		},
 	}, rad)
 
 	border := cs.Border
 	if border.A == 0 {
-		border = pureWhite.Alpha(.10)
+		border = pureWhite.Alpha(.08)
 	}
 	p.Border(box, border, 1, rad)
 }
@@ -313,28 +313,16 @@ func paintAnomalyRingAccent(pt *ui.Painter, r ui.Rect, ringColor, nodeColor s.Co
 	pt.Fill(ui.Rect{X: nx - 2.2, Y: ny - 2.2, W: 4.4, H: 4.4}, nodeColor, 2.2)
 }
 
-// paintAnomalyOrbitWatermark paints the whisper-subtle Hethereau orbital
-// geometric architecture in the upper-right negative space of sub-pages.
+// paintAnomalyOrbitWatermark paints a whisper-subtle orbital geometric arc
+// in the upper-right negative space of sub-pages without distracting foreground nodes.
 func paintAnomalyOrbitWatermark(pt *ui.Painter, r ui.Rect, accent s.Color) {
 	if r.W < 300 || r.H < 240 {
 		return
 	}
-	cx, cy := r.X+r.W-72, r.Y+68
-	var p1, p2, p3, axis ui.Path
-	appendCircularArc(&p1, cx, cy, 320, 92*math.Pi/180, 232*math.Pi/180)
-	pt.StrokePath(&p1, 1.0, pureWhite.Alpha(.055))
-	appendCircularArc(&p2, cx, cy, 218, 108*math.Pi/180, 258*math.Pi/180)
-	pt.StrokePath(&p2, 1.15, accent.Alpha(.13))
-	appendCircularArc(&p3, cx, cy, 136, 78*math.Pi/180, 214*math.Pi/180)
-	pt.StrokePath(&p3, 0.9, pureWhite.Alpha(.045))
-
-	// Subtle diagonal transit axis.
-	axis.MoveTo(cx-340, cy+210).LineTo(cx+90, cy-55)
-	pt.StrokePath(&axis, 0.8, pureWhite.Alpha(.04))
-
-	// Orbital intersection node (152 deg).
-	const sin152, cos152 = 0.46947156, -0.88294759
-	nx, ny := cx+218*cos152, cy+218*sin152
-	pt.Border(ui.Rect{X: nx - 6, Y: ny - 6, W: 12, H: 12}, accent.Alpha(.26), 1, 6)
-	pt.Fill(ui.Rect{X: nx - 2.2, Y: ny - 2.2, W: 4.4, H: 4.4}, accent.Alpha(.48), 2.2)
+	cx, cy := r.X+r.W-48, r.Y+42
+	var p1, p2 ui.Path
+	appendCircularArc(&p1, cx, cy, 340, 96*math.Pi/180, 224*math.Pi/180)
+	pt.StrokePath(&p1, 1.0, pureWhite.Alpha(.038))
+	appendCircularArc(&p2, cx, cy, 226, 108*math.Pi/180, 246*math.Pi/180)
+	pt.StrokePath(&p2, 1.0, accent.Alpha(.075))
 }

@@ -3,6 +3,7 @@
 package launcher
 
 import (
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -167,6 +168,72 @@ func TestRenderMockStateFrames(t *testing.T) {
 			loaded(s)
 			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
 		}},
+		{"16b-settings-appearance", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+			s.selectSettingsSection(state.SettingsAppearance)
+		}},
+		{"16c-settings-files", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.DataDir = `C:\Users\Player\AppData\Roaming\Oddward`
+			s.LocalDataDir = `C:\Users\Player\AppData\Local\Oddward`
+			s.LogsDir = `C:\Users\Player\AppData\Local\Oddward\logs`
+			s.OpenFolder = func(string) {}
+			s.Model.Managed.Root = `D:\Games\NevernessToEverness`
+			usage := state.StorageUsage{
+				CoreBytes:  18<<20 + 400<<10,
+				OtherBytes: 2 << 20,
+				CacheBytes: [state.StorageCacheKinds]int64{
+					64<<20 + 200<<10,
+					38 << 20,
+					12<<20 + 500<<10,
+					5 << 20,
+					1<<20 + 800<<10,
+				},
+				CacheFiles: [state.StorageCacheKinds]int{3, 146, 58, 19, 4},
+			}
+			s.StorageBackend = &fakeStorageBackend{usage: usage}
+			s.Model.Storage = state.StorageState{
+				Phase:  state.StorageReady,
+				Loaded: true,
+				Usage:  usage,
+			}
+			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+			s.selectSettingsSection(state.SettingsFiles)
+		}},
+		{"16d-settings-files-scrolled", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.DataDir = `C:\Users\Player\AppData\Roaming\Oddward`
+			s.LocalDataDir = `C:\Users\Player\AppData\Local\Oddward`
+			s.LogsDir = `C:\Users\Player\AppData\Local\Oddward\logs`
+			s.OpenFolder = func(string) {}
+			s.Model.Managed.Root = `D:\Games\NevernessToEverness`
+			usage := state.StorageUsage{
+				CoreBytes:  18<<20 + 400<<10,
+				OtherBytes: 2 << 20,
+				CacheBytes: [state.StorageCacheKinds]int64{
+					64<<20 + 200<<10,
+					38 << 20,
+					12<<20 + 500<<10,
+					5 << 20,
+					1<<20 + 800<<10,
+				},
+				CacheFiles: [state.StorageCacheKinds]int{3, 146, 58, 19, 4},
+			}
+			s.StorageBackend = &fakeStorageBackend{usage: usage}
+			s.Model.Storage = state.StorageState{
+				Phase:  state.StorageReady,
+				Loaded: true,
+				Usage:  usage,
+			}
+			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+			s.selectSettingsSection(state.SettingsFiles)
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Scroll(ui.Point{X: 760, Y: 400}, 0, 520)
+			tt.Advance(500 * time.Millisecond)
+			tt.Frame()
+		}},
 		{"17-scenarios", func(s *Shell, tt *ui.Tester) {
 			loaded(s)
 			s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.Scenarios})
@@ -277,6 +344,40 @@ func TestRenderMockStateFrames(t *testing.T) {
 			c := previewCheckIn()
 			c.StatusPhase, c.StatusFailure, c.Role = state.CheckStatusFailed, state.CheckInFailureOffline, state.CheckInRole{}
 			s.Model.CheckIn = c
+		}},
+		{"24g-gamedata-ready", func(s *Shell, _ *ui.Tester) {
+			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.GameData})
+			c := previewCheckIn()
+			c.Role.Details = &state.CheckInDetails{
+				Areas: []state.CheckInArea{
+					{ID: "area-1", Name: "新港", Progress: 24, Total: 30},
+					{ID: "area-2", Name: "米格尔区", Progress: 18, Total: 25},
+					{ID: "area-3", Name: "桥间地", Progress: 11, Total: 22},
+					{ID: "area-4", Name: "旧城商业街", Progress: 20, Total: 20},
+				},
+				Characters: []state.CheckInCharacter{
+					{ID: "1001", Name: "零", ElementType: "CHARACTER_ELEMENT_TYPE_COSMOS", Quality: "ITEM_QUALITY_ORANGE", Level: 60, MixLevel: 3, Likeability: 10, Awaken: 2},
+					{ID: "1002", Name: "薄荷", ElementType: "CHARACTER_ELEMENT_TYPE_NATURE", Quality: "ITEM_QUALITY_ORANGE", Level: 60, MixLevel: 2, Likeability: 8, Awaken: 1},
+					{ID: "1003", Name: "早雾", ElementType: "CHARACTER_ELEMENT_TYPE_PSYCHE", Quality: "ITEM_QUALITY_ORANGE", Level: 50, MixLevel: 1, Likeability: 7, Awaken: 1},
+					{ID: "1004", Name: "娜娜莉", ElementType: "CHARACTER_ELEMENT_TYPE_INCANTATION", Quality: "ITEM_QUALITY_ORANGE", Level: 50, MixLevel: 4, Likeability: 9, Awaken: 3},
+					{ID: "1005", Name: "阿德勒", ElementType: "CHARACTER_ELEMENT_TYPE_CHAOS", Quality: "ITEM_QUALITY_PURPLE", Level: 40, MixLevel: 2, Likeability: 6, Awaken: 4},
+					{ID: "1006", Name: "法帝娅", ElementType: "CHARACTER_ELEMENT_TYPE_LAKSHANA", Quality: "ITEM_QUALITY_PURPLE", Level: 40, MixLevel: 1, Likeability: 5, Awaken: 2},
+				},
+				RealEstate: state.CheckInCollection{Own: 3, Total: 9, ShowName: "新港海景公寓"},
+				Vehicle:    state.CheckInCollection{Own: 4, Total: 12, ShowName: "幻影 GT"},
+			}
+			s.Model.CheckIn = c
+			for id, rgba := range map[string]color.RGBA{
+				"1001": {235, 195, 110, 255},
+				"1002": {105, 210, 165, 255},
+				"1003": {125, 170, 240, 255},
+				"1004": {225, 120, 150, 255},
+				"1005": {170, 130, 235, 255},
+			} {
+				if pixels, err := decodeWishIcon(bannerTestImage(t, 48, 48, false, rgba)); err == nil {
+					s.wishIcons.remember(id, ui.NewBitmap(pixels))
+				}
+			}
 		}},
 		{"26-update-pill", func(s *Shell, _ *ui.Tester) {
 			loaded(s)

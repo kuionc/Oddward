@@ -35,33 +35,40 @@ func (s *Shell) downloadSectionMount() {
 	formErr := ui.NewSignal(s.DownloadForm.Error)
 	content := ui.Column().Key("download-settings-content").Style(style.Width(style.Fill), style.Gap(launcherSettingsGap))
 	content.Children(func() {
+		settingsSectionHeader("下载与网络", "下载限速、代理转发、更新镜像与预下载维护")
+
 		s.settingsGroupCard("download-rate-card", func() {
-			ui.Text("游戏下载").Style(style.FontSize(15), style.FontWeight(600))
-			caption := ui.Text("限速（KiB/s，0 为不限）").Style(style.FontSize(downloadCaptionSize), style.TextColor(muted))
 			saving := func() bool {
 				_ = sig.settings.Get()
 				return s.Model.Download.SettingsSaving
 			}
-			ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
-				ui.TextInput(sig.downloadRate).Key("download-rate").LabelledBy(caption).
-					Style(style.Grow(1), style.Height(downloadInputHeight), style.Padding(6, 12), style.Radius(10), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .12)), style.Background(style.RGBA(255, 255, 255, .05)), style.TextColor(paper), style.FontSize(downloadBodySize)).
-					Disabled(saving).
-					OnChange(func() {
-						s.DownloadForm.Rate = sig.downloadRate.Peek()
-					})
-				ui.Dynamic(func() {
-					_ = sig.settings.Get()
-					s.quietButton("download-save-settings", "保存限速", s.Model.Download.SettingsSaving).Style(style.Height(downloadInputHeight), style.Radius(10)).OnClick(func() {
-						s.DownloadForm.Rate = sig.downloadRate.Peek()
-						rate, err := strconv.Atoi(s.DownloadForm.Rate)
-						if err != nil || rate < 0 {
-							s.DownloadForm.Error = "限速请填写非负整数"
-							formErr.Set(s.DownloadForm.Error)
-							return
-						}
-						s.DownloadForm.Error = ""
-						formErr.Set("")
-						s.Dispatch(state.Event{Kind: state.DownloadSettingsApply, DownloadSettings: state.DownloadPreferences{RateLimitKiB: rate}})
+			ui.Row().Style(style.Width(style.Fill), style.Gap(16), style.Align(style.Center)).Children(func() {
+				var caption ui.Element
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+					ui.Text("游戏下载").Style(style.FontSize(14.5), style.FontWeight(600))
+					caption = ui.Text("限速（KiB/s，0 为不限）").Style(style.FontSize(downloadCaptionSize), style.TextColor(muted))
+				})
+				ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+					ui.TextInput(sig.downloadRate).Key("download-rate").LabelledBy(caption).
+						Style(style.Width(116), style.Height(34), style.Padding(6, 12), style.Radius(10), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .12)), style.Background(style.RGBA(255, 255, 255, .05)), style.Font(monoFont), style.TextColor(paper), style.FontSize(13.5)).
+						Disabled(saving).
+						OnChange(func() {
+							s.DownloadForm.Rate = sig.downloadRate.Peek()
+						})
+					ui.Dynamic(func() {
+						_ = sig.settings.Get()
+						s.quietButton("download-save-settings", "保存限速", s.Model.Download.SettingsSaving).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
+							s.DownloadForm.Rate = sig.downloadRate.Peek()
+							rate, err := strconv.Atoi(s.DownloadForm.Rate)
+							if err != nil || rate < 0 {
+								s.DownloadForm.Error = "限速请填写非负整数"
+								formErr.Set(s.DownloadForm.Error)
+								return
+							}
+							s.DownloadForm.Error = ""
+							formErr.Set("")
+							s.Dispatch(state.Event{Kind: state.DownloadSettingsApply, DownloadSettings: state.DownloadPreferences{RateLimitKiB: rate}})
+						})
 					})
 				})
 			})
@@ -80,9 +87,11 @@ func (s *Shell) downloadSectionMount() {
 				}
 			})
 		})
+
 		s.settingsGroupCard("network-card", func() {
 			s.networkPanelMount()
 		})
+
 		s.settingsGroupCard("download-maintenance-card", func() {
 			ui.Dynamic(func() {
 				_ = sig.settings.Get()
@@ -96,11 +105,15 @@ func (s *Shell) downloadMaintenance() {
 	p := state.PresentDownload(s.Model)
 	d := s.Model.Download
 	toneText := s.toneText()
-	ui.Text("更新与预下载").Style(style.FontSize(15), style.FontWeight(600))
-	ui.Row().Style(style.Width(style.Fill), style.Padding(8, 12), style.Radius(10), style.Background(style.RGBA(255, 255, 255, .04)), style.Align(style.Center), style.Gap(8)).Children(func() {
-		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(toneText))
-		ui.Text(p.StageText).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.Grow(1))
+
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(10)).Children(func() {
+		ui.Text("更新与预下载").Style(style.FontSize(14.5), style.FontWeight(600), style.Grow(1))
+		ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
+			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(toneText)).PassThrough(true)
+			ui.Text(p.StageText).Style(style.FontSize(12.5), style.FontWeight(500), style.TextColor(paper.Alpha(.86)), style.SingleLine(true))
+		})
 	})
+
 	if p.PreloadOfferVersion != "" {
 		ui.Text("可预下载版本："+p.PreloadOfferVersion).Style(style.FontSize(downloadCaptionSize), style.TextColor(toneText))
 	}
@@ -111,7 +124,7 @@ func (s *Shell) downloadMaintenance() {
 		ui.Text(p.NextAction).Style(style.FontSize(downloadCaptionSize), style.TextColor(muted), style.LineHeight(1.5))
 	}
 	if p.CacheRoot != "" {
-		ui.Text("下载暂存目录："+p.CacheRoot).Style(style.FontSize(downloadCaptionSize), style.TextColor(muted), style.SingleLine(true))
+		ui.Text("下载暂存目录："+p.CacheRoot).Style(style.Font(monoFont), style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true)).Tooltip(p.CacheRoot)
 	}
 	if p.StorageNote != "" {
 		ui.Text(p.StorageNote).Style(style.FontSize(downloadCaptionSize), style.TextColor(muted), style.LineHeight(1.5))
@@ -123,19 +136,25 @@ func (s *Shell) downloadMaintenance() {
 		ui.Textf("%s最低所需：%.1f MB", p.BudgetVolume, float64(p.Needed)/(1<<20)).Style(style.FontSize(downloadCaptionSize), style.TextColor(warning))
 		ui.Textf("%s可用空间：%.1f MB", p.BudgetVolume, float64(p.Free)/(1<<20)).Style(style.FontSize(downloadCaptionSize), style.TextColor(muted))
 	}
-	action := func(key, label string, enabled bool, event state.EventKind) {
-		s.quietButton(key, label, !enabled).Style(style.Width(style.Fill), style.Height(downloadButtonHeight)).OnClick(func() {
+
+	type maintBtn struct {
+		key, label string
+		onClick    func()
+	}
+	var actions []maintBtn
+	addEv := func(key, label string, event state.EventKind) {
+		actions = append(actions, maintBtn{key: key, label: label, onClick: func() {
 			s.Dispatch(state.Event{Kind: event})
-		})
+		}})
 	}
 	if p.CanPause {
-		action("settings-download-pause", "暂停下载", true, state.DownloadPause)
+		addEv("settings-download-pause", "暂停下载", state.DownloadPause)
 	}
 	if p.CanResume {
-		action("settings-download-resume", "继续下载", true, state.DownloadResume)
+		addEv("settings-download-resume", "继续下载", state.DownloadResume)
 	}
 	if p.CanCancel {
-		s.quietButton("settings-download-cancel", "取消任务", false).Style(style.Width(style.Fill), style.Height(downloadButtonHeight)).OnClick(s.confirmDownloadCancel)
+		actions = append(actions, maintBtn{key: "settings-download-cancel", label: "取消任务", onClick: s.confirmDownloadCancel})
 	}
 	install := d.Kind == state.DownloadInstall && !d.Located && !d.Verified
 	if s.Model.Managed.Root != "" && (d.Phase == state.DownloadIdle || d.Phase == state.DownloadDone) {
@@ -143,29 +162,41 @@ func (s *Shell) downloadMaintenance() {
 		if install {
 			label = "规划安装"
 		}
-		s.quietButton("settings-download-plan", label, false).Style(style.Width(style.Fill), style.Height(downloadButtonHeight)).OnClick(func() {
+		actions = append(actions, maintBtn{key: "settings-download-plan", label: label, onClick: func() {
 			s.Dispatch(state.Event{Kind: state.DownloadRequest, Enabled: install})
-		})
+		}})
 	}
 	if p.CanCheckPreload {
-		action("settings-preload-check", "检查预下载", true, state.PreloadCheckRequest)
+		addEv("settings-preload-check", "检查预下载", state.PreloadCheckRequest)
 	}
 	if p.CanCheckPreload && (d.Preload == state.PreloadStateAvailable || p.PreloadOfferVersion != "") {
-		action("settings-preload-start", "开始预下载", true, state.PreloadRequest)
+		addEv("settings-preload-start", "开始预下载", state.PreloadRequest)
 	}
 	if p.CanApply {
-		action("settings-preload-apply", "应用预下载", true, state.PreloadApplyRequest)
+		addEv("settings-preload-apply", "应用预下载", state.PreloadApplyRequest)
 	}
 	if p.CanReconcile {
-		action("settings-preload-reconcile", "核对正式版本", true, state.PreloadReconcileRequest)
+		addEv("settings-preload-reconcile", "核对正式版本", state.PreloadReconcileRequest)
 	}
 	if p.CanDiscard {
-		action("settings-preload-discard", "清理预下载", true, state.PreloadDiscardRequest)
+		addEv("settings-preload-discard", "清理预下载", state.PreloadDiscardRequest)
 	}
 	if p.CanSelectCache {
-		action("settings-cache-select", "选择下载暂存目录", true, state.DownloadCacheSelect)
+		addEv("settings-cache-select", "选择下载暂存目录", state.DownloadCacheSelect)
 	}
 	if p.CanRecover {
-		action("settings-download-recover", "完成上次更新", true, state.DownloadRecoverRequest)
+		addEv("settings-download-recover", "完成上次更新", state.DownloadRecoverRequest)
+	}
+
+	// Render maintenance buttons cleanly in compact rows of up to 3 instead of
+	// full-width 650px stacked slabs.
+	for start := 0; start < len(actions); start += 3 {
+		end := min(start+3, len(actions))
+		ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
+			for _, a := range actions[start:end] {
+				a := a
+				s.quietButton(a.key, a.label, false).Style(style.Height(34), style.Radius(17), style.Padding(0, 16)).OnClick(a.onClick)
+			}
+		})
 	}
 }

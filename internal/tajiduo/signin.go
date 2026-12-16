@@ -217,21 +217,14 @@ func (c *Client) RoleHome(ctx context.Context, a Access) (RoleHome, error) {
 		return RoleHome{}, ErrIdentityMismatch
 	}
 	level, okLevel := integer(m["lev"])
-	world, okWorld := integer(m["worldlevel"])
-	stamina, okStamina := integer(m["staminaValue"])
+	world, okWorld := optionalZeroInt(m, "worldlevel")
+	stamina, okStamina := optionalZeroInt(m, "staminaValue")
 	staminaMax, okStaminaMax := integer(m["staminaMaxValue"])
-	city, okCity := integer(m["citystaminaValue"])
+	city, okCity := optionalZeroInt(m, "citystaminaValue")
 	cityMax, okCityMax := integer(m["citystaminaMaxValue"])
-	dayValue, okDay := integer(m["dayvalue"])
-	week, okWeek := integer(m["weekcopiesremainCnt"])
-	if !okWeek {
-		if _, exists := m["weekcopiesremainCnt"]; exists {
-			return RoleHome{}, ErrProtocolChanged
-		}
-		// The endpoint omits the remaining-copy counter once it reaches zero.
-		week = 0
-	}
-	if !okLevel || !okWorld || !okStamina || !okStaminaMax || !okCity || !okCityMax || !okDay {
+	dayValue, okDay := optionalZeroInt(m, "dayvalue")
+	week, okWeek := optionalZeroInt(m, "weekcopiesremainCnt")
+	if !okLevel || !okWorld || !okStamina || !okStaminaMax || !okCity || !okCityMax || !okDay || !okWeek {
 		return RoleHome{}, ErrProtocolChanged
 	}
 	if level < 0 || level > 1000 || world < 0 || world > 100 || dayValue < 0 || dayValue > 100 {
@@ -275,7 +268,7 @@ func (c *Client) RoleHome(ctx context.Context, a Access) (RoleHome, error) {
 		out.CharCount = count
 	}
 	if p, ok := object(m["achieveProgress"]); ok {
-		got, okGot := integer(p["achievementCnt"])
+		got, okGot := optionalZeroInt(p, "achievementCnt")
 		total, okTotal := integer(p["total"])
 		if okGot && okTotal && got >= 0 && total >= 0 && got <= total {
 			out.Achievement, out.AchievementTotal = got, total
@@ -303,7 +296,7 @@ func roleAreas(v any) []RoleArea {
 		}
 		id, okID := text(m["id"])
 		name, okName := text(m["name"])
-		progress, okProgress := integer(m["progress"])
+		progress, okProgress := optionalZeroInt(m, "progress")
 		total, okTotal := integer(m["total"])
 		name = strings.TrimSpace(name)
 		if !okID || !okName || !okProgress || !okTotal || id == "" ||
@@ -366,9 +359,9 @@ func roleCollection(v any) RoleCollection {
 	if !ok {
 		return RoleCollection{}
 	}
-	own, okOwn := integer(m["ownCnt"])
+	own, okOwn := optionalZeroInt(m, "ownCnt")
 	total, okTotal := integer(m["total"])
-	if !okOwn || !okTotal || own < 0 || total < 0 || own > total {
+	if !okOwn || !okTotal || own < 0 || total <= 0 || own > total {
 		return RoleCollection{}
 	}
 	out := RoleCollection{Own: own, Total: total}
@@ -376,6 +369,17 @@ func roleCollection(v any) RoleCollection {
 		out.ShowName = strings.TrimSpace(name)
 	}
 	return out
+}
+
+// optionalZeroInt reads a counter that the role-home endpoint omits when its
+// value is zero (proto3 default-value omission). A present key with a non-
+// integer value is still rejected so type changes fail loudly.
+func optionalZeroInt(m map[string]any, key string) (int, bool) {
+	v, exists := m[key]
+	if !exists || v == nil {
+		return 0, true
+	}
+	return integer(v)
 }
 
 func (c *Client) checkRole(a Access) error {

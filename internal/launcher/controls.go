@@ -153,11 +153,32 @@ func (s *Shell) glassCard(key string) ui.Element {
 	return s.auraCard(key, style.Color{})
 }
 
-// auraCard creates an optical crystal card with an optional top-edge prismatic
-// aura flare (for pool signatures, check-in passes, and hero identity panels).
+// auraCard creates a single-plane translucent glass panel with an optional
+// whisper-soft top-edge aura wash. Inner items use hairlines instead of nested boxes.
 func (s *Shell) auraCard(key string, aura style.Color) ui.Element {
-	return ui.Column().Key(key).Style(style.Width(style.Fill), style.Radius(cardRadius), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -4, Color: style.RGBA(0, 0, 0, .30)})).Material(crystallineSurface{Aura: aura, Accent: s.toneText()})
+	return ui.Column().Key(key).Style(style.Width(style.Fill), style.Radius(cardRadius), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 26, Spread: -6, Color: style.RGBA(0, 0, 0, .20)})).Material(crystallineSurface{Aura: aura, Accent: s.toneText()})
+}
 
+// hairlineRule draws a clean 1px horizontal divider inside single-plane surfaces.
+func hairlineRule() {
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .08))).PassThrough(true)
+}
+
+// accentHairline draws a subtle gradient 1px rule tinted at the leading edge.
+func accentHairline(accent style.Color) {
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), ui.GradientFill(ui.LinearGradient{
+		Angle: 90,
+		Stops: []ui.GradientStop{
+			{Color: accent.Alpha(.34), At: 0},
+			{Color: pureWhite.Alpha(.09), At: .42},
+			{Color: style.Transparent, At: 1},
+		},
+	})).PassThrough(true)
+}
+
+// verticalHairline draws a clean 1px vertical divider between open metric cells.
+func verticalHairline() {
+	ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Background(style.RGBA(255, 255, 255, .08))).PassThrough(true)
 }
 
 func (s *Shell) liveVideoVisible() bool {
@@ -294,20 +315,7 @@ func (s *Shell) pageAura() {
 	})
 }
 
-// pageKicker draws the editorial tracked eyebrow identifying the launcher page
-// inside Oddward's optical telemetry system.
-func (s *Shell) pageKicker(code string) {
-	toneText := s.toneText()
-	ui.Row().Style(style.Gap(7), style.Align(style.Center)).PassThrough(true).Children(func() {
-		ui.Box().Style(style.Width(10), style.Height(10)).PassThrough(true).Draw(func(pt *ui.Painter, r ui.Rect) {
-			pt.Border(r, toneText.Alpha(.85), 1.2, 5)
-			pt.Fill(ui.Rect{X: r.X + 3.5, Y: r.Y + 3.5, W: 3, H: 3}, pureWhite.Alpha(.92), 1.5)
-		})
-		mono("ODDWARD // "+code, 10.5).Style(style.FontWeight(600), style.LetterSpacing(1.6), style.TextColor(toneText.Alpha(.90)))
-	})
-}
-
-// progressTrack draws a sleek luminous liquid-glass meter bar with a glowing
+// progressTrack draws a sleek luminous liquid-glass meter bar with a subtle
 // leading-edge highlight.
 func progressTrack(ratio float32, height float32, fill style.Color) {
 	if ratio < 0 {
@@ -317,7 +325,7 @@ func progressTrack(ratio float32, height float32, fill style.Color) {
 		ratio = 1
 	}
 	r := height / 2
-	ui.Box().Style(style.Width(style.Fill), style.Height(height), style.Radius(r), style.Background(style.RGBA(255, 255, 255, .10))).PassThrough(true).Draw(func(pt *ui.Painter, box ui.Rect) {
+	ui.Box().Style(style.Width(style.Fill), style.Height(height), style.Radius(r), style.Background(style.RGBA(255, 255, 255, .09))).PassThrough(true).Draw(func(pt *ui.Painter, box ui.Rect) {
 		if ratio <= 0 || box.W <= 0 {
 			return
 		}
@@ -328,42 +336,36 @@ func progressTrack(ratio float32, height float32, fill style.Color) {
 		pt.FillGradient(ui.Rect{X: box.X, Y: box.Y, W: w, H: box.H}, ui.LinearGradient{
 			Angle: 90,
 			Stops: []ui.GradientStop{
-				{Color: fill.Alpha(.88), At: 0},
-				{Color: fill.Mix(pureWhite, .22), At: 1},
+				{Color: fill.Alpha(.85), At: 0},
+				{Color: fill.Mix(pureWhite, .20), At: 1},
 			},
 		}, r)
-		if !pt.Preferences().HighContrast && w > box.H+4 {
-			capR := max(height*.7, 2.5)
-			pt.Fill(ui.Rect{X: box.X + w - capR, Y: box.Y + box.H/2 - capR/2, W: capR, H: capR}, pureWhite.Alpha(.75), capR/2)
-		}
 	})
 }
 
-// segmentedGauge draws a row of crystalline charge cells (used for discrete
+// segmentedGauge draws a clean row of slim charge segments (used for discrete
 // daily activity and weekly boss quotas).
 func segmentedGauge(filled, total int, fill style.Color) {
 	if total <= 0 {
 		return
 	}
-	ui.Row().Style(style.Width(style.Fill), style.Height(7), style.Gap(5)).PassThrough(true).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Height(4), style.Gap(5)).PassThrough(true).Children(func() {
 		for i := range total {
-			active := i < filled
-			if active {
+			if i < filled {
 				ui.Box().Style(
-					style.Grow(1), style.Height(style.Fill), style.Radius(3.5),
+					style.Grow(1), style.Height(style.Fill), style.Radius(2),
 					ui.GradientFill(ui.LinearGradient{
 						Angle: 90,
 						Stops: []ui.GradientStop{
-							{Color: fill, At: 0},
-							{Color: fill.Mix(pureWhite, .26), At: 1},
+							{Color: fill.Alpha(.88), At: 0},
+							{Color: fill.Mix(pureWhite, .18), At: 1},
 						},
 					}),
-					style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 8, Spread: 0, Color: fill.Alpha(.42)}),
 				).PassThrough(true)
 			} else {
 				ui.Box().Style(
-					style.Grow(1), style.Height(style.Fill), style.Radius(3.5),
-					style.Background(style.RGBA(255, 255, 255, .10)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .06)),
+					style.Grow(1), style.Height(style.Fill), style.Radius(2),
+					style.Background(style.RGBA(255, 255, 255, .09)),
 				).PassThrough(true)
 			}
 		}

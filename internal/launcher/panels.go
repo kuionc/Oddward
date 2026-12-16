@@ -180,21 +180,36 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 	})
 }
 
-// settingRow renders one labelled toggle inside a grouped settings card,
+// settingRow renders one labelled toggle inside a grouped settings sheet,
 // preserving native LabelledBy caption activation and keyboard semantics.
-func (s *Shell) settingRow(key, label, description string, on, disabled bool, event state.EventKind) {
-	ui.Column().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Height(32), style.Align(style.Center), style.Gap(12)).Children(func() {
-			caption := ui.Text(label).Style(style.FontSize(15), style.FontWeight(600), style.TextColor(paper), style.Grow(1))
-			s.preferenceSwitch(key, caption, on, disabled, event)
+func (s *Shell) settingRow(key, icon, label, description string, on, disabled bool, event state.EventKind) {
+	var caption ui.Element
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(14)).Children(func() {
+		if icon != "" {
+			ui.Box().Style(style.Width(20), style.Height(20), style.NoShrink(true), style.Justify(style.Center), style.Align(style.Center), style.TextColor(muted.Alpha(.88))).PassThrough(true).Children(func() {
+				glyph(icon, 15)
+			})
+		}
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+			caption = ui.Text(label).Style(style.FontSize(14.5), style.FontWeight(600), style.TextColor(paper))
+			ui.Text(description).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
 		})
-		ui.Text(description).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.55))
+		s.preferenceSwitch(key, caption, on, disabled, event)
 	})
 }
 
-// settingsGroupCard wraps related settings inside an elevated crystalline surface.
+// settingsSectionHeader renders an editorial section title directly on the
+// atmospheric canvas above a settings pane.
+func settingsSectionHeader(title, subtitle string) {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Padding(0, 2, 2, 2)).Children(func() {
+		ui.Text(title).Style(style.FontSize(20), style.FontWeight(700), style.TextColor(paper))
+		ui.Text(subtitle).Style(style.FontSize(12.5), style.TextColor(muted), style.LineHeight(1.45))
+	})
+}
+
+// settingsGroupCard wraps related settings inside one lightweight translucent plane.
 func (s *Shell) settingsGroupCard(key string, fn func()) {
-	s.glassCard(key).Style(style.Padding(18, 22), style.Gap(14)).Children(fn)
+	s.glassCard(key).Style(style.Padding(20, 24), style.Gap(16)).Children(fn)
 }
 
 func (s *Shell) launcherSettingsPageMount() {
@@ -202,13 +217,23 @@ func (s *Shell) launcherSettingsPageMount() {
 	surface := canvas("launcher-settings")
 	surface.Role(ui.RoleGroup).Label("启动器设置内容").Children(func() {
 		ui.Row().Key("launcher-settings-center").Style(style.Position(style.Absolute), style.Top(launcherSettingsTop), style.Bottom(launcherSettingsInset), style.Left(contentLeft), style.Right(launcherSettingsInset), style.Justify(style.Center), style.Align(style.Stretch)).Children(func() {
-			ui.Row().Key("launcher-settings-layout").Style(style.Grow(1), style.MaxWidth(980), style.Height(style.Fill), style.Align(style.Start), style.Gap(launcherSettingsColumnGap)).Children(func() {
+			ui.Row().Key("launcher-settings-layout").Style(style.Grow(1), style.MaxWidth(980), style.Height(style.Fill), style.Align(style.Stretch), style.Gap(launcherSettingsColumnGap)).Children(func() {
 				ui.Dynamic(func() {
 					_ = sig.settings.Get()
 					s.launcherSettingsNav()
 				})
+				// Whisper vertical optical seam separating the open rail from the workspace.
+				ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Margin(14, 0), ui.GradientFill(ui.LinearGradient{
+					Angle: 180,
+					Stops: []ui.GradientStop{
+						{Color: style.Transparent, At: 0},
+						{Color: pureWhite.Alpha(.10), At: .16},
+						{Color: pureWhite.Alpha(.08), At: .84},
+						{Color: style.Transparent, At: 1},
+					},
+				})).PassThrough(true)
 				ui.ScrollView().Key("settings-content").Style(style.Grow(1), style.MinWidth(0), style.MaxWidth(launcherSettingsBodyWidth+60), style.Height(style.Fill)).Scrollbars(true).Children(func() {
-					ui.Column().Key("settings-section").Style(style.Width(style.Fill), style.Padding(20, 4, 16, 0), style.Gap(launcherSettingsGap)).Children(func() {
+					ui.Column().Key("settings-section").Style(style.Width(style.Fill), style.Padding(6, 6, 20, 0), style.Gap(launcherSettingsGap)).Children(func() {
 						ui.DynamicOn(func() state.LauncherSettingsSection {
 							_ = sig.settings.Get()
 							return s.Model.SettingsSection
@@ -246,72 +271,93 @@ func (s *Shell) launcherSettingsPageMount() {
 func (s *Shell) launcherSettingsNav() {
 	section := s.Model.SettingsSection
 	toneText := s.toneText()
-	ui.Column().Key("settings-nav").Style(style.Width(launcherSettingsNavWidth), style.NoShrink(true), style.Gap(16)).Children(func() {
-		ui.Column().Style(style.Gap(6)).Children(func() {
-			s.pageKicker("PREFERENCES")
+	ui.Column().Key("settings-nav").Style(style.Width(launcherSettingsNavWidth), style.Height(style.Fill), style.NoShrink(true), style.Padding(6, 0, 10, 0), style.Gap(20)).Children(func() {
+		ui.Column().Style(style.Gap(5), style.Padding(0, 6)).Children(func() {
 			ui.Text("启动器设置").Style(style.FontSize(launcherSettingsTitleSize), style.FontWeight(700))
 			ui.Text("偏好、外观、网络与本地路径").Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 		})
-		s.auraCard("settings-tabs-card", s.tone()).Style(style.Padding(8), style.Gap(4)).Children(func() {
-			ui.Column().Key("settings-tabs").Style(style.Width(style.Fill), style.Gap(4)).Role(ui.RoleTabList).Label("设置分类").Orientation(ui.Vertical).FocusGroup(ui.Vertical).Children(func() {
-				for _, tab := range []struct {
-					label, icon string
-					section     state.LauncherSettingsSection
-				}{
-					{"常规", "\uE713", state.SettingsGeneral},
-					{"外观", "\uE790", state.SettingsAppearance},
-					{"下载与网络", "\uE774", state.SettingsNetwork},
-					{"文件", "\uE8B7", state.SettingsFiles},
-					{"关于", "\uE946", state.SettingsAbout},
-				} {
-					item := tab.section
-					selected := section == item
-					attrs := []style.Attr{
-						style.Width(style.Fill), style.Height(launcherSettingsTabHeight), style.Padding(0, 14), style.Gap(10),
-						style.Radius(12), style.Justify(style.Start), style.Align(style.Center),
-					}
-					if selected {
-						attrs = append(attrs,
-							style.Background(style.RGBA(255, 255, 255, .14)), style.TextColor(paper),
-							style.BorderWidth(1), style.BorderColor(pureWhite.Alpha(.18)),
-						)
-					} else {
-						hoverAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .07)), style.TextColor(paper))
-						attrs = append(attrs,
-							style.Background(style.Transparent), style.TextColor(muted),
-							style.Hover(hoverAttr), style.FocusVisible(hoverAttr),
-						)
-						if tr := s.colorTransition(); tr != (style.Attr{}) {
-							attrs = append(attrs, tr)
-						}
-					}
-					b := ui.ButtonBase().Key(tab.label).Label(tab.label).Role(ui.RoleTab).Checked(selected).Style(attrs...)
-					b.Children(func() {
-						if selected {
-							barAttrs := []style.Attr{
-								style.Position(style.Absolute), style.Left(3), style.Top((launcherSettingsTabHeight - 18) / 2), style.Width(3), style.Height(18), style.Radius(1.5),
-								style.Background(toneText), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 8, Spread: 0, Color: toneText.Alpha(.85)}),
-							}
-							if s.motion() {
-								barAttrs = append(barAttrs, ui.Animate(&ui.Transition{
-									Match:     settingsTabBarMatch{},
-									Position:  true,
-									Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.1}},
-								}))
-							}
-							ui.Box().Key("settings-tab-indicator").Style(barAttrs...).PassThrough(true)
-						}
-						if tab.icon != "" {
-							iconColor := muted
-							if selected {
-								iconColor = toneText
-							}
-							ui.Box().Style(style.TextColor(iconColor)).Children(func() { glyph(tab.icon, 16) })
-						}
-						ui.Text(tab.label).Style(style.FontSize(14), style.FontWeight(500))
-					}).OnClick(func() { s.selectSettingsSection(item) })
+		// Open, unboxed navigation rail resting directly on the atmospheric frosted backdrop.
+		ui.Column().Key("settings-tabs").Style(style.Width(style.Fill), style.Gap(3)).Role(ui.RoleTabList).Label("设置分类").Orientation(ui.Vertical).FocusGroup(ui.Vertical).Children(func() {
+			for _, tab := range []struct {
+				label, icon string
+				section     state.LauncherSettingsSection
+			}{
+				{"常规", "\uE713", state.SettingsGeneral},
+				{"外观", "\uE790", state.SettingsAppearance},
+				{"下载与网络", "\uE774", state.SettingsNetwork},
+				{"文件", "\uE8B7", state.SettingsFiles},
+				{"关于", "\uE946", state.SettingsAbout},
+			} {
+				item := tab.section
+				selected := section == item
+				attrs := []style.Attr{
+					style.Width(style.Fill), style.Height(launcherSettingsTabHeight), style.Padding(0, 14), style.Gap(11),
+					style.Radius(12), style.Justify(style.Start), style.Align(style.Center),
 				}
-			})
+				if selected {
+					attrs = append(attrs,
+						ui.GradientFill(ui.LinearGradient{
+							Angle: 90,
+							Stops: []ui.GradientStop{
+								{Color: pureWhite.Alpha(.11), At: 0},
+								{Color: pureWhite.Alpha(.04), At: .76},
+								{Color: style.Transparent, At: 1},
+							},
+						}),
+						style.TextColor(paper),
+					)
+				} else {
+					hoverAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .06)), style.TextColor(paper))
+					attrs = append(attrs,
+						style.Background(style.Transparent), style.TextColor(muted),
+						style.Hover(hoverAttr), style.FocusVisible(hoverAttr),
+					)
+					if tr := s.colorTransition(); tr != (style.Attr{}) {
+						attrs = append(attrs, tr)
+					}
+				}
+				b := ui.ButtonBase().Key(tab.label).Label(tab.label).Role(ui.RoleTab).Checked(selected).Style(attrs...)
+				b.Children(func() {
+					if selected {
+						barAttrs := []style.Attr{
+							style.Position(style.Absolute), style.Left(2), style.Top((launcherSettingsTabHeight - 16) / 2), style.Width(3), style.Height(16), style.Radius(1.5),
+							style.Background(toneText),
+						}
+						if s.motion() {
+							barAttrs = append(barAttrs, ui.Animate(&ui.Transition{
+								Match:     settingsTabBarMatch{},
+								Position:  true,
+								Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.1}},
+							}))
+						}
+						ui.Box().Key("settings-tab-indicator").Style(barAttrs...).PassThrough(true)
+					}
+					if tab.icon != "" {
+						iconColor := muted
+						if selected {
+							iconColor = toneText
+						}
+						ui.Box().Style(style.TextColor(iconColor)).Children(func() { glyph(tab.icon, 15.5) })
+					}
+					weight := 500
+					if selected {
+						weight = 600
+					}
+					ui.Text(tab.label).Style(style.FontSize(14), style.FontWeight(style.Weight(weight)))
+				}).OnClick(func() { s.selectSettingsSection(item) })
+			}
+		})
+		ui.Box().Style(style.Grow(1))
+		// Quiet grounding signature anchoring the bottom of the open rail.
+		ver := "开发版本"
+		if s.Model.Update.Current != "" {
+			ver = "v" + s.Model.Update.Current
+		}
+		ui.Row().Style(style.Padding(0, 8), style.Align(style.Center), style.Gap(8)).PassThrough(true).Children(func() {
+			ui.Icon(brandSymbol()).Style(style.Width(14), style.Height(14), style.TextColor(muted.Alpha(.72))).PassThrough(true)
+			mono("ODDWARD", 10.5).Style(style.FontWeight(600), style.LetterSpacing(1.4), style.TextColor(muted.Alpha(.75)))
+			ui.Text("·").Style(style.FontSize(11), style.TextColor(muted.Alpha(.50)))
+			mono(ver, 10.5).Style(style.TextColor(muted.Alpha(.65)))
 		})
 	})
 }
@@ -445,40 +491,49 @@ func (s *Shell) newsDetailsPanel() {
 }
 
 func (s *Shell) aboutPanel() {
-	s.settingsGroupCard("about-card", func() {
+	tone := s.tone()
+	toneText := s.toneText()
+	settingsSectionHeader("关于", "版本信息、更新日志与开源许可")
+	s.auraCard("about-card", tone).Style(style.Padding(22, 24), style.Gap(18)).Children(func() {
 		ui.Row().Key("about-identity").Style(style.Width(style.Fill), style.Gap(16), style.Align(style.Center)).Children(func() {
-			ui.Box().Style(style.Width(64), style.Height(64), style.Radius(20), style.Justify(style.Center), style.Align(style.Center), style.Background(style.RGBA(255, 255, 255, .07)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .14))).Children(func() {
-				ui.Icon(brandSymbol()).Style(style.Width(launcherSettingsMarkSize), style.Height(launcherSettingsMarkSize), style.TextColor(paper)).Label("Oddward 标志")
+			crest := ui.Box().Style(style.Width(58), style.Height(58), style.Justify(style.Center), style.Align(style.Center)).PassThrough(true)
+			crest.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+				if !pt.Preferences().HighContrast {
+					paintAnomalyRingAccent(pt, r, toneText.Alpha(.55), toneText)
+				}
 			})
-			ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
-				ui.Text("Oddward").Style(style.Font(monoFont), style.FontSize(26), style.FontWeight(700))
+			crest.Children(func() {
+				ui.Icon(brandSymbol()).Style(style.Width(38), style.Height(38), style.TextColor(paper)).Label("Oddward 标志")
+			})
+			ui.Column().Style(style.Grow(1), style.Gap(3)).Children(func() {
+				ui.Text("Oddward").Style(style.Font(monoFont), style.FontSize(26), style.FontWeight(700), style.LetterSpacing(1.0))
 				ui.Text("《异环》非官方启动器").Style(style.FontSize(13), style.TextColor(muted))
 			})
 		})
-		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .09)))
+		accentHairline(toneText)
 		s.versionSetting()
 	})
 	s.settingsGroupCard("about-license-card", func() {
-		ui.Text("许可与声明").Style(style.FontSize(15), style.FontWeight(600))
-		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			ui.Row().Style(style.Height(24), style.Padding(0, 10), style.Radius(12), style.Align(style.Center), style.Background(style.RGBA(255, 255, 255, .07))).Children(func() {
-				ui.Text("GPL-3.0-or-later").Style(style.FontSize(12), style.TextColor(paper), style.SingleLine(true))
+		ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+			ui.Text("许可与声明").Style(style.FontSize(14.5), style.FontWeight(600))
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				mono("GPL-3.0-or-later", 12).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.90)))
+				ui.Text("·").Style(style.FontSize(12), style.TextColor(muted))
+				mono("MyGo · MIT License", 12).Style(style.TextColor(muted))
 			})
-			ui.Row().Style(style.Height(24), style.Padding(0, 10), style.Radius(12), style.Align(style.Center), style.Background(style.RGBA(255, 255, 255, .05))).Children(func() {
-				ui.Text("MyGo · MIT License").Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
-			})
+			ui.Text("游戏素材及塔吉多物品图标的版权归各自权利人所有。").Style(style.FontSize(12), style.LineHeight(1.6), style.TextColor(muted))
 		})
-		ui.Text("游戏素材及塔吉多物品图标的版权归各自权利人所有。").Style(style.FontSize(12), style.LineHeight(1.6), style.TextColor(muted))
 		if s.OpenURL != nil {
+			hairlineRule()
 			links := []struct{ key, label, url string }{
 				{"about-home", "项目主页", "https://github.com/nerv-base/Oddward"},
 				{"about-issues", "问题反馈", "https://github.com/nerv-base/Oddward/issues"},
 				{"about-releases", "更新记录", "https://github.com/nerv-base/Oddward/releases"},
 			}
-			ui.Row().Style(style.Gap(8), style.Margin(2, 0, 0, 0)).Children(func() {
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 				for _, link := range links {
 					url := link.url
-					s.quietButton(link.key, link.label, false).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() { s.OpenURL(url) })
+					s.quietButton(link.key, link.label+" ↗", false).Label(link.label).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() { s.OpenURL(url) })
 				}
 			})
 		}

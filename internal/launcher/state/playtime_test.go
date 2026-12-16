@@ -7,6 +7,17 @@ import (
 	"time"
 )
 
+func TestPlayTimeLoadDuringStorageScan(t *testing.T) {
+	scanning, scan := Reduce(InitialNormal(), Event{Kind: StorageScanRequested})
+	loading, load := Reduce(scanning, Event{Kind: PlayTimeLoad})
+	if !loading.PlayTime.Loading || loading.Storage != scanning.Storage || loading.Storage.Phase != StorageScanning {
+		t.Fatalf("unexpected concurrent load: playtime=%+v storage=%+v", loading.PlayTime, loading.Storage)
+	}
+	if len(scan) != 1 || len(load) != 1 || scan[0].Kind != EffectStorageScan || load[0].Kind != EffectPlayTimeLoad || scan[0].Kind == load[0].Kind {
+		t.Fatalf("expected independent effects: scan=%+v load=%+v", scan, load)
+	}
+}
+
 func TestPlayTimeOpenPeriodStepDeleteAndExportRules(t *testing.T) {
 	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.Local)
 	m := InitialNormal()

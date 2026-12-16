@@ -153,9 +153,9 @@ func (s *Shell) galleryWallMount() {
 			if opaque {
 				surface.Style(style.Background(s.theme.Surface))
 			} else if mode == galleryBodyCanvas {
-				// In infinite canvas mode the opaque photo wall fills the viewport
-				// edge-to-edge over the shared subpage backdrop.
-				surface.Style(style.Background(style.RGBA(10, 12, 18, 1)))
+				// Let the atmospheric blurred backdrop soften any exposed canvas
+				// edge when zoomed out or showing a small library — no harsh black bars.
+				surface.Style(style.Background(style.RGBA(9, 11, 18, .28)))
 			}
 			if !opaque {
 				if attrs := s.fadeTransitionAttrs(180*time.Millisecond, 140*time.Millisecond); len(attrs) > 0 {
@@ -192,49 +192,51 @@ func (s *Shell) galleryWallMount() {
 					})
 				case galleryBodyCanvas:
 					s.galleryInfiniteCanvasMount(opaque)
-					if !opaque {
-						ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Height(188), ui.GradientFill(ui.LinearGradient{
-							Angle: 180,
-							Stops: []ui.GradientStop{
-								{Color: style.RGBA(8, 10, 16, .88), At: 0},
-								{Color: style.RGBA(8, 10, 16, .56), At: .68},
-								{Color: style.Transparent, At: 1},
-							},
-						})).PassThrough(true)
-
-						ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(96), ui.GradientFill(ui.LinearGradient{
-							Angle: 0,
-							Stops: []ui.GradientStop{
-								{Color: style.RGBA(8, 10, 16, .74), At: 0},
-								{Color: style.Transparent, At: 1},
-							},
-						})).PassThrough(true)
-					}
 				case galleryBodyTimeline:
 					s.galleryVirtualGridMount(opaque)
 				}
 			})
 		})
 
-		// Floating two-tier studio header: Row 1 primary controls, Row 2 scopes + filters.
+		isCanvasWall := func() bool {
+			_ = sig.gallery.Get()
+			g := s.Model.Gallery
+			return g.ViewMode == state.GalleryViewCanvas && len(s.gallery.assets) > 0 && g.Phase != state.GalleryFailed
+		}
+
+		// Floating studio HUD: ultra-minimal floating glass pills in infinite
+		// canvas mode so photography runs 100% edge-to-edge without black bars;
+		// classic editorial header in empty/timeline views.
 		ui.Column().Key("gallery-header").Style(
 			style.Position(style.Absolute),
-			style.Left(contentLeft), style.Right(galleryInset), style.Top(galleryHeaderTop),
+			style.Left(galleryInset), style.Right(galleryInset),
+			style.Top(func() style.Length {
+				if isCanvasWall() {
+					return style.Px(galleryCanvasBarTop)
+				}
+				return style.Px(galleryHeaderTop)
+			}),
 			style.Gap(6),
-		).Children(func() {
-			s.pageKicker("HETHEREAU GALLERY")
-			s.galleryToolbarMount()
+		).PassThrough(true).Children(func() {
+			s.galleryToolbarMount(isCanvasWall)
 			ui.Dynamic(func() {
 				_ = sig.gallery.Get()
 				_ = sig.tone.Get()
 				g := s.Model.Gallery
-				s.galleryScopeBar(g, s.toneText())
+				s.galleryScopeBar(g, s.toneText(), isCanvasWall())
 				if g.Notice != "" {
 					color := muted
 					if g.NoticeWarn {
 						color = s.wishWarningColor()
 					}
-					ui.Text(g.Notice).Style(style.FontSize(12), style.TextColor(color), style.SingleLine(true)).Tooltip(g.Notice)
+					if isCanvasWall() {
+						ui.Row().Style(style.AlignSelf(style.Start), style.Height(26), style.Padding(0, 12), style.Radius(13), style.Align(style.Center)).
+							Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .54), Clarity: .26, OpaqueFill: s.theme.Surface}).Children(func() {
+							ui.Text(g.Notice).Style(style.FontSize(12), style.TextColor(color), style.SingleLine(true)).Tooltip(g.Notice)
+						})
+					} else {
+						ui.Text(g.Notice).Style(style.FontSize(12), style.TextColor(color), style.SingleLine(true)).Tooltip(g.Notice)
+					}
 				}
 			})
 		})
@@ -282,30 +284,30 @@ func (s *Shell) gallerySmallButton(key, label string, disabled bool) ui.Element 
 	return s.quietButton(key, label, disabled).Style(style.Height(galleryControlHeight), style.Radius(17), style.Padding(0, 12))
 }
 
-func (s *Shell) galleryToolbarMount() {
-	c := ui.Current()
+func (s *Shell) galleryToolbarMount(isCanvasWall func() bool) {
 	sig := s.ensureSignals()
 
 	ui.Row().Key("gallery-toolbar").Style(
 		style.Width(style.Fill), style.Height(galleryToolbarHeight),
 		style.Align(style.Center), style.Gap(8),
-	).Children(func() {
-		ui.Row().Style(style.Align(style.Center), style.Gap(10), style.Grow(1), style.MinWidth(0)).Children(func() {
-			ui.Text("海特洛相册").Style(style.FontSize(26), style.FontWeight(700), style.SingleLine(true))
-			ui.Row().Style(
-				style.Height(22), style.Padding(0, 9), style.Radius(11),
-				style.Align(style.Center),
-				style.Background(style.RGBA(255, 255, 255, .08)),
-				style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .10)),
-			).Children(func() {
-				ui.Text(func() string {
-					_ = sig.gallery.Get()
-					g := s.Model.Gallery
-					if g.FilteredCount != g.TotalCount {
-						return fmt.Sprintf("%d / %d", g.FilteredCount, g.TotalCount)
+	).PassThrough(true).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(10), style.Grow(1), style.MinWidth(0)).PassThrough(true).Children(func() {
+			ui.Dynamic(func() {
+				_ = sig.gallery.Get()
+				_ = sig.tone.Get()
+				g := s.Model.Gallery
+				if isCanvasWall() {
+					if !g.SelectMode {
+						s.galleryScopeTabsPill(g, s.toneText(), true)
 					}
-					return fmt.Sprintf("%d 项", g.TotalCount)
-				}).Style(style.Font(monoFont), style.FontSize(11), style.TextColor(paper.Alpha(.84)), style.SingleLine(true))
+					return
+				}
+				ui.Text("海特洛相册").Style(style.FontSize(26), style.FontWeight(700), style.SingleLine(true))
+				countText := fmt.Sprintf("%d 项", g.TotalCount)
+				if g.FilteredCount != g.TotalCount {
+					countText = fmt.Sprintf("%d / %d", g.FilteredCount, g.TotalCount)
+				}
+				ui.Text(countText).Style(style.Font(monoFont), style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 			})
 		})
 
@@ -335,8 +337,9 @@ func (s *Shell) galleryToolbarMount() {
 						}
 					}
 
-					ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
-						ui.Textf("已选 %d", g.SelectedCnt).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(toneText), style.SingleLine(true))
+					ui.Row().Style(style.Height(38), style.Padding(0, 6, 0, 12), style.Radius(19), style.Align(style.Center), style.Gap(6), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 26, Spread: -2, Color: style.RGBA(0, 0, 0, .34)})).
+						Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .48), Clarity: .26, Accent: toneText, OpaqueFill: s.theme.Surface}).Children(func() {
+						ui.Textf("已选 %d", g.SelectedCnt).Style(style.FontSize(12.5), style.FontWeight(600), style.TextColor(toneText), style.SingleLine(true))
 						s.gallerySmallButton("gallery-select-all", "全选", g.FilteredCount == 0).OnClick(func() {
 							s.Dispatch(state.Event{Kind: state.GallerySelectAll})
 						})
@@ -368,7 +371,7 @@ func (s *Shell) galleryToolbarMount() {
 							s.Dispatch(state.Event{Kind: state.GalleryArchiveSelected})
 						})
 						s.accentButton("gallery-batch-export", fmt.Sprintf("导出 (%d)", g.SelectedCnt)).
-							Style(style.Height(galleryControlHeight), style.Radius(17), style.Padding(0, 14)).Disabled(g.Busy || g.SelectedCnt == 0).
+							Style(style.Height(galleryControlHeight), style.Radius(16), style.Padding(0, 14)).Disabled(g.Busy || g.SelectedCnt == 0).
 							OnClick(func() { s.Dispatch(state.Event{Kind: state.GalleryExportSelected}) })
 						s.gallerySmallButton("gallery-batch-del-archive", "删除归档", g.Busy || !hasArch).OnClick(func() {
 							s.Dispatch(state.Event{Kind: state.GalleryRequestBatchDeleteArchive})
@@ -381,112 +384,122 @@ func (s *Shell) galleryToolbarMount() {
 				return
 			}
 
-			// Normal mode: keep the pill search TextInput stably mounted while typing.
+			// Normal mode: keep the search TextInput stably mounted inside one
+			// cohesive floating Liquid Glass studio capsule.
 			searchFocusedSig := ui.NewSignal(false)
 
-			ui.Row().Key("gallery-search-box").Style(
-				style.Width(gallerySearchWidth), style.Height(galleryControlHeight),
-				style.Padding(0, 10), style.Radius(17),
-				style.Align(style.Center), style.Gap(6),
-				style.Background(func() style.Color {
-					if prefs := c.Preferences(); prefs.HighContrast || prefs.ReduceTransparency {
-						return s.theme.Surface
-					}
-					return style.RGBA(12, 14, 22, .56)
-				}),
-				style.BorderWidth(1),
-				style.BorderColor(func() style.Color {
-					_ = sig.tone.Get()
-					if searchFocusedSig.Get() {
-						return s.toneText().Alpha(.72)
-					}
-					return style.RGBA(255, 255, 255, .13)
-				}),
-			).Children(func() {
-				ui.Box().Style(style.TextColor(muted)).Children(func() { glyph("\uE721", 13) })
-				inp := ui.TextInput(sig.gallerySearch).
-					Placeholder("搜索文件、标签、相册…").
-					OnSubmit(func() {
-						s.gallery.searchInput = sig.gallerySearch.Peek()
-						s.Dispatch(state.Event{Kind: state.GallerySetSearch, Gallery: state.GalleryPayload{Search: s.gallery.searchInput}})
-					}).
-					Key("gallery-search-input").
-					Label("搜索相册").
-					Style(style.Grow(1), style.MinWidth(0), style.Height(galleryControlHeight-4), style.Padding(0, 2), style.FontSize(12), style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent), style.TextColor(paper)).
-					OnChange(func() {
-						s.gallery.searchInput = sig.gallerySearch.Peek()
-						s.Dispatch(state.Event{Kind: state.GallerySetSearch, Gallery: state.GalleryPayload{Search: s.gallery.searchInput}})
-					})
-				ui.Watch(inp.Focused, func(focused, _ bool) {
-					s.gallery.searchFocused = focused
-					searchFocusedSig.Set(focused)
-				})
-				ui.Show(func() bool {
-					return sig.gallerySearch.Get() != ""
-				}, func() {
-					ui.ButtonBase().Key("gallery-search-clear").Label("清除搜索").
-						Style(
-							style.Width(20), style.Height(20), style.Radius(10),
-							style.Justify(style.Center), style.TextColor(muted),
-							style.Hover(style.Background(style.RGBA(255, 255, 255, .12)), style.TextColor(paper)),
-							style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .12)), style.TextColor(paper)),
-						).
-						Children(func() { glyph("\uE8BB", 10) }).
-						OnClick(func() {
-							s.gallery.searchInput = ""
-							s.syncFormSignals()
-							s.Dispatch(state.Event{Kind: state.GallerySetSearch, Gallery: state.GalleryPayload{Search: ""}})
-						})
-				})
-			})
-
-			ui.Dynamic(func() {
-				_ = sig.gallery.Get()
-				_ = sig.tone.Get()
-				g := s.Model.Gallery
-				toneText := s.toneText()
-
-				ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
-					// View mode toggle: Infinite gallery <-> Date timeline.
-					toggleLabel := "日期列表"
-					toggleIcon := "\uE8FD"
-					nextMode := state.GalleryViewTimeline
-					if g.ViewMode == state.GalleryViewTimeline {
-						toggleLabel = "无限画廊"
-						toggleIcon = "\uE80A"
-						nextMode = state.GalleryViewCanvas
-					}
-					ui.ButtonBase().Key("gallery-view-mode").Label(toggleLabel).Tooltip("切换到"+toggleLabel).
-						Style(
-							style.Height(galleryControlHeight), style.Padding(0, 12), style.Radius(17),
-							style.Gap(6), style.Justify(style.Center), style.Align(style.Center),
-							style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .13)),
-							style.Background(style.RGBA(255, 255, 255, .07)), style.TextColor(paper),
-							style.Hover(style.Background(style.RGBA(255, 255, 255, .13)), style.BorderWidth(1), style.BorderColor(toneText.Alpha(.65))),
-							style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .13)), style.BorderWidth(1), style.BorderColor(toneText.Alpha(.65))),
-						).
-						Children(func() {
-							glyph(toggleIcon, 13)
-							ui.Text(toggleLabel).Style(style.FontSize(12), style.FontWeight(500), style.SingleLine(true))
+			ui.Row().Key("gallery-tools-pill").Style(
+				style.Height(galleryToolbarHeight), style.Padding(3, 5, 3, 10), style.Radius(galleryToolbarHeight/2),
+				style.Align(style.Center), style.Gap(4),
+				style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: -2, Color: style.RGBA(0, 0, 0, .34)}),
+			).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .44), Clarity: .28, OpaqueFill: s.theme.Surface}).Children(func() {
+				ui.Row().Key("gallery-search-box").Style(
+					style.Width(gallerySearchWidth), style.Height(galleryControlHeight-2),
+					style.Padding(0, 6), style.Radius(15),
+					style.Align(style.Center), style.Gap(6),
+					style.Background(func() style.Color {
+						if searchFocusedSig.Get() {
+							return style.RGBA(255, 255, 255, .10)
+						}
+						return style.Transparent
+					}),
+				).Children(func() {
+					ui.Box().Style(style.TextColor(muted)).Children(func() { glyph("\uE721", 12) })
+					inp := ui.TextInput(sig.gallerySearch).
+						Placeholder("搜索文件、标签、相册…").
+						OnSubmit(func() {
+							s.gallery.searchInput = sig.gallerySearch.Peek()
+							s.Dispatch(state.Event{Kind: state.GallerySetSearch, Gallery: state.GalleryPayload{Search: s.gallery.searchInput}})
 						}).
-						OnClick(func() {
+						Key("gallery-search-input").
+						Label("搜索相册").
+						Style(style.Grow(1), style.MinWidth(0), style.Height(galleryControlHeight-6), style.Padding(0, 2), style.FontSize(12), style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent), style.TextColor(paper)).
+						OnChange(func() {
+							s.gallery.searchInput = sig.gallerySearch.Peek()
+							s.Dispatch(state.Event{Kind: state.GallerySetSearch, Gallery: state.GalleryPayload{Search: s.gallery.searchInput}})
+						})
+					ui.Watch(inp.Focused, func(focused, _ bool) {
+						s.gallery.searchFocused = focused
+						searchFocusedSig.Set(focused)
+					})
+					ui.Show(func() bool {
+						return sig.gallerySearch.Get() != ""
+					}, func() {
+						ui.ButtonBase().Key("gallery-search-clear").Label("清除搜索").
+							Style(
+								style.Width(18), style.Height(18), style.Radius(9),
+								style.Justify(style.Center), style.TextColor(muted),
+								style.Hover(style.Background(style.RGBA(255, 255, 255, .12)), style.TextColor(paper)),
+								style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .12)), style.TextColor(paper)),
+							).
+							Children(func() { glyph("\uE8BB", 9) }).
+							OnClick(func() {
+								s.gallery.searchInput = ""
+								s.syncFormSignals()
+								s.Dispatch(state.Event{Kind: state.GallerySetSearch, Gallery: state.GalleryPayload{Search: ""}})
+							})
+					})
+				})
+
+				ui.Box().Style(style.Width(1), style.Height(16), style.Background(style.RGBA(255, 255, 255, .12))).PassThrough(true)
+
+				ui.Dynamic(func() {
+					_ = sig.gallery.Get()
+					_ = sig.tone.Get()
+					g := s.Model.Gallery
+
+					pillBtn := func(key, label, accLabel, icon string, disabled bool) ui.Element {
+						textColor := paper.Alpha(.88)
+						if disabled {
+							textColor = style.Hex("#6E7482")
+						}
+						attrs := []style.Attr{
+							style.Height(galleryControlHeight - 2), style.Padding(0, 10), style.Radius(15),
+							style.Gap(5), style.Justify(style.Center), style.Align(style.Center),
+							style.Background(style.Transparent), style.TextColor(textColor),
+						}
+						if !disabled {
+							hoverAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .12)), style.TextColor(paper))
+							attrs = append(attrs, style.Hover(hoverAttr), style.FocusVisible(hoverAttr), style.Pressed(style.Background(style.RGBA(255, 255, 255, .18))))
+						}
+						b := ui.ButtonBase().Key(key).Label(accLabel).Tooltip(accLabel).Style(attrs...).Disabled(disabled).DimDisabled(false)
+						b.Children(func() {
+							if icon != "" {
+								glyph(icon, 12.5)
+							}
+							ui.Text(label).Style(style.FontSize(12), style.FontWeight(500), style.SingleLine(true))
+						})
+						return b
+					}
+
+					ui.Row().Style(style.Align(style.Center), style.Gap(2)).Children(func() {
+						toggleLabel := "日期列表"
+						toggleIcon := "\uE8FD"
+						nextMode := state.GalleryViewTimeline
+						if g.ViewMode == state.GalleryViewTimeline {
+							toggleLabel = "无限画廊"
+							toggleIcon = "\uE80A"
+							nextMode = state.GalleryViewCanvas
+						}
+						pillBtn("gallery-view-mode", toggleLabel, toggleLabel, toggleIcon, false).Tooltip("切换到" + toggleLabel).OnClick(func() {
 							s.Dispatch(state.Event{Kind: state.GallerySetViewMode, Gallery: state.GalleryPayload{ViewMode: nextMode}})
 						})
 
-					refreshLabel := "刷新"
-					if g.Phase == state.GalleryScanning {
-						refreshLabel = "扫描中"
-					}
-					s.gallerySmallButton("gallery-refresh", refreshLabel, g.Phase == state.GalleryScanning || g.Busy).OnClick(func() {
-						s.Dispatch(state.Event{Kind: state.GalleryRefresh})
-					})
+						refreshLabel := "刷新"
+						if g.Phase == state.GalleryScanning {
+							refreshLabel = "扫描中"
+						}
+						pillBtn("gallery-refresh", refreshLabel, refreshLabel, "", g.Phase == state.GalleryScanning || g.Busy).OnClick(func() {
+							s.Dispatch(state.Event{Kind: state.GalleryRefresh})
+						})
 
-					s.gallerySmallButton("gallery-multi-select", "多选", len(s.gallery.assets) == 0).OnClick(func() {
-						s.Dispatch(state.Event{Kind: state.GalleryToggleSelectMode})
-					})
+						pillBtn("gallery-multi-select", "多选", "多选", "", len(s.gallery.assets) == 0).OnClick(func() {
+							s.Dispatch(state.Event{Kind: state.GalleryToggleSelectMode})
+						})
 
-					s.gallerySmallButton("gallery-settings-btn", "设置", false).Label("相册设置").Tooltip("相册设置").OnClick(func() {
-						s.Dispatch(state.Event{Kind: state.GalleryOpenSettings})
+						pillBtn("gallery-settings-btn", "设置", "相册设置", "", false).OnClick(func() {
+							s.Dispatch(state.Event{Kind: state.GalleryOpenSettings})
+						})
 					})
 				})
 			})
@@ -494,7 +507,7 @@ func (s *Shell) galleryToolbarMount() {
 	})
 }
 
-func (s *Shell) galleryScopeBar(g state.GalleryState, toneText style.Color) {
+func (s *Shell) galleryScopeTabsPill(g state.GalleryState, toneText style.Color, canvasWall bool) {
 	tabs := []struct {
 		key   string
 		label string
@@ -508,139 +521,160 @@ func (s *Shell) galleryScopeBar(g state.GalleryState, toneText style.Color) {
 		{"gallery-tab-exported", "已保存", g.ExportedCount, state.GalleryScopeExported},
 		{"gallery-tab-archived", "已归档", g.ArchivedCount, state.GalleryScopeArchived},
 	}
-	ui.Row().Key("gallery-scope-tabs").Style(style.Width(style.Fill), style.Height(galleryTabsHeight), style.Align(style.Center), style.Gap(8)).
-		Role(ui.RoleTabList).Label("相册分类筛选").Children(func() {
-		// Left segmented Prismatic Liquid Glass capsule for scope tabs.
-		ui.Row().Style(style.Height(32), style.Padding(2), style.Gap(2), style.Radius(16), style.Align(style.Center), style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 22, Spread: -2, Color: style.RGBA(0, 0, 0, .28)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .32), Clarity: .28, Accent: toneText, OpaqueFill: s.theme.Surface}).
-			Children(func() {
-				for _, tab := range tabs {
-					tab := tab
-					selected := g.Scope == tab.scope
-					title := fmt.Sprintf("%s %d", tab.label, tab.count)
-					tabAttrs := []style.Attr{
-						style.Height(28), style.Padding(0, 10), style.Radius(14),
-						style.Justify(style.Center), style.Align(style.Center),
-					}
-					if selected {
-						tabAttrs = append(tabAttrs, style.Background(style.RGBA(255, 255, 255, .15)), style.TextColor(paper))
-					} else {
-						tabAttrs = append(tabAttrs,
-							style.Background(style.Transparent),
-							style.TextColor(muted),
-							style.Hover(style.Background(style.RGBA(255, 255, 255, .07)), style.TextColor(paper)),
-							style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .07)), style.TextColor(paper)),
-						)
-					}
-					ui.ButtonBase().Key(tab.key).Label(tab.label).Role(ui.RoleTab).Checked(selected).
-						Style(tabAttrs...).
-						Children(func() {
-							ui.Text(title).Style(style.FontSize(12), style.FontWeight(600), style.SingleLine(true))
-						}).OnClick(func() {
-						s.Dispatch(state.Event{Kind: state.GallerySetScope, Gallery: state.GalleryPayload{Scope: tab.scope}})
-					})
+	glassTint := style.RGBA(12, 16, 28, .36)
+	if canvasWall {
+		glassTint = style.RGBA(12, 16, 28, .48)
+	}
+	ui.Row().Style(style.Height(34), style.Padding(3), style.Gap(2), style.Radius(17), style.Align(style.Center), style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -2, Color: style.RGBA(0, 0, 0, .34)})).
+		Role(ui.RoleTabList).Label("相册分类筛选").
+		Material(liquidGlass{Tint: glassTint, Clarity: .28, Accent: toneText, OpaqueFill: s.theme.Surface}).
+		Children(func() {
+			for _, tab := range tabs {
+				tab := tab
+				selected := g.Scope == tab.scope
+				title := fmt.Sprintf("%s %d", tab.label, tab.count)
+				tabAttrs := []style.Attr{
+					style.Height(28), style.Padding(0, 9), style.Radius(14),
+					style.Justify(style.Center), style.Align(style.Center),
 				}
-			})
+				if selected {
+					tabAttrs = append(tabAttrs, style.Background(style.RGBA(255, 255, 255, .17)), style.TextColor(paper))
+				} else {
+					tabAttrs = append(tabAttrs,
+						style.Background(style.Transparent),
+						style.TextColor(paper.Alpha(.74)),
+						style.Hover(style.Background(style.RGBA(255, 255, 255, .08)), style.TextColor(paper)),
+						style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .08)), style.TextColor(paper)),
+					)
+				}
+				ui.ButtonBase().Key(tab.key).Label(tab.label).Role(ui.RoleTab).Checked(selected).
+					Style(tabAttrs...).
+					Children(func() {
+						ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(600), style.SingleLine(true))
+					}).OnClick(func() {
+					s.Dispatch(state.Event{Kind: state.GallerySetScope, Gallery: state.GalleryPayload{Scope: tab.scope}})
+				})
+			}
+		})
+}
 
-		ui.Box().Style(style.Grow(1))
+func (s *Shell) galleryScopeBar(g state.GalleryState, toneText style.Color, canvasWall bool) {
+	glassTint := style.RGBA(12, 16, 28, .36)
+	if canvasWall {
+		glassTint = style.RGBA(12, 16, 28, .48)
+	}
+	if canvasWall && g.SelectMode {
+		return
+	}
+	ui.Row().Key("gallery-scope-tabs").Style(style.Width(style.Fill), style.Height(galleryTabsHeight), style.Align(style.Center), style.Gap(8)).
+		PassThrough(true).Children(func() {
+		if !canvasWall {
+			s.galleryScopeTabsPill(g, toneText, false)
+		}
 
-		// Quiet secondary filter pills live cleanly on Row 2 instead of crowding Row 1.
+		ui.Box().Style(style.Grow(1)).PassThrough(true)
+
+		// Filter dropdowns grouped inside one cohesive Liquid Glass pill so they
+		// stay legible over bright photography without heavy backdrop curtains.
 		filterPill := func(key, label, accLabel string) ui.Element {
 			b := ui.ButtonBase().Key(key).Label(accLabel).Style(
-				style.Height(28), style.Padding(0, 10), style.Radius(14),
+				style.Height(26), style.Padding(0, 9), style.Radius(13),
 				style.Justify(style.Center), style.Align(style.Center),
-				style.TextColor(paper.Alpha(.86)),
-				style.Background(style.RGBA(255, 255, 255, .06)),
-				style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .10)),
-				style.Hover(style.Background(style.RGBA(255, 255, 255, .12)), style.BorderWidth(1), style.BorderColor(toneText.Alpha(.60)), style.TextColor(paper)),
-				style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .12)), style.BorderWidth(1), style.BorderColor(toneText.Alpha(.60)), style.TextColor(paper)),
+				style.TextColor(paper.Alpha(.88)),
+				style.Background(style.Transparent),
+				style.Hover(style.Background(style.RGBA(255, 255, 255, .12)), style.TextColor(paper)),
+				style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .12)), style.TextColor(paper)),
 			)
 			b.Children(func() { ui.Text(label).Style(style.FontSize(12), style.FontWeight(500), style.SingleLine(true)) })
 			return b
 		}
 
 		if !g.SelectMode {
-			albumLabel := "相册 ▾"
-			if g.AlbumID > 0 {
-				if name := s.galleryAlbumName(g.AlbumID); name != "" {
-					albumLabel = truncateRunes(name, 5) + " ▾"
+			ui.Row().Style(style.Height(32), style.Padding(3, 4), style.Gap(2), style.Radius(16), style.Align(style.Center), style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 22, Spread: -2, Color: style.RGBA(0, 0, 0, .32)})).
+				Material(liquidGlass{Tint: glassTint, Clarity: .28, Accent: toneText, OpaqueFill: s.theme.Surface}).Children(func() {
+				albumLabel := "相册 ▾"
+				if g.AlbumID > 0 {
+					if name := s.galleryAlbumName(g.AlbumID); name != "" {
+						albumLabel = truncateRunes(name, 5) + " ▾"
+					}
 				}
-			}
-			filterPill("gallery-album-filter", albumLabel, "相册筛选").Menu(func(m *ui.Menu) {
-				m.Item("全部相册").Radio(g.AlbumID == 0).OnClick(func() {
-					s.Dispatch(state.Event{Kind: state.GallerySetAlbum, Gallery: state.GalleryPayload{AlbumID: 0}})
-				})
-				for _, al := range s.gallery.albums {
-					al := al
-					m.Item(fmt.Sprintf("%s (%d)", al.Name, al.Count)).Radio(g.AlbumID == al.ID).OnClick(func() {
-						s.Dispatch(state.Event{Kind: state.GallerySetAlbum, Gallery: state.GalleryPayload{AlbumID: al.ID}})
+				filterPill("gallery-album-filter", albumLabel, "相册筛选").Menu(func(m *ui.Menu) {
+					m.Item("全部相册").Radio(g.AlbumID == 0).OnClick(func() {
+						s.Dispatch(state.Event{Kind: state.GallerySetAlbum, Gallery: state.GalleryPayload{AlbumID: 0}})
 					})
-				}
-				m.Separator()
-				m.Item("管理 / 新建相册…").OnClick(func() {
-					s.Dispatch(state.Event{Kind: state.GalleryOpenAlbumModal})
+					for _, al := range s.gallery.albums {
+						al := al
+						m.Item(fmt.Sprintf("%s (%d)", al.Name, al.Count)).Radio(g.AlbumID == al.ID).OnClick(func() {
+							s.Dispatch(state.Event{Kind: state.GallerySetAlbum, Gallery: state.GalleryPayload{AlbumID: al.ID}})
+						})
+					}
+					m.Separator()
+					m.Item("管理 / 新建相册…").OnClick(func() {
+						s.Dispatch(state.Event{Kind: state.GalleryOpenAlbumModal})
+					})
 				})
-			})
 
-			tagLabel := "标签 ▾"
-			if g.Tag != "" {
-				tagLabel = "#" + truncateRunes(g.Tag, 4) + " ▾"
-			}
-			filterPill("gallery-tag-filter", tagLabel, "标签筛选").Menu(func(m *ui.Menu) {
-				m.Item("全部标签").Radio(g.Tag == "").OnClick(func() {
-					s.Dispatch(state.Event{Kind: state.GallerySetTag, Gallery: state.GalleryPayload{Tag: ""}})
-				})
-				if len(s.gallery.tags) == 0 {
-					m.Item("暂无已创建标签").Disabled(true)
+				tagLabel := "标签 ▾"
+				if g.Tag != "" {
+					tagLabel = "#" + truncateRunes(g.Tag, 4) + " ▾"
 				}
-				for _, t := range s.gallery.tags {
-					t := t
-					m.Item(fmt.Sprintf("#%s (%d)", t.Name, t.Count)).Radio(strings.EqualFold(g.Tag, t.Name)).OnClick(func() {
-						s.Dispatch(state.Event{Kind: state.GallerySetTag, Gallery: state.GalleryPayload{Tag: t.Name}})
+				filterPill("gallery-tag-filter", tagLabel, "标签筛选").Menu(func(m *ui.Menu) {
+					m.Item("全部标签").Radio(g.Tag == "").OnClick(func() {
+						s.Dispatch(state.Event{Kind: state.GallerySetTag, Gallery: state.GalleryPayload{Tag: ""}})
 					})
-				}
-			})
+					if len(s.gallery.tags) == 0 {
+						m.Item("暂无已创建标签").Disabled(true)
+					}
+					for _, t := range s.gallery.tags {
+						t := t
+						m.Item(fmt.Sprintf("#%s (%d)", t.Name, t.Count)).Radio(strings.EqualFold(g.Tag, t.Name)).OnClick(func() {
+							s.Dispatch(state.Event{Kind: state.GallerySetTag, Gallery: state.GalleryPayload{Tag: t.Name}})
+						})
+					}
+				})
 
-			uidLabel := "UID ▾"
-			switch g.UID {
-			case "":
-			case state.GalleryUIDUnknown:
-				uidLabel = "未知 ▾"
-			default:
-				uidLabel = shortUID(g.UID) + " ▾"
-			}
-			filterPill("gallery-uid-filter", uidLabel, "UID 筛选").Menu(func(m *ui.Menu) {
-				m.Item("全部 UID").Radio(g.UID == "").OnClick(func() {
-					s.Dispatch(state.Event{Kind: state.GallerySetUID, Gallery: state.GalleryPayload{UID: ""}})
+				uidLabel := "UID ▾"
+				switch g.UID {
+				case "":
+				case state.GalleryUIDUnknown:
+					uidLabel = "未知 ▾"
+				default:
+					uidLabel = shortUID(g.UID) + " ▾"
+				}
+				filterPill("gallery-uid-filter", uidLabel, "UID 筛选").Menu(func(m *ui.Menu) {
+					m.Item("全部 UID").Radio(g.UID == "").OnClick(func() {
+						s.Dispatch(state.Event{Kind: state.GallerySetUID, Gallery: state.GalleryPayload{UID: ""}})
+					})
+					for _, u := range s.gallery.uids {
+						u := u
+						m.Item("UID " + u).Radio(g.UID == u).OnClick(func() {
+							s.Dispatch(state.Event{Kind: state.GallerySetUID, Gallery: state.GalleryPayload{UID: u}})
+						})
+					}
+					if s.gallery.hasUnknownUID {
+						m.Item("未知归属（已保存 / 自定义）").Radio(g.UID == state.GalleryUIDUnknown).OnClick(func() {
+							s.Dispatch(state.Event{Kind: state.GallerySetUID, Gallery: state.GalleryPayload{UID: state.GalleryUIDUnknown}})
+						})
+					}
 				})
-				for _, u := range s.gallery.uids {
-					u := u
-					m.Item("UID " + u).Radio(g.UID == u).OnClick(func() {
-						s.Dispatch(state.Event{Kind: state.GallerySetUID, Gallery: state.GalleryPayload{UID: u}})
-					})
-				}
-				if s.gallery.hasUnknownUID {
-					m.Item("未知归属（已保存 / 自定义）").Radio(g.UID == state.GalleryUIDUnknown).OnClick(func() {
-						s.Dispatch(state.Event{Kind: state.GallerySetUID, Gallery: state.GalleryPayload{UID: state.GalleryUIDUnknown}})
-					})
-				}
-			})
 
-			sortLabel := "最新 ▾"
-			switch g.Sort {
-			case state.GallerySortOldest:
-				sortLabel = "最早 ▾"
-			case state.GallerySortLargest:
-				sortLabel = "最大 ▾"
-			}
-			filterPill("gallery-sort", sortLabel, "排序方式").Menu(func(m *ui.Menu) {
-				m.Item("按时间从新到旧").Radio(g.Sort == state.GallerySortNewest).OnClick(func() {
-					s.Dispatch(state.Event{Kind: state.GallerySetSort, Gallery: state.GalleryPayload{Sort: state.GallerySortNewest}})
-				})
-				m.Item("按时间从旧到新").Radio(g.Sort == state.GallerySortOldest).OnClick(func() {
-					s.Dispatch(state.Event{Kind: state.GallerySetSort, Gallery: state.GalleryPayload{Sort: state.GallerySortOldest}})
-				})
-				m.Item("按文件大小降序").Radio(g.Sort == state.GallerySortLargest).OnClick(func() {
-					s.Dispatch(state.Event{Kind: state.GallerySetSort, Gallery: state.GalleryPayload{Sort: state.GallerySortLargest}})
+				sortLabel := "最新 ▾"
+				switch g.Sort {
+				case state.GallerySortOldest:
+					sortLabel = "最早 ▾"
+				case state.GallerySortLargest:
+					sortLabel = "最大 ▾"
+				}
+				filterPill("gallery-sort", sortLabel, "排序方式").Menu(func(m *ui.Menu) {
+					m.Item("按时间从新到旧").Radio(g.Sort == state.GallerySortNewest).OnClick(func() {
+						s.Dispatch(state.Event{Kind: state.GallerySetSort, Gallery: state.GalleryPayload{Sort: state.GallerySortNewest}})
+					})
+					m.Item("按时间从旧到新").Radio(g.Sort == state.GallerySortOldest).OnClick(func() {
+						s.Dispatch(state.Event{Kind: state.GallerySetSort, Gallery: state.GalleryPayload{Sort: state.GallerySortOldest}})
+					})
+					m.Item("按文件大小降序").Radio(g.Sort == state.GallerySortLargest).OnClick(func() {
+						s.Dispatch(state.Event{Kind: state.GallerySetSort, Gallery: state.GalleryPayload{Sort: state.GallerySortLargest}})
+					})
 				})
 			})
 		}
@@ -685,7 +719,7 @@ func (s *Shell) galleryEmptyCard(top float32, title, body string, failed bool) {
 	g := s.Model.Gallery
 	hasFilters := g.Scope != state.GalleryScopeAll || g.AlbumID > 0 || g.Tag != "" || g.UID != "" || g.Search != ""
 
-	ui.Column().Key("gallery-empty").Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(galleryInset), style.Top(top), style.Padding(wishEmptyPadding), style.Gap(16), style.Radius(wishCardRadius), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: 0, Color: style.RGBA(0, 0, 0, .22)})).Material(crystallineSurface{}).Children(func() {
+	ui.Column().Key("gallery-empty").Style(style.Position(style.Absolute), style.Left(galleryInset), style.Right(galleryInset), style.Top(top), style.Padding(wishEmptyPadding), style.Gap(16), style.Radius(wishCardRadius), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 26, Spread: -4, Color: style.RGBA(0, 0, 0, .20)})).Material(crystallineSurface{}).Children(func() {
 		ui.Text(title).Style(style.FontSize(22), style.FontWeight(600))
 		ui.Text(body).Style(style.FontSize(14), style.TextColor(muted), style.LineHeight(1.6))
 		ui.Row().Style(style.Gap(10)).Children(func() {
@@ -729,7 +763,7 @@ func (s *Shell) galleryVirtualGridMount(opaque bool) {
 		_ = sig.gallery.Get()
 		sz := c.Size().Get()
 		surfaceW := max(sz.Width, 480)
-		available := max(surfaceW-contentLeft-galleryInset, 420)
+		available := max(surfaceW-2*galleryInset, 420)
 		cols := int((available + galleryTileGap) / (galleryTileMinWidth + galleryTileGap))
 		if cols < 2 {
 			cols = 2
@@ -779,19 +813,14 @@ func (s *Shell) galleryVirtualGridMount(opaque bool) {
 		func(item galleryListItem) string { return item.key },
 		func(row galleryListItem, _ ui.ListRow) {
 			if row.kind == galleryRowHeader {
-				hdrBg := style.RGBA(14, 17, 26, .46)
-				if opaque {
-					hdrBg = s.theme.Surface
-				}
 				ui.Row().Key("gallery-hdr-"+row.key).Style(
 					style.Width(style.Fill), style.Height(galleryDateHeaderHeight),
-					style.Padding(0, 12), style.Radius(10),
-					style.Align(style.Center), style.Gap(8),
-					style.Background(hdrBg),
+					style.Padding(0, 2),
+					style.Align(style.Center), style.Gap(10),
 				).Children(func() {
 					ui.Text(row.date).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(paper), style.SingleLine(true))
-					mono(fmt.Sprintf("%d 项", row.count), 12).Style(style.TextColor(muted))
-					ui.Box().Style(style.Grow(1), style.Height(1), style.Background(style.RGBA(255, 255, 255, .10)))
+					mono(fmt.Sprintf("%d 项", row.count), 11.5).Style(style.TextColor(muted))
+					ui.Box().Style(style.Grow(1), style.Height(1), style.Background(style.RGBA(255, 255, 255, .08)))
 				})
 				return
 			}
@@ -816,7 +845,7 @@ func (s *Shell) galleryVirtualGridMount(opaque bool) {
 	}).Overscan(2).
 		Style(
 			style.Position(style.Absolute),
-			style.Left(contentLeft), style.Right(galleryInset),
+			style.Left(galleryInset), style.Right(galleryInset),
 			style.Top(func() style.Length {
 				_ = sig.gallery.Get()
 				if s.Model.Gallery.Notice != "" {
@@ -1026,9 +1055,9 @@ func (s *Shell) galleryStatusBar(g state.GalleryState, tone style.Color, surface
 		summary += fmt.Sprintf(" · 损坏 %d", g.InvalidCount)
 	}
 
-	ui.Row().Key("gallery-status-bar").Style(style.Position(style.Absolute), style.Left(contentLeft), style.Right(galleryInset), style.Bottom(galleryBottomInset), style.Height(galleryStatusBarHeight), style.Align(style.Center), style.Gap(10)).Children(func() {
-		// Left Prismatic Liquid Glass status capsule.
-		ui.Row().Style(style.Height(galleryStatusBarHeight), style.Padding(0, 14), style.Radius(galleryStatusBarHeight/2), style.Align(style.Center), style.Gap(8), style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 30, Spread: -2, Color: style.RGBA(0, 0, 0, .34)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .34), Clarity: .28, Accent: tone, OpaqueFill: s.theme.Surface}).
+	ui.Row().Key("gallery-status-bar").Style(style.Position(style.Absolute), style.Left(galleryInset), style.Right(galleryInset), style.Bottom(galleryBottomInset), style.Height(galleryStatusBarHeight), style.Align(style.Center), style.Gap(10)).PassThrough(true).Children(func() {
+		// Left Liquid Glass status capsule.
+		ui.Row().Style(style.Height(galleryStatusBarHeight), style.Padding(0, 14), style.Radius(galleryStatusBarHeight/2), style.Align(style.Center), style.Gap(8), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: -2, Color: style.RGBA(0, 0, 0, .34)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .46), Clarity: .28, Accent: tone, OpaqueFill: s.theme.Surface}).
 			Children(func() {
 				ui.Box().Style(style.Width(6.5), style.Height(6.5), style.Radius(3.25), style.Background(dot), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 8, Spread: 0, Color: dot.Alpha(.80)}))
 				ui.Text(statusText).Style(style.FontSize(12), style.FontWeight(500), style.TextColor(paper), style.SingleLine(true))
@@ -1055,13 +1084,13 @@ func (s *Shell) galleryStatusBar(g state.GalleryState, tone style.Color, surface
 				}
 			})
 
-		ui.Box().Style(style.Grow(1))
+		ui.Box().Style(style.Grow(1)).PassThrough(true)
 
 		// Right floating Liquid Glass canvas HUD or timeline shortcut pill.
 		if showCanvasControls {
 			quilt := s.gallery.canvas.ensureQuilt(s.gallery.assets, s.gallery.rowsRev)
 			zoomPct := int(math.Round(float64(max(s.gallery.canvas.zoom, 0.1) * 100)))
-			ui.Row().Key("gallery-canvas-hud").Style(style.Height(galleryStatusBarHeight), style.Padding(0, 8), style.Radius(galleryStatusBarHeight/2), style.Align(style.Center), style.Gap(2), style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 30, Spread: -2, Color: style.RGBA(0, 0, 0, .34)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .34), Clarity: .28, Accent: tone, OpaqueFill: s.theme.Surface}).
+			ui.Row().Key("gallery-canvas-hud").Style(style.Height(galleryStatusBarHeight), style.Padding(0, 8), style.Radius(galleryStatusBarHeight/2), style.Align(style.Center), style.Gap(2), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: -2, Color: style.RGBA(0, 0, 0, .34)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .46), Clarity: .28, Accent: tone, OpaqueFill: s.theme.Surface}).
 				Children(func() {
 					ui.Text("左键拖拽 · Ctrl+滚轮缩放").Style(style.FontSize(11), style.TextColor(muted), style.Padding(0, 8, 0, 6), style.SingleLine(true))
 					zoomBtn := func(key, label, text string, onClick func()) {

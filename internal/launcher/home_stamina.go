@@ -287,7 +287,7 @@ func (s *Shell) homeStaminaCity(role state.CheckInRole) {
 			})
 		})
 		ui.Box().Style(style.Grow(1))
-		ui.Text("每周一 05:00 +5").Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true))
+		ui.Text("每周一 05:00 回满").Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true))
 	})
 }
 

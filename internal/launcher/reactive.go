@@ -437,7 +437,8 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 		s.rx.sig.settingsSecDir.Set(settingsSectionDir(prev.SettingsSection, next.SettingsSection))
 	}
 	if prev.SettingsSection != next.SettingsSection || prev.CloseToTray != next.CloseToTray ||
-		prev.CheckUpdates != next.CheckUpdates || prev.Network != next.Network || prev.Update != next.Update {
+		prev.CheckUpdates != next.CheckUpdates || prev.Network != next.Network || prev.Update != next.Update ||
+		prev.Storage != next.Storage {
 		mask |= dirtySettings | dirtyChrome | dirtyOverlay
 	}
 	if (prev.SettingsSection != next.SettingsSection || prev.Page != next.Page) &&

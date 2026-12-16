@@ -242,7 +242,7 @@ func (s *Shell) playTimeHeaderRow() {
 
 	ui.Row().Key("playtime-header").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-			s.pageKicker("PLAYTIME LEDGER")
+			mono("ODDWARD // PLAYTIME LEDGER", 10.5).Style(style.FontWeight(600), style.LetterSpacing(1.6), style.TextColor(toneText.Alpha(.90)))
 			ui.Row().Style(style.Align(style.Center), style.Gap(10)).Children(func() {
 				ui.Text("游戏时长统计").Style(style.FontSize(22), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
 				if sum.ActiveRunning {

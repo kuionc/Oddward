@@ -168,10 +168,11 @@ type wishIconMedia struct {
 	queuedAt map[string]time.Time
 	tail     *wishIconTailQueue
 
-	generation    uint64
-	activeWorkers int
-	active        bool // any load in flight; the page reads this for invalidation
-	out           chan wishIconResult
+	generation     uint64
+	generationInit bool
+	activeWorkers  int
+	active         bool // any load in flight; the page reads this for invalidation
+	out            chan wishIconResult
 
 	// thumbs caches decoded icons across restarts; nil when DataDir is unset.
 	thumbs *gamemedia.ThumbCache
@@ -180,7 +181,16 @@ type wishIconMedia struct {
 }
 
 func (s *Shell) wishIconsEnabled() bool {
-	return s.ctx != nil && s.ctx.Err() == nil && !s.Model.Closed && s.Model.Page == state.WishAnalysis && s.Model.Overlay == state.NoOverlay && s.WishImages != nil
+	return s.ctx != nil && s.ctx.Err() == nil && !s.Model.Closed &&
+		(s.Model.Page == state.WishAnalysis || s.Model.Page == state.GameData) &&
+		s.Model.Overlay == state.NoOverlay && s.WishImages != nil
+}
+
+func (s *Shell) wishIconGeneration() uint64 {
+	if s.Model.Page == state.GameData {
+		return (uint64(state.GameData) << 56) ^ s.Model.CheckIn.StatusToken
+	}
+	return s.Model.Wish.Token
 }
 
 // wishThumbCache returns the decoded-icon store, creating it on first use. It
@@ -199,11 +209,14 @@ func (s *Shell) wishThumbCache() *gamemedia.ThumbCache {
 func (s *Shell) syncWishImages() {
 	b := &s.wishIcons
 	enabled := s.wishIconsEnabled()
-	generation := s.Model.Wish.Token
-	if b.generation != generation {
-		// Switching roles invalidates queued work and every result still in
-		// flight; their slots stay occupied until they report, so decode
-		// concurrency never exceeds wishIconWorkers.
+	generation := s.wishIconGeneration()
+	if !b.generationInit {
+		b.generation = generation
+		b.generationInit = true
+	} else if b.generation != generation {
+		// Switching roles or pages invalidates queued work and every result
+		// still in flight; their slots stay occupied until they report, so
+		// decode concurrency never exceeds wishIconWorkers.
 		b.generation = generation
 		b.cancelAll()
 		b.wanted = nil
@@ -212,7 +225,11 @@ func (s *Shell) syncWishImages() {
 	}
 	delivered := b.drain(enabled)
 	if delivered {
-		s.markDirty(dirtyWish)
+		if s.Model.Page == state.GameData {
+			s.markDirty(dirtyGameData)
+		} else {
+			s.markDirty(dirtyWish)
+		}
 	}
 	if !enabled {
 		b.cancelAll()
@@ -222,7 +239,8 @@ func (s *Shell) syncWishImages() {
 		b.pinned = nil
 		return
 	}
-	if len(b.painted) > 0 {
+	didPaint := len(b.painted) > 0
+	if didPaint {
 		// The previous paint did not ask for this icon and no prefetch pinned
 		// it: it left the viewport.
 		for id, load := range b.inflight {
@@ -265,7 +283,7 @@ func (s *Shell) syncWishImages() {
 	}
 	slots := wishIconWorkers - b.activeWorkers
 	if len(batch) == 0 {
-		if b.tail != nil {
+		if didPaint && b.tail != nil {
 			b.tail.replacePending(nil)
 		}
 		return
@@ -452,11 +470,27 @@ func (b *wishIconMedia) cancelAll() {
 // same frame keeps the prefetch that follows instead of wiping it.
 func (s *Shell) resetWishIcons() {
 	b := &s.wishIcons
-	b.generation = s.Model.Wish.Token
+	b.generation = s.wishIconGeneration()
+	b.generationInit = true
 	b.cancelAll()
 	b.wanted = nil
 	b.queued = nil
 	b.pinned = nil
+}
+
+// clearWishIconMemoryCache drops decoded icon bitmaps and negative-retry
+// backoff after the user explicitly clears launcher icon caches.
+func (s *Shell) clearWishIconMemoryCache() {
+	b := &s.wishIcons
+	b.cancelAll()
+	b.wanted = nil
+	b.queued = nil
+	b.pinned = nil
+	b.painted = nil
+	clear(b.cache)
+	clear(b.lruNodes)
+	b.lruList.Init()
+	clear(b.failures)
 }
 
 // wishIcon is called by the paint in viewport order. It returns a cached bitmap
@@ -474,16 +508,36 @@ func (s *Shell) prefetchWishIcon(id string) *ui.Bitmap {
 
 func (s *Shell) requestWishIcon(id string, pinned bool) *ui.Bitmap {
 	b := &s.wishIcons
+	if bitmap := b.cache[id]; bitmap != nil {
+		if b.painted == nil {
+			b.painted = make(map[string]bool)
+		}
+		b.painted[id] = true
+		b.remember(id, bitmap)
+		return bitmap
+	}
+	if !s.wishIconsEnabled() {
+		return nil
+	}
+	gen := s.wishIconGeneration()
+	if !b.generationInit {
+		b.generation = gen
+		b.generationInit = true
+	} else if b.generation != gen {
+		// The page or role token advanced before the next sync ran; retire the
+		// previous generation now so icons queued by this paint are kept.
+		b.generation = gen
+		b.cancelAll()
+		b.wanted = nil
+		b.queued = nil
+		b.pinned = nil
+	}
 	if b.painted == nil {
 		b.painted = make(map[string]bool)
 	}
 	b.painted[id] = true
-	if bitmap := b.cache[id]; bitmap != nil {
-		b.remember(id, bitmap)
-		return bitmap
-	}
-	if !s.wishIconsEnabled() || b.queued[id] || b.inflight[id] != nil {
-		if pinned && s.wishIconsEnabled() && (b.queued[id] || b.inflight[id] != nil) {
+	if b.queued[id] || b.inflight[id] != nil {
+		if pinned {
 			b.pin(id)
 		}
 		return nil
@@ -496,7 +550,7 @@ func (s *Shell) requestWishIcon(id string, pinned bool) *ui.Bitmap {
 	}
 	b.queued[id] = true
 	b.wanted = append(b.wanted, id)
-	if !b.active {
+	if !b.active || b.activeWorkers < wishIconWorkers {
 		s.schedulePump()
 	}
 	if pinned {

@@ -43,7 +43,7 @@ const (
 )
 
 const (
-	PlayTimeLoad EventKind = 500 + iota
+	PlayTimeLoad EventKind = 520 + iota
 	PlayTimeLoaded
 	PlayTimeLoadFailed
 	PlayTimeOpen
@@ -65,7 +65,7 @@ const (
 )
 
 const (
-	EffectPlayTimeLoad EffectKind = 500 + iota
+	EffectPlayTimeLoad EffectKind = 520 + iota
 	EffectPlayTimeDelete
 	EffectPlayTimePickExport
 	EffectPlayTimeExport
