@@ -387,6 +387,22 @@ func newSession(d deps) *Session {
 	}
 }
 
+// Identity returns the verified PID + CreationTime of the launched game process.
+func (s *Session) Identity() process.Identity {
+	if s == nil || s.deps.game == nil {
+		return process.Identity{}
+	}
+	return s.deps.game.Identity()
+}
+
+// InstalledVersion returns the game version recorded for this launch session.
+func (s *Session) InstalledVersion() string {
+	if s == nil {
+		return ""
+	}
+	return s.deps.appVersion
+}
+
 // Wait waits for the game to exit and stops the login flow first.
 func (s *Session) Wait(ctx context.Context) (uint32, error) {
 	code, err := s.deps.game.Wait(ctx)

@@ -68,6 +68,7 @@ type NativeManagedBackend struct {
 	// ordinary-privilege launcher process.
 	OpenURL   func(string)
 	Downloads *GameDownloadBackend
+	PlayTime  *PlayTimeBackend
 }
 
 func (b NativeManagedBackend) Locate(ctx context.Context, path string) (string, error) {
@@ -119,7 +120,7 @@ func (b NativeManagedBackend) Prepare(ctx context.Context, root string, progress
 	if err != nil {
 		return nil, nativePrepareError(err)
 	}
-	return nativePlan{plan: plan, downloads: b.Downloads, root: found.Root}, nil
+	return nativePlan{plan: plan, downloads: b.Downloads, playTime: b.PlayTime, root: found.Root}, nil
 }
 
 // nativePrepareError turns launch preconditions into the short sentences the
@@ -142,6 +143,7 @@ func nativePrepareError(err error) error {
 type nativePlan struct {
 	plan      *session.Plan
 	downloads *GameDownloadBackend
+	playTime  *PlayTimeBackend
 	root      string
 }
 
@@ -167,7 +169,11 @@ func (p nativePlan) Start(ctx context.Context) (launcher.GameSession, error) {
 	if started == nil {
 		return nil, launcher.ErrGameUnobserved
 	}
-	return nativeSession{session: started}, nil
+	var sess nativeSessionAPI = started
+	if p.playTime != nil {
+		sess = p.playTime.trackSession(ctx, started)
+	}
+	return nativeSession{session: sess}, nil
 }
 
 // nativeSession adapts the native login session to the game seam. The login

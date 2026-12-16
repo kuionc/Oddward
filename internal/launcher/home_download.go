@@ -78,8 +78,9 @@ func (s *Shell) homeNormalDockMount() {
 				return 1
 			}
 			_, hasStamina := s.homeStaminaAvailable()
+			hasPlayTime := s.homePlayTimeAvailable()
 			hasAccounts := s.Model.HomeAccounts.Count > 0 && !primary.LocateExisting
-			if hasAccounts || hasStamina {
+			if hasAccounts || hasStamina || hasPlayTime {
 				return 2
 			}
 			return 0
@@ -112,6 +113,18 @@ func (s *Shell) homeNormalDockMount() {
 				})
 				// Unified Hethereau Telemetry & Account Ribbon directly above Launch Core.
 				ui.Row().Key("home-command-telemetry").Style(style.Align(style.Center), style.Justify(style.End), style.Gap(8)).Children(func() {
+					ui.DynamicOn(func() bool {
+						_ = sig.homeDock.Get()
+						ok := s.homePlayTimeAvailable()
+						if !ok && s.playtimeOpen {
+							s.playtimeOpen = false
+						}
+						return ok
+					}, func(hasPlayTime bool) {
+						if hasPlayTime {
+							s.homePlayTimePillMount()
+						}
+					})
 					ui.DynamicOn(func() bool {
 						_ = sig.homeDock.Get()
 						_, ok := s.homeStaminaAvailable()

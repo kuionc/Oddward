@@ -22,9 +22,10 @@ cmd/launcher
 | `cmd/launcher` | 命令行、素材、依赖注入、主窗口、隔离登录界面角色（`--cnlogin-ui`）与隔离游戏内活动叠加层角色（`--cnweb-ui`） |
 | `cmd/stub` | 安装版按版本启动与回退 |
 | `internal/branding` | 原创图标的 SVG、PNG、ICO 源资源及 Go 嵌入数据 |
-| `internal/launcher/state` | Model、Event、Reduce、Present，以及抽卡页、签到页、游戏数据页与海特洛相册规则 |
+| `internal/launcher/state` | Model、Event、Reduce、Present，以及抽卡页、签到页、游戏数据页、海特洛相册与游戏时长规则 |
 | `internal/launcher` | MyGo 视图、Shell 和副作用调度 |
-| `internal/launcher/system` | 登录、设置、网络、更新、档案、签到、海特洛相册等系统适配 |
+| `internal/launcher/system` | 登录、设置、网络、更新、档案、签到、海特洛相册、游戏时长等系统适配 |
+| `internal/playtime` | 本地游戏时长统计：会话持久化、异常中断收敛、跨零点自然日拆分、趋势/热力图/月历聚合与 JSON/CSV 导出 |
 | `internal/gallery` | 海特洛相册：照片与视频发现、纯 Go MP4 解析、收藏/相册/标签/搜索、增量扫描、监听、归档、崩溃恢复、自定义静态背景与分级缩略图缓存 |
 | `internal/cnlogin` | 国服登录、加密账号库、游戏启动及 SDK 会话 |
 | `internal/cnlogin/loginui/state` | 登录窗口与欢迎横幅的纯状态机（表单、校验、倒计时保留、键盘与重建恢复） |
@@ -53,7 +54,7 @@ cmd/launcher
 
 输入经 `Shell.Dispatch` 进入 reducer，产生新模型和副作用，并按脏域驱动 `internal/launcher/reactive.go` 中的 MyGo 1.0 保留式信号实现局部细粒度更新（空闲帧零视图重建）。后台工作携带 context 与任务 token，将结果写入有界 channel 并通过 `Context.Post` 合并唤醒 UI 线程再次分派事件。过期结果由 reducer 丢弃，后台不直接修改界面。
 
-颜色和尺寸集中在 `internal/launcher/view.go`，页面与浮层转场动效集中在 `internal/launcher/transitions.go`（主导航页之间采用方向感知横向位移+淡入淡出、启动器设置采用纵向深景切换、子页共用持久化的全出血大气毛玻璃幕层避免叠暗与缓存抖动，设置分区列表具备滑动指示条与分区切换动效，相册画布/列表支持淡入切换，弹窗、浮层与侧滑面板均采用 MyGo 原生 Enter/Exit 动效；减少动态效果与系统设置下立即关闭动效，减少透明度与高对比度下立即回退不透明表面，空闲帧保持零重建），光学材质分层集中在 `internal/launcher/frost.go`（MyGo 原生 `glass.Glass` 棱镜液态玻璃浮岛与弹窗、弯月面光带与色散高光边、吹制宝石质感启动主按钮、`glass.Blur` 全出血大气模糊幕层、带顶部光学辉光的晶体卡片，以及环形轨道与分段计量表；减少透明度与高对比度下统一回退不透明表面）。窗口采用无左侧竖栏的全出血宽屏影院架构：顶部为天际三联悬浮岛（左上 Oddward 轨道徽标、居中图标+文字导航浮岛、右上「设置+窗口控制」胶囊），主页右下将实时体力胶囊、账号切换与启动核心聚合为一座启动控制台，左下为可折叠轻盈公告浮卡；子页采用全宽 Bento 布局（抽卡页含三池总览带、签到页为左通行证+右任务卡零滚动双栏、数据页为非对称双栏、相册为 100% 边到边无限画布、设置页居中双栏）。强调色使用 `s.tone()`，自动派生前景字 `s.onTone()`、深色玻璃高可读强调字 `s.toneText()` 及色散伴色 `accentCompanion()`。共享控件放在 `controls.go`。素材以 contain 方式呈现，不假设宽高比；无障碍标签、高对比度及减少动态效果应覆盖每个可交互页面。主页体力胶囊与便签内嵌官方「本性像素」「都市活力」图标，版权与来源见 `THIRD_PARTY_NOTICES.md`。
+颜色和尺寸集中在 `internal/launcher/view.go`，页面与浮层转场动效集中在 `internal/launcher/transitions.go`（主导航页之间采用方向感知横向位移+淡入淡出、启动器设置采用纵向深景切换、子页共用持久化的全出血大气毛玻璃幕层避免叠暗与缓存抖动，设置分区列表具备滑动指示条与分区切换动效，相册画布/列表支持淡入切换，弹窗、浮层与侧滑面板均采用 MyGo 原生 Enter/Exit 动效；减少动态效果与系统设置下立即关闭动效，减少透明度与高对比度下立即回退不透明表面，空闲帧保持零重建），光学材质分层集中在 `internal/launcher/frost.go`（MyGo 原生 `glass.Glass` 棱镜液态玻璃浮岛与弹窗、弯月面光带与色散高光边、吹制宝石质感启动主按钮、`glass.Blur` 全出血大气模糊幕层、带顶部光学辉光的晶体卡片，以及环形轨道与分段计量表；减少透明度与高对比度下统一回退不透明表面）。窗口采用无左侧竖栏的全出血宽屏影院架构：顶部为天际三联悬浮岛（左上 Oddward 轨道徽标、居中图标+文字导航浮岛、右上「设置+窗口控制」胶囊），主页右下将游戏时长胶囊、实时体力胶囊、账号切换与启动核心聚合为一座启动控制台，左下为可折叠轻盈公告浮卡；子页采用全宽 Bento 布局（抽卡页含三池总览带、签到页为左通行证+右任务卡零滚动双栏、数据页为非对称双栏、相册为 100% 边到边无限画布、设置页居中双栏）。强调色使用 `s.tone()`，自动派生前景字 `s.onTone()`、深色玻璃高可读强调字 `s.toneText()` 及色散伴色 `accentCompanion()`。共享控件放在 `controls.go`。素材以 contain 方式呈现，不假设宽高比；无障碍标签、高对比度及减少动态效果应覆盖每个可交互页面。主页体力胶囊与便签内嵌官方「本性像素」「都市活力」图标，版权与来源见 `THIRD_PARTY_NOTICES.md`。
 
 应用图标统一来自 `internal/branding`：主窗口与内置 MyGo 登录助手通过 MyGo `SetIcon` 设置任务栏图标，导航栏与登录卡片使用单色 SVG（`symbol.svg`）。两个 Go 入口链接已提交的 Windows/amd64 COFF 图标资源，安装器直接使用同一 ICO；修改 ICO 后用 `scripts/update-icons.ps1` 再生成 COFF。
 
@@ -136,6 +137,13 @@ HTTP 使用统一网络设置。媒体下载限制来源、重定向、大小及
 - **实时监听、归档与空间管理**：通过重叠 I/O 的 `ReadDirectoryChangesW` 监听目录创建、写入、重命名和删除事件，合并去抖并等待文件稳定后处理；监听溢出、休眠唤醒及切换游戏目录时取消旧任务并触发增量对账。自动归档开关默认关闭，开启后将游戏缓存的照片与视频原始字节通过同卷临时文件、校验和原子发布复制到内容寻址目录 `originals/<sha256[:2]>/<sha256>.<ext>`（默认位于 `<Pictures>\Oddward\Gallery`），视频伴生封面同步备份至 `posters/<sha256[:2]>/<sha256>.jpg`，绝不使用硬链接；不同画质与相框版本因哈希不同分别保留。磁盘空间不足时停止归档并保留源文件；启动时自动对账清理遗留临时文件、补录或收养孤立归档并标记丢失副本。界面明示归档照片容量、归档视频容量与目标卷剩余空间；单条与批量删除均需居中弹窗明确确认且只删除 Oddward 自己管理的归档副本，另提供只清理已消失且未归档条目、绝不删文件的「清理失效索引」。
 - **自定义静态背景**：用户可在相册内将任意有效照片设为 Oddward 自定义静态背景，复用 `internal/imagecheck` 校验后原子复制为 `%LOCALAPPDATA%\Oddward\background\custom-static.<ext>`（独立于游戏缓存，缓存清理不影响背景），实时更新主页静态背景与强调色；可在「启动器设置 → 外观」一键恢复官方背景，命令行 `-background` / `-background-still` 仍保持最高优先级。
 - **渲染与播放**：相册默认采用直角无缝紧贴的多尺度二维无限画廊画布（`internal/launcher/gallery_canvas.go`），在 `192×108` 精确 `16:9` 原子网格上结合收藏、视频、导出、标签/相册、归档等真实策划信号与确定性视觉节奏，以零空洞天际线算法无重叠装箱出 `3×3` 主视觉、`2×2` 重点、`1×2` 原生竖幅与 `1×1` 紧凑四档尺寸（全横幅档位均为精确 `16:9` 且大图按实际像素档位请求更高清缩略图），支持左键拖拽二维漫游（含阻尼惯性与小图库有限边界弹性回弹，不重复填充作品）、滚轮滚动（`Shift+滚轮` 横向）及 `Ctrl+滚轮` / 触控板双指以光标为锚点缩放，按行桶 O(visible) 裁剪渲染并可一键切换至按日期分组的 MyGo `ui.List` 虚拟化列表。缩略图解码由 4 个有界后台 worker 执行，磁盘缩略图缓存存于 `%LOCALAPPDATA%\Oddward\cache\gallery\thumbnails`（默认 256 MiB 预算），UI 线程 Bitmap LRU 受 64 MiB 字节预算约束并在离开页面时调用 `ReleasePixels`。统一查看器支持图片缩放/平移/1:1/剪贴板复制，以及基于 MyGo `ui/video`（Windows Media Foundation GPU 硬件解码）的原生视频播放、进度拖拽、静音与导出；切换作品、关闭查看器或离开页面时立即关闭播放器释放句柄，减少动态效果模式下打开视频默认暂停。设置、相册管理、标签编辑与删除确认均采用居中扁平化毛玻璃模态框，遵循启动器原生分隔线排版层级。
+
+## 游戏时长统计
+
+「游戏时长统计」（`internal/playtime`、`internal/launcher/state/playtime.go`、`internal/launcher/system/playtime_backend.go`、`internal/launcher/home_playtime.go`、`internal/launcher/playtime_dialog.go`）采用本地离线、单游戏整体累计模式，不区分账号，不引入任何网络请求、进程轮询或提权修改：
+
+- **观测与落库**：复用 `NativeManagedBackend` 启动游戏后已通过受限宿主核验的 `(PID, CreationTime)` 与游戏版本元数据，在普通权限侧向 `oddward.db` 的 `playtime_sessions` 表（`0009_playtime.sql`，`UNIQUE(pid, creation_time)`，UTC Unix 纳秒时间戳）写入运行中会话，后台每 60 秒更新一次 `last_seen_at` 心跳；确认退出后闭合为 `completed` 或 `crashed`（附退出码），若启动器中途异常关闭或观察丢失，仅以最后一次真实确认的 `last_seen_at` 收敛为 `interrupted`（「记录中断」），不推算未观测时间。
+- **统计与界面**：主页右下控制台遥测条显示紧凑液态玻璃时长胶囊（空闲展示累计时长，游戏运行时切为绿色实时计时），点击弹出概览浮卡（累计、今日/本周/本月、启动次数、上次游玩与近 7 天迷你柱状图），点「详细统计」打开居中液态玻璃统计面板（含「统计概览」：KPI 卡片、可切换近 7/30 天的每日趋势柱状图、可切换年度 53 周热力图与月度日历，跨零点会话自动按本地自然日拆分；以及「游玩记录」：会话明细、带二次确认的单条删除与原子写入的 JSON / UTF-8 BOM CSV 导出）。
 
 ## 游戏资源规划
 

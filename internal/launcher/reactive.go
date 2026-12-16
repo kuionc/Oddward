@@ -57,6 +57,9 @@ type shellSignals struct {
 	mediaBar       *ui.Signal[uint64]
 
 	staminaOpen      *ui.Signal[bool]
+	playtimeOpen     *ui.Signal[bool]
+	playtimeHoverBar *ui.Signal[int]
+	playtimeHoverCal *ui.Signal[string]
 	newsCollapsed    *ui.Signal[bool]
 	transferPeek     *ui.Signal[bool]
 	locateShown      *ui.Signal[bool]
@@ -149,6 +152,9 @@ func (s *Shell) ensureSignals() *shellSignals {
 		mediaBar:       ui.NewSignal[uint64](0),
 
 		staminaOpen:      ui.NewSignal(s.staminaOpen),
+		playtimeOpen:     ui.NewSignal(s.playtimeOpen),
+		playtimeHoverBar: ui.NewSignal(-1),
+		playtimeHoverCal: ui.NewSignal(""),
 		newsCollapsed:    ui.NewSignal(s.newsCollapsed),
 		transferPeek:     ui.NewSignal(s.transferPeek),
 		locateShown:      ui.NewSignal(s.locateShown),
@@ -240,6 +246,7 @@ func (s *Shell) markDirty(mask dirtyMask) {
 	sig.wishLinking.Set(s.Model.Wish.Link.Phase == state.WishLinking)
 	sig.tone.Set(s.tone())
 	syncBoolSignal(sig.staminaOpen, s.staminaOpen)
+	syncBoolSignal(sig.playtimeOpen, s.playtimeOpen)
 	syncBoolSignal(sig.newsCollapsed, s.newsCollapsed)
 	syncBoolSignal(sig.transferPeek, s.transferPeek)
 	syncBoolSignal(sig.mediaBarShown, s.mediaBarShown())
@@ -335,9 +342,14 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 			s.bannerRotation.deadline = time.Time{}
 			s.resetBannerSlide()
 			s.staminaOpen = false
+			s.playtimeOpen = false
 		}
 	}
 	if prev.Overlay != next.Overlay {
+		if next.Overlay != state.NoOverlay {
+			s.staminaOpen = false
+			s.playtimeOpen = false
+		}
 		mask |= dirtyOverlay | dirtyChrome | dirtyHomeDock | dirtyHomeHero
 	}
 	if prev.AccentFollow != next.AccentFollow || prev.ReducedMotion != next.ReducedMotion ||
@@ -349,6 +361,10 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 	}
 	if prev.Bar != next.Bar || prev.BarDeadline != next.BarDeadline {
 		mask |= dirtyMediaBar
+	}
+	if next.HomeAccounts.Open && !prev.HomeAccounts.Open {
+		s.staminaOpen = false
+		s.playtimeOpen = false
 	}
 	if prev.Flow != next.Flow || prev.Progress != next.Progress || prev.Transfer != next.Transfer ||
 		prev.Download != next.Download || prev.Managed != next.Managed || prev.Login != next.Login ||
@@ -370,6 +386,9 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 	}
 	if prev.Gallery != next.Gallery {
 		mask |= dirtyGallery | dirtyGalleryCanvas | dirtyGalleryViewer | dirtyStage | dirtySettings
+	}
+	if prev.PlayTime != next.PlayTime {
+		mask |= dirtyHomeDock | dirtyOverlay
 	}
 	if prev.SettingsSection != next.SettingsSection {
 		s.rx.sig.settingsSecDir.Set(settingsSectionDir(prev.SettingsSection, next.SettingsSection))
@@ -436,7 +455,7 @@ func (s *Shell) rescheduleTimers() {
 	}
 
 	// 1-second timer for running game duration, stamina countdown, or SMS cooldown.
-	needSecond := s.Model.Download.GameRunning ||
+	needSecond := s.Model.Download.GameRunning || s.Model.PlayTime.ActiveRunning ||
 		(s.Model.Wish.Link.Phase == state.WishLinking && s.Model.Wish.Link.Step == state.WishLinkPhone && state.WishLinkCooldown(s.Model.Wish.Link.SMSUntil, s.now) > 0)
 	if !needSecond && s.Model.Page == state.Home && s.Model.Overlay == state.NoOverlay && s.Model.CheckIn.Linked && !s.Model.CheckIn.NeedsRelink {
 		if f, ok := state.ForecastStamina(s.Model.CheckIn.Role, s.now); ok && !f.Full {
@@ -448,6 +467,15 @@ func (s *Shell) rescheduleTimers() {
 			sig.secondCancel = c.After(time.Second, func() {
 				sig.secondCancel = nil
 				s.now = c.Now()
+				if s.Model.PlayTime.ActiveRunning {
+					today := s.now.Local().Format("2006-01-02")
+					if s.playtime.lastTickDate != "" && s.playtime.lastTickDate != today {
+						s.Dispatch(state.Event{Kind: state.PlayTimeLoad, Now: s.now})
+					}
+					s.playtime.lastTickDate = today
+				} else {
+					s.playtime.lastTickDate = ""
+				}
 				s.markDirty(dirtyHomeDock | dirtyOverlay)
 				s.rescheduleTimers()
 			})

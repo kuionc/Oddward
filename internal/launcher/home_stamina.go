@@ -37,6 +37,10 @@ func (s *Shell) homeStaminaPillMount() {
 	sig := s.ensureSignals()
 	ui.Watch(sig.staminaOpen.Get, func(open, _ bool) {
 		s.staminaOpen = open
+		if open && s.playtimeOpen {
+			s.playtimeOpen = false
+			syncBoolSignal(sig.playtimeOpen, false)
+		}
 	})
 	toneText := s.toneText()
 	anchor := ui.ButtonBase().Key("home-stamina-toggle").Label("查看体力与活跃度").
