@@ -370,6 +370,15 @@ func replaceFileNoFlush(stage, destination string) error {
 	return windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING)
 }
 
+// isTransientFileContention reports Windows sharing/delete-pending contention
+// errors that can occur briefly when multiple workers publish or scan the same
+// content-addressed destination concurrently.
+func isTransientFileContention(err error) bool {
+	return errors.Is(err, windows.ERROR_ACCESS_DENIED) ||
+		errors.Is(err, windows.ERROR_SHARING_VIOLATION) ||
+		errors.Is(err, windows.ERROR_LOCK_VIOLATION)
+}
+
 func isDirReparse(path string) (bool, error) {
 	wp, err := windows.UTF16PtrFromString(path)
 	if err != nil {

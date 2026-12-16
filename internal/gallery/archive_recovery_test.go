@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestAutoArchiveOffDoesNotCopyAndOnDeduplicatesWithoutHardLinks(t *testing.T) {
@@ -384,5 +387,67 @@ func TestConcurrentArchiveAndBatchExportAndDeleteArchiveOnly(t *testing.T) {
 	}
 	if orig, err := os.ReadFile(srcPath); err != nil || !bytes.Equal(orig, raw) {
 		t.Fatal("DeleteArchiveCopy must NEVER modify or delete original source photo")
+	}
+}
+
+func TestPublishArchiveCopyRetriesTransientContention(t *testing.T) {
+	ctx := context.Background()
+
+	// Case 1: Concurrent MoveFileEx + verify both briefly see ACCESS_DENIED
+	// (delete-pending on Windows), then destination settles intact -> deduplicated.
+	var replaceCalls, verifyCalls int
+	dedup, err := publishArchiveCopyWith(ctx, "stage.tmp", "dest.png",
+		func(string, string) error {
+			replaceCalls++
+			return windows.ERROR_ACCESS_DENIED
+		},
+		func(context.Context, string) (bool, error) {
+			verifyCalls++
+			if verifyCalls < 3 {
+				return false, windows.ERROR_ACCESS_DENIED
+			}
+			return true, nil
+		},
+		time.Millisecond,
+	)
+	if err != nil || !dedup || replaceCalls < 2 {
+		t.Fatalf("transient contention -> dedup failed: dedup=%v err=%v replaceCalls=%d verifyCalls=%d", dedup, err, replaceCalls, verifyCalls)
+	}
+
+	// Case 2: Transient sharing violation clears and replace succeeds on retry.
+	replaceCalls, verifyCalls = 0, 0
+	dedup, err = publishArchiveCopyWith(ctx, "stage.tmp", "dest.png",
+		func(string, string) error {
+			replaceCalls++
+			if replaceCalls < 3 {
+				return windows.ERROR_SHARING_VIOLATION
+			}
+			return nil
+		},
+		func(context.Context, string) (bool, error) {
+			verifyCalls++
+			return false, nil
+		},
+		time.Millisecond,
+	)
+	if err != nil || dedup || replaceCalls != 3 {
+		t.Fatalf("transient sharing violation -> replace failed: dedup=%v err=%v replaceCalls=%d", dedup, err, replaceCalls)
+	}
+
+	// Case 3: Non-transient error fails immediately on first attempt without retrying.
+	replaceCalls = 0
+	sentinel := errors.New("disk full")
+	_, err = publishArchiveCopyWith(ctx, "stage.tmp", "dest.png",
+		func(string, string) error {
+			replaceCalls++
+			return sentinel
+		},
+		func(context.Context, string) (bool, error) {
+			return false, nil
+		},
+		time.Millisecond,
+	)
+	if !errors.Is(err, sentinel) || replaceCalls != 1 {
+		t.Fatalf("non-transient error should fail immediately: err=%v replaceCalls=%d", err, replaceCalls)
 	}
 }
