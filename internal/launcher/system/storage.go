@@ -41,23 +41,23 @@ func (s *StorageSystem) Scan(ctx context.Context) (state.StorageUsage, error) {
 
 // Clear removes regular cache files for kind, clears matching database cache
 // index rows where applicable, and returns the real freed byte count alongside
-// a fresh usage measurement.
-func (s *StorageSystem) Clear(ctx context.Context, kind state.StorageCacheKind) (int64, state.StorageUsage, error) {
+// a fresh usage measurement (hasAfter=true whenever the post-clear scan ran).
+func (s *StorageSystem) Clear(ctx context.Context, kind state.StorageCacheKind) (int64, state.StorageUsage, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return 0, state.StorageUsage{}, err
+		return 0, state.StorageUsage{}, false, err
 	}
 	if !kind.ValidTarget() {
-		return 0, state.StorageUsage{}, errors.New("storage: unsupported cache target")
+		return 0, state.StorageUsage{}, false, errors.New("storage: unsupported cache target")
 	}
 	dataRoot, settingsDir, err := s.roots()
 	if err != nil {
-		return 0, state.StorageUsage{}, err
+		return 0, state.StorageUsage{}, false, err
 	}
 	before, err := s.scanLocked(ctx)
 	if err != nil {
-		return 0, state.StorageUsage{}, err
+		return 0, state.StorageUsage{}, false, err
 	}
 	var clearErr error
 	run := func(target state.StorageCacheKind) {
@@ -77,14 +77,17 @@ func (s *StorageSystem) Clear(ctx context.Context, kind state.StorageCacheKind) 
 		run(kind)
 	}
 	after, scanErr := s.scanLocked(ctx)
-	if scanErr != nil && clearErr == nil {
-		clearErr = scanErr
+	if scanErr != nil {
+		if clearErr == nil {
+			clearErr = scanErr
+		}
+		return 0, state.StorageUsage{}, false, clearErr
 	}
 	freed := before.ClearableBytes(kind) - after.ClearableBytes(kind)
 	if freed < 0 {
 		freed = 0
 	}
-	return freed, after, clearErr
+	return freed, after, true, clearErr
 }
 
 func (s *StorageSystem) roots() (dataRoot, settingsDir string, err error) {
@@ -149,9 +152,7 @@ func (s *StorageSystem) clearOneLocked(ctx context.Context, dataRoot, settingsDi
 		if dataRoot == "" {
 			return nil
 		}
-		return removeSafeFilesInSubdir(ctx, dataRoot, []string{"cache", "gallery", "thumbnails"}, func(name string) bool {
-			return strings.HasSuffix(name, ".odgt") || (strings.HasPrefix(name, ".thumb-") && strings.HasSuffix(name, ".tmp"))
-		})
+		return removeSafeFilesInSubdir(ctx, dataRoot, []string{"cache", "gallery", "thumbnails"}, isGalleryThumbCacheFile)
 	case state.StorageCacheIcons:
 		var firstErr error
 		if dataRoot != "" {
@@ -168,7 +169,9 @@ func (s *StorageSystem) clearOneLocked(ctx context.Context, dataRoot, settingsDi
 			}
 		}
 		if s.DB != nil {
-			_, _ = s.DB.Exec(ctx, `DELETE FROM asset_cache WHERE kind = 'icon'`)
+			if _, err := s.DB.Exec(ctx, `DELETE FROM asset_cache WHERE kind = 'icon'`); err != nil && firstErr == nil {
+				firstErr = err
+			}
 		}
 		return firstErr
 	case state.StorageCacheNews:
@@ -184,7 +187,9 @@ func (s *StorageSystem) clearOneLocked(ctx context.Context, dataRoot, settingsDi
 			}
 		}
 		if s.DB != nil {
-			_, _ = s.DB.Exec(ctx, `DELETE FROM asset_cache WHERE kind IN ('news-article', 'news-image')`)
+			if _, err := s.DB.Exec(ctx, `DELETE FROM asset_cache WHERE kind IN ('news-article', 'news-image')`); err != nil && firstErr == nil {
+				firstErr = err
+			}
 		}
 		return firstErr
 	case state.StorageCacheLogs:
@@ -198,6 +203,11 @@ func (s *StorageSystem) clearOneLocked(ctx context.Context, dataRoot, settingsDi
 	default:
 		return errors.New("storage: unsupported cache kind")
 	}
+}
+
+func isGalleryThumbCacheFile(name string) bool {
+	lower := strings.ToLower(name)
+	return strings.HasSuffix(lower, ".odgt") || (strings.HasPrefix(lower, ".thumb-") && strings.HasSuffix(lower, ".tmp"))
 }
 
 func isNewsBodyCacheFile(name string) bool {
@@ -215,8 +225,12 @@ func classifyDataRootFile(usage *state.StorageUsage, rel string, size int64) {
 		usage.CacheBytes[state.StorageCacheMedia] += size
 		usage.CacheFiles[state.StorageCacheMedia]++
 	case strings.HasPrefix(lower, "cache/gallery/thumbnails/"):
-		usage.CacheBytes[state.StorageCacheGallery] += size
-		usage.CacheFiles[state.StorageCacheGallery]++
+		if isGalleryThumbCacheFile(filepath.Base(lower)) {
+			usage.CacheBytes[state.StorageCacheGallery] += size
+			usage.CacheFiles[state.StorageCacheGallery]++
+		} else {
+			usage.OtherBytes += size
+		}
 	case strings.HasPrefix(lower, "cache/gamemedia/"),
 		strings.HasPrefix(lower, "cache/wish-thumbs/"),
 		strings.HasPrefix(lower, "bwiki/icons/"):

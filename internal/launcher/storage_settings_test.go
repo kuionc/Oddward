@@ -4,6 +4,7 @@ package launcher
 
 import (
 	"context"
+	"errors"
 	"image/color"
 	"sync"
 	"testing"
@@ -14,11 +15,12 @@ import (
 )
 
 type fakeStorageBackend struct {
-	mu     sync.Mutex
-	usage  state.StorageUsage
-	scans  int
-	clears []state.StorageCacheKind
-	err    error
+	mu           sync.Mutex
+	usage        state.StorageUsage
+	scans        int
+	clears       []state.StorageCacheKind
+	err          error
+	partialAfter bool
 }
 
 func (f *fakeStorageBackend) Scan(_ context.Context) (state.StorageUsage, error) {
@@ -28,12 +30,17 @@ func (f *fakeStorageBackend) Scan(_ context.Context) (state.StorageUsage, error)
 	return f.usage, f.err
 }
 
-func (f *fakeStorageBackend) Clear(_ context.Context, kind state.StorageCacheKind) (int64, state.StorageUsage, error) {
+func (f *fakeStorageBackend) Clear(_ context.Context, kind state.StorageCacheKind) (int64, state.StorageUsage, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.clears = append(f.clears, kind)
 	if f.err != nil {
-		return 0, f.usage, f.err
+		if f.partialAfter && kind.Valid() {
+			freed := f.usage.CacheBytes[kind] / 2
+			f.usage.CacheBytes[kind] -= freed
+			return freed, f.usage, true, f.err
+		}
+		return 0, state.StorageUsage{}, false, f.err
 	}
 	freed := f.usage.ClearableBytes(kind)
 	if kind == state.StorageCacheAll {
@@ -43,7 +50,7 @@ func (f *fakeStorageBackend) Clear(_ context.Context, kind state.StorageCacheKin
 		f.usage.CacheBytes[kind] = 0
 		f.usage.CacheFiles[kind] = 0
 	}
-	return freed, f.usage, nil
+	return freed, f.usage, true, nil
 }
 
 func (f *fakeStorageBackend) snapshot() (scans int, clears []state.StorageCacheKind) {
@@ -148,6 +155,19 @@ func TestSettingsFilesScansUsageAndClearsCaches(t *testing.T) {
 		t.Fatalf("clear-all button should be disabled once caches are empty: ok=%v btn=%+v", ok, btn)
 	}
 
+	// Clicking 刷新 clears the previous "已释放" notice and re-scans.
+	if err := tt.Click("刷新"); err != nil {
+		t.Fatalf("could not click refresh button: %v", err)
+	}
+	waitCheckIn(t, tt, func() bool {
+		scans, _ := fake.snapshot()
+		return scans == 2 && s.Model.Storage.Phase == state.StorageReady
+	})
+	tt.Frame()
+	if s.Model.Storage.ClearedOnce || tt.HasText("已释放") {
+		t.Fatal("clicking refresh did not clear previous freed-space notice")
+	}
+
 	// Scroll to the folder locations card and open the logs folder.
 	tt.Scroll(ui.Point{X: 760, Y: 400}, 0, 480)
 	tt.Frame()
@@ -164,8 +184,56 @@ func TestSettingsFilesScansUsageAndClearsCaches(t *testing.T) {
 	for _, prefs := range []ui.Preferences{{HighContrast: true}, {ReduceTransparency: true}} {
 		tt.SetPreferences(prefs)
 		tt.Frame()
-		if _, ok := tt.AccessByRole(ui.RoleButton, "重新统计"); !ok {
+		if _, ok := tt.AccessByRole(ui.RoleButton, "刷新"); !ok {
 			t.Fatalf("prefs %+v: refresh storage button unreachable", prefs)
 		}
+	}
+}
+
+func TestSettingsFilesPartialClearFailureUpdatesDisplayedUsage(t *testing.T) {
+	m := normalFixture(state.ManagedReady)
+	m.ReducedMotion = true
+	s := NewShell(m)
+	defer s.Dispose()
+	fake := &fakeStorageBackend{
+		usage: state.StorageUsage{
+			CoreBytes:  10 << 20,
+			CacheBytes: [state.StorageCacheKinds]int64{40 << 20, 0, 0, 0, 0},
+			CacheFiles: [state.StorageCacheKinds]int{2, 0, 0, 0, 0},
+		},
+		err:          errors.New("file in use"),
+		partialAfter: true,
+	}
+	// Initial scan succeeds, then partial clear fails while returning updated usage.
+	fake.err = nil
+	s.StorageBackend = fake
+
+	tt := ui.NewTester(s.View, 1280, 720)
+	if err := tt.Click("启动器设置"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("文件"); err != nil {
+		t.Fatal(err)
+	}
+	waitCheckIn(t, tt, func() bool {
+		return s.Model.Storage.Loaded && s.Model.Storage.Phase == state.StorageReady
+	})
+	tt.Frame()
+
+	fake.mu.Lock()
+	fake.err = errors.New("file in use")
+	fake.mu.Unlock()
+	if err := tt.Click("清理背景媒体缓存"); err != nil {
+		t.Fatal(err)
+	}
+	waitCheckIn(t, tt, func() bool {
+		return s.Model.Storage.Phase == state.StorageFailed
+	})
+	tt.Frame()
+	if got := s.Model.Storage.Usage.CacheBytes[state.StorageCacheMedia]; got != 20<<20 {
+		t.Fatalf("partial clear failure kept stale usage: got %d, want %d", got, 20<<20)
+	}
+	if !tt.HasText("30.0 MB") {
+		t.Fatalf("UI did not update total size to fresh post-clear measurement (30.0 MB)")
 	}
 }

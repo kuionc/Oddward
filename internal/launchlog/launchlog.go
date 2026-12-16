@@ -97,7 +97,12 @@ func Open(opts Options) (*Writer, error) {
 		mirror:        opts.Mirror,
 		now:           nowFn,
 	}
-	w.pruneLocked(0)
+	if unlock, lerr := lockDir(dir); lerr == nil {
+		w.pruneLocked(0)
+		unlock()
+	} else {
+		w.pruneLocked(0)
+	}
 	return w, nil
 }
 
@@ -126,13 +131,19 @@ func (w *Writer) Write(p []byte) (int, error) {
 	}
 	day := w.now().In(time.Local).Format("2006-01-02")
 	if w.file != nil && w.day != day {
-		w.closeFileLocked()
+		_ = w.closeFileLocked()
 	}
-	if w.file != nil && w.size > 0 && w.size+int64(len(clean)) > w.maxFileBytes {
-		w.rotateActiveLocked()
+	var fallbackTarget string
+	if w.file != nil {
+		if fi, serr := w.file.Stat(); serr == nil {
+			w.size = fi.Size()
+		}
+		if w.size > 0 && w.size+int64(len(clean)) > w.maxFileBytes {
+			fallbackTarget = w.rotateActiveLocked(day)
+		}
 	}
 	if w.file == nil {
-		if err := w.openDayLocked(day, int64(len(clean))); err != nil {
+		if err := w.openDayLocked(day, fallbackTarget, int64(len(clean))); err != nil {
 			return len(p), err
 		}
 	}
@@ -155,12 +166,15 @@ func (w *Writer) Clear(ctx context.Context) error {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.closeFileLocked()
+	_ = w.closeFileLocked()
 	if err := verifyExistingSafeDir(w.dir); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err
+	}
+	if unlock, lerr := lockDir(w.dir); lerr == nil {
+		defer unlock()
 	}
 	entries, err := os.ReadDir(w.dir)
 	if err != nil {
@@ -215,53 +229,97 @@ func (w *Writer) closeFileLocked() error {
 	return err
 }
 
-func (w *Writer) openDayLocked(day string, incoming int64) error {
+func (w *Writer) openDayLocked(day, explicitTarget string, incoming int64) error {
 	if err := ensureSafeDir(w.dir); err != nil {
 		return err
 	}
-	target := filepath.Join(w.dir, filePrefix+day+fileSuffix)
-	if fi, err := os.Lstat(target); err == nil {
-		if isReparse(fi) || !fi.Mode().IsRegular() {
-			return errors.New("launchlog: refusing non-regular log target")
-		}
-		if fi.Size() > 0 && fi.Size()+incoming > w.maxFileBytes {
-			w.day = day
-			w.path = target
-			w.rotateActiveLocked()
+	if unlock, lerr := lockDir(w.dir); lerr == nil {
+		defer unlock()
+	}
+	target := explicitTarget
+	if target == "" {
+		target = filepath.Join(w.dir, filePrefix+day+fileSuffix)
+		if fi, err := os.Lstat(target); err == nil {
+			if isReparse(fi) || !fi.Mode().IsRegular() {
+				return errors.New("launchlog: refusing non-regular log target")
+			}
+			if fi.Size() > 0 && fi.Size()+incoming > w.maxFileBytes {
+				rotated, fallback := w.rotatePathUnlocked(day, target)
+				if !rotated && fallback != "" {
+					target = fallback
+				}
+			}
 		}
 	}
-	f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, size, err := openAppendNoFollow(target)
 	if err != nil {
 		return err
-	}
-	fi, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return err
-	}
-	if !fi.Mode().IsRegular() {
-		_ = f.Close()
-		return errors.New("launchlog: opened non-regular log file")
 	}
 	w.file = f
 	w.path = target
 	w.day = day
-	w.size = fi.Size()
+	w.size = size
 	w.pruneLocked(incoming)
 	return nil
 }
 
-func (w *Writer) rotateActiveLocked() {
-	day := w.day
+func (w *Writer) rotateActiveLocked(day string) (fallbackTarget string) {
+	oldDay := w.day
 	oldPath := w.path
 	_ = w.closeFileLocked()
-	if day == "" || oldPath == "" {
-		return
+	if oldDay == "" || oldPath == "" {
+		return ""
 	}
-	nextIdx := nextRotationIndex(w.dir, day)
-	rotated := filepath.Join(w.dir, fmt.Sprintf("%s%s.%03d%s", filePrefix, day, nextIdx, fileSuffix))
-	_ = os.Rename(oldPath, rotated)
+	if unlock, lerr := lockDir(w.dir); lerr == nil {
+		defer unlock()
+	}
+	basePath := filepath.Join(w.dir, filePrefix+day+fileSuffix)
+	rotated, fallback := w.rotatePathUnlocked(oldDay, oldPath)
 	w.pruneLocked(0)
+	if rotated {
+		// If we rotated an already-indexed fallback file, return to the base
+		// file only if the base file itself is not already oversized.
+		if !strings.EqualFold(filepath.Clean(oldPath), filepath.Clean(basePath)) {
+			if fi, err := os.Lstat(basePath); err == nil && fi.Size() >= w.maxFileBytes {
+				return w.nextFreeIndexedPath(day)
+			}
+		}
+		return ""
+	}
+	return fallback
+}
+
+// rotatePathUnlocked moves oldPath to the next unused indexed filename without
+// overwriting files rotated by another launcher process. If rename fails (for
+// example because an external handle blocks renaming), it returns rotated=false
+// and a fresh unused indexed filename so writes still respect maxFileBytes.
+func (w *Writer) rotatePathUnlocked(day, oldPath string) (rotated bool, fallbackTarget string) {
+	idx := nextRotationIndex(w.dir, day)
+	for step := 0; step < 64; step++ {
+		candidate := filepath.Join(w.dir, fmt.Sprintf("%s%s.%03d%s", filePrefix, day, idx+step, fileSuffix))
+		exists, err := renameNoOverwrite(oldPath, candidate)
+		if exists {
+			continue
+		}
+		if err == nil {
+			return true, ""
+		}
+		// Rename failed; switch to a fresh indexed filename instead of
+		// continuing to append past maxFileBytes onto oldPath.
+		return false, w.nextFreeIndexedPath(day)
+	}
+	return false, w.nextFreeIndexedPath(day)
+}
+
+func (w *Writer) nextFreeIndexedPath(day string) string {
+	idx := nextRotationIndex(w.dir, day)
+	for step := 0; step < 128; step++ {
+		candidate := filepath.Join(w.dir, fmt.Sprintf("%s%s.%03d%s", filePrefix, day, idx+step, fileSuffix))
+		if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
+			return candidate
+		}
+	}
+	return filepath.Join(w.dir, fmt.Sprintf("%s%s.%03d%s", filePrefix, day, idx+128, fileSuffix))
 }
 
 func nextRotationIndex(dir, day string) int {
@@ -388,8 +446,10 @@ func ensureSafeDir(dir string) error {
 }
 
 var (
-	urlQueryPattern = regexp.MustCompile(`(https?://[^\s?#]+)\?[^\s"'\x60<>]*`)
-	secretKVPattern = regexp.MustCompile(`(?i)\b(access_?token|refresh_?token|authorization|password|passwd|secret|cellphone|phone|captcha|sms_?code|verify_?code|cookie|token)("\s*:\s*"|\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?([^\s,;}"']+)`)
+	urlQueryPattern     = regexp.MustCompile(`(https?://[^\s?#]+)\?[^\s"'\x60<>]*`)
+	cookieHeaderPattern = regexp.MustCompile(`(?i)\b((?:set-)?cookie\s*:\s*)[^\r\n]+`)
+	secretQuotedPattern = regexp.MustCompile(`(?i)\b(access_?token|refresh_?token|cookie_?token|auth_?token|stoken|ltoken|ltuid|authorization|password|passwd|secret|cellphone|phone|captcha|sms_?code|verify_?code|session_?id|api_?key|cookie|token)("?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*')`)
+	secretKVPattern     = regexp.MustCompile(`(?i)\b(access_?token|refresh_?token|cookie_?token|auth_?token|stoken|ltoken|ltuid|authorization|password|passwd|secret|cellphone|phone|captcha|sms_?code|verify_?code|session_?id|api_?key|cookie|token)(\s*[:=]\s*)(?:(?:Bearer|Basic)\s+)?([^\s,;}"']+)`)
 )
 
 func sanitizeLogBytes(p []byte) []byte {
@@ -415,6 +475,8 @@ func sanitizeLogBytes(p []byte) []byte {
 	}
 	s := b.String()
 	s = urlQueryPattern.ReplaceAllString(s, "$1?<redacted>")
+	s = cookieHeaderPattern.ReplaceAllString(s, "$1<redacted>")
+	s = secretQuotedPattern.ReplaceAllString(s, `$1$2"<redacted>"`)
 	s = secretKVPattern.ReplaceAllString(s, "$1$2<redacted>")
 	if truncated {
 		s = strings.TrimRight(s, "\n") + " ...<truncated>\n"

@@ -108,6 +108,7 @@ type StoragePayload struct {
 	Kind       StorageCacheKind
 	Usage      StorageUsage
 	FreedBytes int64
+	HasUsage   bool
 }
 
 func reduceStorage(m Model, e Event) (Model, []Effect, bool) {
@@ -122,6 +123,8 @@ func reduceStorage(m Model, e Event) (Model, []Effect, bool) {
 		}
 		s.Token++
 		s.Phase = StorageScanning
+		s.ClearedOnce = false
+		s.LastCleared = 0
 		s.Error = ""
 		return m, []Effect{{Kind: EffectStorageScan, Token: s.Token}}, true
 	case StorageScanned:
@@ -172,6 +175,10 @@ func reduceStorage(m Model, e Event) (Model, []Effect, bool) {
 			return m, nil, true
 		}
 		s.Phase = StorageFailed
+		if e.Storage.HasUsage {
+			s.Loaded = true
+			s.Usage = e.Storage.Usage
+		}
 		s.Error = e.Message
 		return m, nil, true
 	}

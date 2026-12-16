@@ -206,7 +206,7 @@ func (s *Shell) filesSection() {
 		}
 		if s.LogsDir != "" {
 			hairlineRule()
-			folderRow("logs-folder", "\uE7C3", "运行日志", "启动器本地诊断日志（自动轮转，不含账号凭据）。", s.LogsDir)
+			folderRow("logs-folder", "\uE7C3", "运行日志", "启动器本地诊断日志（自动轮转并脱敏常见凭据与链接参数）。", s.LogsDir)
 		}
 		hairlineRule()
 		folderRow("game-folder", "\uE7FC", "游戏安装", detail, game)
@@ -248,7 +248,7 @@ func (s *Shell) storageOverviewCard() {
 		{state.StorageCacheGallery, "gallery", "相册缩略图缓存", "海特洛相册解码缩略图，不影响原图与归档副本。", galleryColor},
 		{state.StorageCacheIcons, "icons", "角色与物品图标缓存", "抽卡分析与游戏数据页缓存的头像、图标与缩略图。", iconsColor},
 		{state.StorageCacheNews, "news", "公告与更新缓存", "官方公告封面、正文与更新说明封面缓存。", newsColor},
-		{state.StorageCacheLogs, "logs", "运行日志", "启动器本地诊断日志（自动轮转，不含账号凭据）。", logsColor},
+		{state.StorageCacheLogs, "logs", "运行日志", "启动器本地诊断日志（自动轮转并脱敏常见凭据与链接参数）。", logsColor},
 	}
 
 	s.auraCard("storage-card", tone).Style(style.Padding(20, 24), style.Gap(14)).Label("存储占用与缓存").Children(func() {
@@ -271,8 +271,8 @@ func (s *Shell) storageOverviewCard() {
 				ui.Text(sub).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true), style.Shrink(1)).Tooltip(sub)
 			})
 			ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
-				s.quietButton("storage-rescan", "重新统计", busy || !hasBackend).
-					Style(style.Height(32), style.Radius(16), style.Padding(0, 13)).
+				s.quietButton("storage-rescan", "刷新", busy || !hasBackend).
+					Style(style.Height(32), style.Radius(16), style.Padding(0, 14)).
 					OnClick(func() {
 						s.Dispatch(state.Event{Kind: state.StorageScanRequested})
 					})

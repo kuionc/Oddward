@@ -37,7 +37,7 @@ cmd/launcher
 | `internal/gameres` | 游戏资源元数据解析、补丁图和 baseTag 下载计划 |
 | `internal/process` | PID＋创建时间的进程身份及退出观察 |
 | `internal/database` | SQLite 连接、事务、迁移、备份与旧数据镜像 |
-| `internal/launchlog` | 启动器本地诊断日志：按日与体积轮转、保留上限裁剪、URL 查询串与凭据字段脱敏、支持进程内安全清空 |
+| `internal/launchlog` | 启动器本地诊断日志：跨进程目录锁与无覆盖按日/体积轮转、Windows `FILE_FLAG_OPEN_REPARSE_POINT` 句柄打开、URL 查询串/Cookie 头/带引号与常见凭据字段脱敏、支持进程内安全清空 |
 | `internal/launchsettings`、`netcfg` | 非秘密设置（`launch_settings` 表与 JSON 镜像）、代理及 GitHub 文件镜像 |
 | `internal/news` | 官方公告、国服主页标语和版本名的读取与解析 |
 | `internal/brandingcache` | 已验证国服 Logo、标语图片与元数据的独立缓存 |

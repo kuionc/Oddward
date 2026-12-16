@@ -46,7 +46,7 @@ func (s *Shell) beginStorageClear(token uint64, kind state.StorageCacheKind) {
 	}
 	backend, ctx, wake := s.StorageBackend, s.ctx, s.wake
 	go func() {
-		freed, after, err := backend.Clear(ctx, kind)
+		freed, after, hasAfter, err := backend.Clear(ctx, kind)
 		if ctx.Err() != nil {
 			return
 		}
@@ -57,10 +57,21 @@ func (s *Shell) beginStorageClear(token uint64, kind state.StorageCacheKind) {
 				Kind:       kind,
 				Usage:      after,
 				FreedBytes: freed,
+				HasUsage:   hasAfter,
 			},
 		}
 		if err != nil {
-			ev = state.Event{Kind: state.StorageClearFailed, Token: token, Message: state.BriefError(err)}
+			ev = state.Event{
+				Kind:    state.StorageClearFailed,
+				Token:   token,
+				Message: state.BriefError(err),
+				Storage: state.StoragePayload{
+					Kind:       kind,
+					Usage:      after,
+					FreedBytes: freed,
+					HasUsage:   hasAfter,
+				},
+			}
 		}
 		s.postStorage(ctx, wake, ev)
 	}()
@@ -83,7 +94,7 @@ func (s *Shell) syncStorage() {
 	for s.storageOut != nil {
 		select {
 		case ev := <-s.storageOut:
-			if ev.Kind == state.StorageCleared &&
+			if (ev.Kind == state.StorageCleared || (ev.Kind == state.StorageClearFailed && ev.Storage.FreedBytes > 0)) &&
 				(ev.Storage.Kind == state.StorageCacheIcons || ev.Storage.Kind == state.StorageCacheAll) {
 				s.clearWishIconMemoryCache()
 			}

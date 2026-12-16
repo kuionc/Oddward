@@ -12,5 +12,5 @@ import (
 // explicitly allowlisted cache directories off the UI thread.
 type StorageBackend interface {
 	Scan(ctx context.Context) (state.StorageUsage, error)
-	Clear(ctx context.Context, kind state.StorageCacheKind) (freed int64, after state.StorageUsage, err error)
+	Clear(ctx context.Context, kind state.StorageCacheKind) (freed int64, after state.StorageUsage, hasAfter bool, err error)
 }

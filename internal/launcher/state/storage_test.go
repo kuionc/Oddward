@@ -68,6 +68,12 @@ func TestStorageScanAndClearLifecycle(t *testing.T) {
 		t.Fatalf("after clear = %+v", next.Storage)
 	}
 
+	// Refreshing after a clear resets the stale "已释放" notice.
+	refresh, refreshFx := Reduce(next, Event{Kind: StorageScanRequested})
+	if refresh.Storage.ClearedOnce || refresh.Storage.LastCleared != 0 || len(refreshFx) != 1 {
+		t.Fatalf("refresh must reset ClearedOnce/LastCleared: %+v fx=%+v", refresh.Storage, refreshFx)
+	}
+
 	// Clearing logs independently emits EffectStorageClear for StorageCacheLogs.
 	logsClear, logsFx := Reduce(next, Event{Kind: StorageClearRequested, Storage: StoragePayload{Kind: StorageCacheLogs}})
 	if logsClear.Storage.Phase != StorageClearing || logsClear.Storage.ClearingKind != StorageCacheLogs || len(logsFx) != 1 || logsFx[0].Kind != EffectStorageClear || logsFx[0].StorageKind != StorageCacheLogs {
@@ -91,7 +97,16 @@ func TestStorageFailurePreservesLastMeasuredUsage(t *testing.T) {
 	m, fx = Reduce(m, Event{Kind: StorageClearRequested, Storage: StoragePayload{Kind: StorageCacheAll}})
 	m, _ = Reduce(m, Event{Kind: StorageClearFailed, Token: fx[0].Token, Message: "部分文件正在使用"})
 	if m.Storage.Phase != StorageFailed || !m.Storage.Loaded || m.Storage.Usage != usage || m.Storage.Error != "部分文件正在使用" {
-		t.Fatalf("failed clear should preserve last usage and show error: %+v", m.Storage)
+		t.Fatalf("failed clear without fresh usage should preserve last usage: %+v", m.Storage)
+	}
+
+	// When a partial clear fails AFTER re-measuring disk usage (HasUsage=true),
+	// the UI must immediately reflect the fresh post-clear bytes.
+	partialUsage := StorageUsage{CoreBytes: 1024, CacheBytes: [StorageCacheKinds]int64{512, 0, 0, 0, 0}}
+	m, fx = Reduce(m, Event{Kind: StorageClearRequested, Storage: StoragePayload{Kind: StorageCacheAll}})
+	m, _ = Reduce(m, Event{Kind: StorageClearFailed, Token: fx[0].Token, Message: "仍有文件占用", Storage: StoragePayload{Usage: partialUsage, HasUsage: true}})
+	if m.Storage.Phase != StorageFailed || !m.Storage.Loaded || m.Storage.Usage != partialUsage || m.Storage.Error != "仍有文件占用" {
+		t.Fatalf("partial failed clear should update displayed usage: %+v", m.Storage)
 	}
 }
 

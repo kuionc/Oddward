@@ -64,6 +64,7 @@ func TestStorageSystemScanAndSelectiveClearProtectsCoreData(t *testing.T) {
 	writeSizedFile(t, filepath.Join(dataRoot, "cache", "launcher-media", "bg.mp4"), 5000)
 	writeSizedFile(t, filepath.Join(dataRoot, "cache", "launcher-media", "poster"), 2000)
 	writeSizedFile(t, filepath.Join(dataRoot, "cache", "gallery", "thumbnails", "ab", "deadbeef-384-v1.odgt"), 3000)
+	writeSizedFile(t, filepath.Join(dataRoot, "cache", "gallery", "thumbnails", "stray.txt"), 120)
 	writeSizedFile(t, filepath.Join(dataRoot, "cache", "gamemedia", "avatar-1001.png"), 1200)
 	writeSizedFile(t, filepath.Join(settingsDir, "cache", "wish-thumbs", "abc.odwi"), 800)
 	writeSizedFile(t, filepath.Join(dataRoot, "bwiki", "icons", "fork_a.img"), 400)
@@ -108,17 +109,17 @@ func TestStorageSystemScanAndSelectiveClearProtectsCoreData(t *testing.T) {
 	if usage.CacheBytes[state.StorageCacheLogs] != 650 || usage.CacheFiles[state.StorageCacheLogs] != 1 {
 		t.Fatalf("logs cache = %d (%d files), want 650 (1)", usage.CacheBytes[state.StorageCacheLogs], usage.CacheFiles[state.StorageCacheLogs])
 	}
-	if usage.OtherBytes != 1250 {
-		t.Fatalf("other bytes = %d, want 1250", usage.OtherBytes)
+	if usage.OtherBytes != 1370 {
+		t.Fatalf("other bytes = %d, want 1370", usage.OtherBytes)
 	}
 	if usage.CoreBytes < 4400 {
 		t.Fatalf("core bytes = %d, want >= 4400 (including oddward.db)", usage.CoreBytes)
 	}
 
 	// Clear only icons first; other caches and protected data must stay untouched.
-	freed, after, err := sys.Clear(ctx, state.StorageCacheIcons)
-	if err != nil {
-		t.Fatal(err)
+	freed, after, hasAfter, err := sys.Clear(ctx, state.StorageCacheIcons)
+	if err != nil || !hasAfter {
+		t.Fatalf("icons clear err=%v hasAfter=%v", err, hasAfter)
 	}
 	if freed != 2400 || after.CacheBytes[state.StorageCacheIcons] != 0 || after.CacheBytes[state.StorageCacheMedia] != 7000 {
 		t.Fatalf("after icons clear: freed=%d after=%+v", freed, after)
@@ -129,9 +130,9 @@ func TestStorageSystemScanAndSelectiveClearProtectsCoreData(t *testing.T) {
 	}
 
 	// Clear all remaining caches.
-	freedAll, afterAll, err := sys.Clear(ctx, state.StorageCacheAll)
-	if err != nil {
-		t.Fatal(err)
+	freedAll, afterAll, hasAfterAll, err := sys.Clear(ctx, state.StorageCacheAll)
+	if err != nil || !hasAfterAll {
+		t.Fatalf("all clear err=%v hasAfter=%v", err, hasAfterAll)
 	}
 	if !galleryCleared {
 		t.Fatal("ClearGalleryThumbs hook was not invoked")
@@ -160,6 +161,9 @@ func TestStorageSystemScanAndSelectiveClearProtectsCoreData(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(dataRoot, "logs", "note.txt")); err != nil || fi.Size() != 150 {
 		t.Fatalf("non-log file inside logs/ damaged: fi=%v err=%v", fi, err)
 	}
+	if fi, err := os.Stat(filepath.Join(dataRoot, "cache", "gallery", "thumbnails", "stray.txt")); err != nil || fi.Size() != 120 {
+		t.Fatalf("non-thumb file inside gallery thumbnails damaged: fi=%v err=%v", fi, err)
+	}
 }
 
 func TestStorageSystemClearsLogsWithoutHook(t *testing.T) {
@@ -167,9 +171,9 @@ func TestStorageSystemClearsLogsWithoutHook(t *testing.T) {
 	writeSizedFile(t, filepath.Join(root, "logs", "oddward-2026-12-16.log"), 400)
 	writeSizedFile(t, filepath.Join(root, "logs", "keep.txt"), 100)
 	sys := &StorageSystem{DataRoot: root, SettingsDir: root}
-	freed, after, err := sys.Clear(context.Background(), state.StorageCacheLogs)
-	if err != nil {
-		t.Fatal(err)
+	freed, after, hasAfter, err := sys.Clear(context.Background(), state.StorageCacheLogs)
+	if err != nil || !hasAfter {
+		t.Fatalf("logs clear err=%v hasAfter=%v", err, hasAfter)
 	}
 	if freed != 400 || after.CacheBytes[state.StorageCacheLogs] != 0 || after.OtherBytes != 100 {
 		t.Fatalf("logs fallback clear: freed=%d after=%+v", freed, after)
