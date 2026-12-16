@@ -122,6 +122,9 @@ type Shell struct {
 	WriteClipboardImage   func([]byte) error
 	RevealFile            func(string)
 	gallery               galleryRuntime
+	PlayTimeBackend       PlayTimeBackend
+	PickPlayTimeExport    func(context.Context, string, state.PlayTimeExportFormat) (string, error)
+	playtime              playtimeRuntime
 	FixedWindow           bool
 	ManagedBackend        ManagedBackend
 	ManagedStore          ManagedStore
@@ -153,6 +156,8 @@ type Shell struct {
 	RoleAvatar *ui.Bitmap
 	// staminaOpen keeps the home daily-note popover open across frames.
 	staminaOpen bool
+	// playtimeOpen keeps the home playtime popover open across frames.
+	playtimeOpen bool
 	// newsCollapsed lets the user collapse the home broadcast deck into a
 	// compact ticker pill to maximize unobstructed wallpaper.
 	newsCollapsed bool
@@ -313,6 +318,7 @@ func NewShell(m state.Model) *Shell {
 	s.CityStaminaIcon = decodeBundledIcon(cityStaminaIconData)
 	s.NetworkForm = networkForm(m.Network)
 	s.initGallery()
+	s.initPlayTime()
 	if state.Active(m.Flow) {
 		s.apply([]state.Effect{{Kind: state.Simulate, Flow: m.Flow, Token: m.Token}})
 	}
@@ -354,7 +360,7 @@ func (s *Shell) Dispatch(e state.Event) {
 
 func (s *Shell) apply(fx []state.Effect) {
 	for _, f := range fx {
-		if s.applyDownloadEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) || s.applyStorageEffect(f) {
+		if s.applyDownloadEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) || s.applyStorageEffect(f) || s.applyPlayTimeEffect(f) {
 			continue
 		}
 		switch f.Kind {
@@ -790,6 +796,7 @@ func (s *Shell) tick(c *ui.Context) {
 	s.syncCheckIn()
 	s.syncGallery()
 	s.syncStorage()
+	s.syncPlayTime()
 	s.rescheduleTimers()
 }
 

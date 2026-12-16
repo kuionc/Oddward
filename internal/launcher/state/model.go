@@ -199,6 +199,8 @@ type Event struct {
 	Gallery GalleryPayload
 	// Storage carries disk-usage scan and cache-clear responses.
 	Storage StoragePayload
+	// PlayTime carries scalar fields for playtime events without making Model uncomparable.
+	PlayTime PlayTimePayload
 	// UpdatePublished and UpdateNotesVersions carry release-note metadata.
 	UpdatePublished     string
 	UpdateNotesVersions int
@@ -257,6 +259,8 @@ type Effect struct {
 	Gallery GalleryEffectData
 	// StorageKind selects which cache bucket EffectStorageClear removes.
 	StorageKind StorageCacheKind
+	// PlayTime carries parameters for playtime effects.
+	PlayTime PlayTimeEffectData
 	// UpdateNotes carries query parameters for FetchUpdateNotes.
 	UpdateNotes UpdateNotesEffect
 }
@@ -309,6 +313,7 @@ type Model struct {
 	CheckIn             CheckInState
 	Gallery             GalleryState
 	Storage             StorageState
+	PlayTime            PlayTimeState
 	DemoPaused          bool
 	NewsTab             uint8
 	NewsIndex           uint8
@@ -436,6 +441,9 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 		return next, effects
 	}
 	if next, effects, handled := reduceStorage(m, e); handled {
+		return next, effects
+	}
+	if next, effects, handled := reducePlayTime(m, e); handled {
 		return next, effects
 	}
 	start := func(flow Flow, reset bool) (Model, []Effect) {

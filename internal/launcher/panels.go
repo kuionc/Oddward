@@ -31,6 +31,10 @@ func (s *Shell) overlayMount() {
 			s.updateDialogMount()
 			return
 		}
+		if ov == state.OverlayPlayTime {
+			s.playTimeDialogMount()
+			return
+		}
 		s.overlaySheet(ov)
 	})
 }

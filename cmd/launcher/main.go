@@ -139,6 +139,12 @@ func main() {
 	} else {
 		defer galleryBackend.Close()
 	}
+	playTimeBackend, err := system.NewPlayTimeBackend(context.Background(), db)
+	if err != nil {
+		log.Printf("playtime backend unavailable: %v", err)
+	} else {
+		defer playTimeBackend.Close()
+	}
 	// The production backends are built before the window exists: adopting the
 	// records of an older build has to finish before the interface can read or
 	// write any of them.
@@ -168,6 +174,9 @@ func main() {
 		s.WishBackend, s.WishLocation = wishArchives, time.Local
 		if galleryBackend != nil {
 			s.GalleryBackend = galleryBackend
+		}
+		if playTimeBackend != nil {
+			s.PlayTimeBackend = playTimeBackend
 		}
 		s.OpenGalleryVideo = video.Open
 		s.GameDownloads = downloads
@@ -240,6 +249,7 @@ func main() {
 		webUIExe, webUIArgs := resolveWebUI(executable)
 		s.ManagedBackend = system.NativeManagedBackend{
 			Downloads:       downloads,
+			PlayTime:        playTimeBackend,
 			LoginUI:         loginUIExe,
 			LoginUIArgs:     loginUIArgs,
 			WebUI:           webUIExe,
@@ -394,6 +404,32 @@ func main() {
 			}
 			if path != "" && !strings.EqualFold(filepath.Ext(path), ".json") {
 				path += ".json"
+			}
+			return path, nil
+		}
+		s.PickPlayTimeExport = func(ctx context.Context, suggested string, format state.PlayTimeExportFormat) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			title, ext, filterName := "导出游戏时长记录（JSON）", ".json", "JSON"
+			filterExt := "json"
+			if format == state.PlayTimeExportCSV {
+				title, ext, filterName, filterExt = "导出游戏时长记录（CSV）", ".csv", "CSV", "csv"
+			}
+			path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+				Parent:      w,
+				Title:       title,
+				DefaultPath: suggested,
+				Filters:     []mygo.FileFilter{{Name: filterName, Extensions: []string{filterExt}}},
+			})
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return "", ctxErr
+			}
+			if err != nil {
+				return "", err
+			}
+			if path != "" && !strings.EqualFold(filepath.Ext(path), ext) {
+				path += ext
 			}
 			return path, nil
 		}

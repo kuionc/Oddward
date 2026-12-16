@@ -261,7 +261,18 @@ const (
 	galleryCanvasUnitH          float32 = 126
 	galleryCanvasZoomMin        float32 = 0.45
 	galleryCanvasZoomMax        float32 = 1.85
-	monoFont                            = "Bahnschrift"
+	// PlayTime pill, popover and statistics dialog layout constants.
+	homePlayTimeWidth         float32 = 344
+	homePlayTimeHeight        float32 = 304
+	homePlayTimeInset         float32 = 16
+	homePlayTimePillHeight    float32 = 36
+	homePlayTimeChartH        float32 = 46
+	playTimeDialogWidth       float32 = 960
+	playTimeDialogHeight      float32 = 638
+	playTimeDialogRadius      float32 = 24
+	playTimeBarPlotHeight     float32 = 86
+	playTimeHeatmapGridHeight float32 = 105
+	monoFont                          = "Bahnschrift"
 )
 
 // The first-screen prefetch estimate is kept out of the layout block above so

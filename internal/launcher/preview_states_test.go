@@ -671,6 +671,79 @@ func TestRenderMockStateFrames(t *testing.T) {
 				}
 			}
 		}},
+		{"47-playtime-home-popover", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.Model.NormalMode = true
+			s.Model.Managed.Phase = state.ManagedReady
+			s.Model.Managed.Root = `D:\Games\NTE`
+			s.Model.CheckIn = previewCheckIn()
+			s.Model.HomeAccounts.Count = 1
+			s.Model.HomeAccounts.Current = "preview-acc"
+			s.Model.HomeAccounts.Accounts[0] = state.SavedAccount{ID: "preview-acc", Label: "138****8888"}
+			now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.Local)
+			s.now = now
+			s.SetPlayTimeSnapshot(samplePlayTimeSnapshot(now, false))
+			tt.Advance(20 * time.Millisecond)
+			_ = tt.Click("查看游戏时长")
+			tt.Advance(200 * time.Millisecond)
+		}},
+		{"48-playtime-home-running", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.Model.NormalMode = true
+			s.Model.Managed.Phase = state.ManagedRunning
+			s.Model.Managed.Root = `D:\Games\NTE`
+			s.Model.CheckIn = previewCheckIn()
+			now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.Local)
+			s.now = now
+			s.SetPlayTimeSnapshot(samplePlayTimeSnapshot(now, true))
+			tt.Advance(20 * time.Millisecond)
+		}},
+		{"49-playtime-dialog-overview-heatmap", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.Model.NormalMode = true
+			s.Model.Managed.Phase = state.ManagedReady
+			s.Model.Managed.Root = `D:\Games\NTE`
+			now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.Local)
+			s.now = now
+			s.SetPlayTimeSnapshot(samplePlayTimeSnapshot(now, true))
+			s.Model.Overlay = state.OverlayPlayTime
+			s.Model.PlayTime.SelectedYear = 2026
+			s.Model.PlayTime.SelectedMonth = 12
+			s.Model.PlayTime.SelectedDate = "2026-12-15"
+			s.markDirty(dirtyAll)
+			tt.Advance(220 * time.Millisecond)
+		}},
+		{"50-playtime-dialog-overview-calendar", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.Model.NormalMode = true
+			s.Model.Managed.Phase = state.ManagedReady
+			s.Model.Managed.Root = `D:\Games\NTE`
+			now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.Local)
+			s.now = now
+			s.SetPlayTimeSnapshot(samplePlayTimeSnapshot(now, false))
+			s.Model.Overlay = state.OverlayPlayTime
+			s.Model.PlayTime.ChartRange = state.PlayTimeRange30Days
+			s.Model.PlayTime.CalendarMode = state.PlayTimeCalMonth
+			s.Model.PlayTime.SelectedYear = 2026
+			s.Model.PlayTime.SelectedMonth = 12
+			s.Model.PlayTime.SelectedDate = "2026-12-15"
+			s.markDirty(dirtyAll)
+			tt.Advance(220 * time.Millisecond)
+		}},
+		{"51-playtime-dialog-records", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.Model.NormalMode = true
+			s.Model.Managed.Phase = state.ManagedReady
+			s.Model.Managed.Root = `D:\Games\NTE`
+			now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.Local)
+			s.now = now
+			s.SetPlayTimeSnapshot(samplePlayTimeSnapshot(now, true))
+			s.Model.Overlay = state.OverlayPlayTime
+			s.Model.PlayTime.Tab = state.PlayTimeTabRecords
+			s.Model.PlayTime.ConfirmDeleteID = 103
+			s.markDirty(dirtyAll)
+			tt.Advance(220 * time.Millisecond)
+		}},
 	}
 	only := os.Getenv("ODDWARD_STATES_ONLY")
 	for _, f := range frames {
