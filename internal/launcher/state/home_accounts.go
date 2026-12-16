@@ -22,12 +22,15 @@ const (
 	HomeAccountsToggle
 	HomeAccountsClose
 	HomeAccountUse
+	HomeAccountRemembered
 )
 
 type HomeAccountsState struct {
 	Accounts [MaxHomeAccounts]SavedAccount
 	Count    uint8
 	Current  string
+	Previous string
+	Saving   bool
 	Open     bool
 	Error    string
 }
@@ -58,12 +61,30 @@ func reduceHomeAccounts(m Model, e Event) (Model, []Effect, bool) {
 		m.HomeAccounts.Open = false
 		return m, nil, true
 	case HomeAccountUse:
-		if int(e.Index) >= int(m.HomeAccounts.Count) {
+		if m.HomeAccounts.Saving || int(e.Index) >= int(m.HomeAccounts.Count) {
 			return m, nil, true
 		}
 		account := m.HomeAccounts.Accounts[e.Index]
+		m.HomeAccounts.Previous, m.HomeAccounts.Saving = m.HomeAccounts.Current, true
 		m.HomeAccounts.Current, m.HomeAccounts.Open = account.ID, false
+		m.CheckIn = m.CheckIn.Reset(account.ID)
+		m.Wish.Link = WishLinkState{
+			Token:            m.Wish.Link.Token + 1,
+			AutoRecoverToken: m.Wish.Link.AutoRecoverToken + 1,
+			KeepaliveToken:   m.Wish.Link.KeepaliveToken + 1,
+		}
 		return m, []Effect{{Kind: RememberHomeAccount, Path: account.ID}}, true
+	case HomeAccountRemembered:
+		if !m.HomeAccounts.Saving || e.Path != m.HomeAccounts.Current {
+			return m, nil, true
+		}
+		if e.Message != "" {
+			m.HomeAccounts.Current = m.HomeAccounts.Previous
+			m.CheckIn = m.CheckIn.Reset(m.HomeAccounts.Current)
+		}
+		m.HomeAccounts.Error = e.Message
+		m.HomeAccounts.Previous, m.HomeAccounts.Saving = "", false
+		return ReduceCheckIn(m, Event{Kind: CheckInStateRequested, Check: CheckInPayload{Enabled: true}})
 	}
 	return m, nil, false
 }

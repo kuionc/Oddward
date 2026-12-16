@@ -8,14 +8,21 @@ import (
 	"github.com/nerv-base/Oddward/internal/gacha"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 	"sort"
+	"sync/atomic"
 )
 
 type wishLinkMedia struct {
 	phone, code            string
 	roles                  []WishLinkRole
 	out                    chan wishLinkResult
+	prefOut                chan state.Event
 	cancel                 context.CancelFunc
 	statusPending, wasWish bool
+	wasGeneralSettings     bool
+	keepaliveStarted       bool
+	autoRecoverBusy        bool
+	keepaliveBusy          bool
+	stateDirty             atomic.Bool
 	status                 string
 }
 type wishLinkResult struct {
@@ -27,6 +34,12 @@ type wishLinkResult struct {
 }
 
 func (s *Shell) applyWishLinkEffect(f state.Effect) bool {
+	if f.Kind == state.TajiduoSaveAutoRecover || f.Kind == state.TajiduoSaveKeepalive {
+		// Persisted by one serialized worker per switch in syncWishLink so rapid
+		// clicks settle in order and never cancel an active fetch or link flow.
+		s.wake()
+		return true
+	}
 	if f.Kind < state.TajiduoSendSMS || f.Kind > state.WishFetch {
 		return false
 	}
@@ -89,7 +102,7 @@ func (s *Shell) applyWishLinkEffect(f state.Effect) bool {
 	return true
 }
 func (s *Shell) beginWishLinkStatus() {
-	if s.WishLinkBackend == nil || s.wishLink.statusPending {
+	if s.WishLinkBackend == nil || s.wishLink.statusPending || s.Model.HomeAccounts.Saving {
 		return
 	}
 	s.wishLink.statusPending = true
@@ -109,14 +122,85 @@ func (s *Shell) beginWishLinkStatus() {
 		}
 	}()
 }
+func (s *Shell) pumpTajiduoSessionPrefs() {
+	if s.Model.Closed || s.wishLink.prefOut == nil {
+		return
+	}
+	l := s.Model.Wish.Link
+	if !l.CanConfigureSession() {
+		return
+	}
+	writePref := func(busy *bool, want, saved bool, token uint64, savedKind state.EventKind, call func(context.Context, string, bool) error) {
+		if *busy || want == saved {
+			return
+		}
+		accountID := l.AccountID
+		if s.TajiduoSessionBackend == nil {
+			s.Dispatch(state.Event{
+				Kind: savedKind, Token: token, WishAccountID: accountID,
+				Enabled: saved, WishLinkFailure: state.WishLinkStorage,
+			})
+			return
+		}
+		*busy = true
+		ctx, out, wake := s.ctx, s.wishLink.prefOut, s.wake
+		go func() {
+			event := state.Event{Kind: savedKind, Token: token, WishAccountID: accountID, Enabled: want}
+			if err := call(ctx, accountID, want); err != nil {
+				event.Enabled = saved
+				event.WishLinkFailure = wishLinkErrorKind(err)
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			select {
+			case out <- event:
+				if wake != nil && ctx.Err() == nil {
+					wake()
+				}
+			case <-ctx.Done():
+			}
+		}()
+	}
+	writePref(&s.wishLink.autoRecoverBusy, l.AutoRecover, l.AutoRecoverSaved, l.AutoRecoverToken, state.WishLinkAutoRecoverSaved, func(ctx context.Context, id string, enabled bool) error {
+		return s.TajiduoSessionBackend.SetAutoRecover(ctx, id, enabled)
+	})
+	writePref(&s.wishLink.keepaliveBusy, l.Keepalive, l.KeepaliveSaved, l.KeepaliveToken, state.WishLinkKeepaliveSaved, func(ctx context.Context, id string, enabled bool) error {
+		return s.TajiduoSessionBackend.SetKeepalive(ctx, id, enabled)
+	})
+}
+
 func (s *Shell) syncWishLink() {
+	for s.wishLink.prefOut != nil {
+		select {
+		case ev := <-s.wishLink.prefOut:
+			switch ev.Kind {
+			case state.WishLinkAutoRecoverSaved:
+				s.wishLink.autoRecoverBusy = false
+			case state.WishLinkKeepaliveSaved:
+				s.wishLink.keepaliveBusy = false
+			}
+			s.Dispatch(ev)
+			continue
+		default:
+		}
+		break
+	}
 	for {
 		select {
 		case r := <-s.wishLink.out:
 			if r.status != nil {
 				s.wishLink.statusPending = false
 				if r.err == nil && r.effect.Token == s.Model.Wish.Link.Token {
-					s.Dispatch(state.Event{Kind: state.WishLinkStatus, WishAccountID: r.status.AccountID, WishRoleID: r.status.RoleID, WishLinked: r.status.Linked, WishRelink: r.status.NeedsRelink})
+					s.Dispatch(state.Event{
+						Kind:            state.WishLinkStatus,
+						WishAccountID:   r.status.AccountID,
+						WishRoleID:      r.status.RoleID,
+						WishLinked:      r.status.Linked,
+						WishRelink:      r.status.NeedsRelink,
+						WishAutoRecover: r.status.AutoRecover,
+						WishKeepalive:   r.status.Keepalive,
+					})
 				}
 				continue
 			}
@@ -166,11 +250,31 @@ func (s *Shell) syncWishLink() {
 			}
 			s.Dispatch(e)
 		default:
+			if !s.wishLink.keepaliveStarted && s.TajiduoSessionBackend != nil && s.Model.NormalMode && !s.Model.DemoPaused && !s.Model.Closed {
+				s.wishLink.keepaliveStarted = true
+				ctx, wake := s.ctx, s.wake
+				s.TajiduoSessionBackend.SetOnStateChange(func() {
+					s.wishLink.stateDirty.Store(true)
+					if wake != nil && ctx.Err() == nil {
+						wake()
+					}
+				})
+				s.TajiduoSessionBackend.StartKeepalive()
+			}
+			if s.wishLink.stateDirty.Swap(false) {
+				s.beginWishLinkStatus()
+				if s.CheckInBackend != nil && s.Model.CheckIn.Loaded {
+					s.Dispatch(state.Event{Kind: state.CheckInStateRequested, Check: state.CheckInPayload{Enabled: false}})
+				}
+			}
 			onWish := s.Model.Page == state.WishAnalysis
-			if onWish && !s.wishLink.wasWish {
+			onGeneral := s.Model.Page == state.LauncherSettings && s.Model.SettingsSection == state.SettingsGeneral
+			if (onWish && !s.wishLink.wasWish) || (onGeneral && !s.wishLink.wasGeneralSettings) {
 				s.beginWishLinkStatus()
 			}
 			s.wishLink.wasWish = onWish
+			s.wishLink.wasGeneralSettings = onGeneral
+			s.pumpTajiduoSessionPrefs()
 			return
 		}
 	}

@@ -24,6 +24,9 @@ try {
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
     $env:CGO_ENABLED = '0'
+    if ($GoArgs[0] -eq 'test' -and $GoArgs -contains '-race') {
+        $env:CGO_ENABLED = '1'
+    }
     if ($private) {
         $env:GOCACHE = Join-Path $root '.tools\gocache'
         $env:GOMODCACHE = Join-Path $root '.tools\gomod'

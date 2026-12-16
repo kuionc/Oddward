@@ -232,61 +232,72 @@ func (c *Client) SendSMS(ctx context.Context, phone string) error {
 	return e
 }
 func (c *Client) LoginSMS(ctx context.Context, phone, code, deviceID string) (Grant, error) {
+	grant, _, err := c.LoginSMSWithAccess(ctx, phone, code, deviceID)
+	return grant, err
+}
+
+func (c *Client) LoginSMSWithAccess(ctx context.Context, phone, code, deviceID string) (Grant, Access, error) {
 	if _, e := laohu.MaskPhone(phone); e != nil {
-		return Grant{}, ErrInvalidInput
+		return Grant{}, Access{}, ErrInvalidInput
 	}
 	if !validDevice(deviceID) || len(code) < 4 || len(code) > 8 || !digits(code) {
-		return Grant{}, ErrInvalidInput
+		return Grant{}, Access{}, ErrInvalidInput
 	}
 	p := c.common(deviceID, true)
 	var e error
 	p["cellphone"], e = laohu.EncryptField(phone, laohuAppKey)
 	if e != nil {
-		return Grant{}, ErrProtocolChanged
+		return Grant{}, Access{}, ErrProtocolChanged
 	}
 	p["captcha"], e = laohu.EncryptField(code, laohuAppKey)
 	if e != nil {
-		return Grant{}, ErrProtocolChanged
+		return Grant{}, Access{}, ErrProtocolChanged
 	}
 	p["areaCodeId"] = "1"
 	p["type"] = "16"
 	// Login validates the SMS itself; no extra check request or automatic retry.
 	v, e := c.laohu(ctx, "/openApi/sms/new/login", p, true)
 	if e != nil {
-		return Grant{}, e
+		return Grant{}, Access{}, e
 	}
 	m, ok := object(v)
 	if !ok {
-		return Grant{}, ErrProtocolChanged
+		return Grant{}, Access{}, ErrProtocolChanged
 	}
 	uid, ok := identifier(m["userId"])
 	token, okToken := text(m["token"])
 	if !ok || !okToken || token == "" {
-		return Grant{}, ErrProtocolChanged
+		return Grant{}, Access{}, ErrProtocolChanged
 	}
 	v, e = c.request(ctx, false, http.MethodPost, "/usercenter/api/login", map[string]string{"token": token, "userIdentity": uid, "appId": centerAppID}, Access{DeviceID: deviceID})
 	if e != nil {
-		return Grant{}, e
+		return Grant{}, Access{}, e
 	}
 	m, ok = object(v)
 	if !ok {
-		return Grant{}, ErrProtocolChanged
+		return Grant{}, Access{}, ErrProtocolChanged
 	}
 	center, ok := identifier(m["uid"])
 	refresh, okRefresh := text(m["refreshToken"])
 	access, okAccess := text(m["accessToken"])
 	if !ok || !okRefresh || !okAccess || refresh == "" || access == "" {
-		return Grant{}, ErrProtocolChanged
+		return Grant{}, Access{}, ErrProtocolChanged
 	}
-	return Grant{DeviceID: deviceID, CenterUID: center, RefreshToken: refresh, LaohuUserID: uid}, nil
+	grant := Grant{DeviceID: deviceID, CenterUID: center, RefreshToken: refresh, LaohuUserID: uid}
+	return grant, c.newAccess(grant, access), nil
 }
 
 // ExchangeGameCredential mints a user-center session from the long-lived
 // credential already saved for the game login. It never sends SMS and never
 // persists the grant; the caller stages and commits it.
 func (c *Client) ExchangeGameCredential(ctx context.Context, channelToken, channelUID, deviceID string) (Grant, error) {
+	grant, _, err := c.ExchangeGameCredentialWithAccess(ctx, channelToken, channelUID, deviceID)
+	return grant, err
+}
+
+func (c *Client) ExchangeGameCredentialWithAccess(ctx context.Context, channelToken, channelUID, deviceID string) (Grant, Access, error) {
 	if channelToken == "" || !digits(channelUID) || !validDevice(deviceID) {
-		return Grant{}, ErrInvalidInput
+		return Grant{}, Access{}, ErrInvalidInput
 	}
 	root, status, e := c.exchange(ctx, false, http.MethodPost, "/usercenter/api/login", map[string]string{
 		"token":        channelToken,
@@ -294,33 +305,33 @@ func (c *Client) ExchangeGameCredential(ctx context.Context, channelToken, chann
 		"appId":        centerAppID,
 	}, Access{DeviceID: deviceID})
 	if e != nil {
-		return Grant{}, e
+		return Grant{}, Access{}, e
 	}
 	code, ok := codeValue(root["code"])
 	if !ok || status < 200 || status >= 300 {
-		return Grant{}, ErrProtocolChanged
+		return Grant{}, Access{}, ErrProtocolChanged
 	}
 	if expired(code) {
-		return Grant{}, ErrAuthExpired
+		return Grant{}, Access{}, ErrAuthExpired
 	}
 	if code != 0 {
-		return Grant{}, ErrCredentialRejected
+		return Grant{}, Access{}, ErrCredentialRejected
 	}
 	data, ok := object(root["data"])
 	if !ok {
-		return Grant{}, ErrProtocolChanged
+		return Grant{}, Access{}, ErrProtocolChanged
 	}
 	center, okCenter := identifier(data["uid"])
 	refresh, okRefresh := text(data["refreshToken"])
 	access, okAccess := text(data["accessToken"])
 	if !okCenter || !okRefresh || !okAccess || refresh == "" || access == "" {
-		return Grant{}, ErrProtocolChanged
+		return Grant{}, Access{}, ErrProtocolChanged
 	}
 	g := Grant{DeviceID: deviceID, CenterUID: center, RefreshToken: refresh, LaohuUserID: channelUID}
 	if !validGrant(g) {
-		return Grant{}, ErrProtocolChanged
+		return Grant{}, Access{}, ErrProtocolChanged
 	}
-	return g, nil
+	return g, c.newAccess(g, access), nil
 }
 
 func (c *Client) Refresh(ctx context.Context, g Grant) (Grant, Access, error) {
@@ -347,7 +358,11 @@ func (c *Client) Refresh(ctx context.Context, g Grant) (Grant, Access, error) {
 		}
 	}
 	g.RefreshToken = refresh
-	return g, Access{Token: token, DeviceID: g.DeviceID, CenterUID: g.CenterUID, LaohuUserID: g.LaohuUserID, RoleID: g.RoleID, ExpiresAt: c.now().Add(time.Hour)}, nil
+	return g, c.newAccess(g, token), nil
+}
+
+func (c *Client) newAccess(g Grant, token string) Access {
+	return Access{Token: token, DeviceID: g.DeviceID, CenterUID: g.CenterUID, LaohuUserID: g.LaohuUserID, RoleID: g.RoleID, ExpiresAt: c.now().Add(DefaultAccessTTL)}
 }
 
 func (g Grant) String() string               { return "tajiduo.Grant{redacted}" }

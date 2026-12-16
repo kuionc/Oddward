@@ -39,8 +39,13 @@ type checkInWorld struct {
 	// after the request reached the server.
 	dropCommunity bool
 	// refreshStatus, when set, replaces the token rotation answer.
-	refreshStatus int
-	communityDone bool
+	refreshStatus  int
+	rotations      int
+	rejectPath     string
+	rejections     int
+	releaseRefresh chan struct{}
+	refreshEntered chan struct{}
+	communityDone  bool
 
 	backend   *TajiduoBackend
 	db        *database.DB
@@ -65,17 +70,38 @@ func newCheckInWorld(t *testing.T, linked bool) *checkInWorld {
 	t.Helper()
 	world := &checkInWorld{days: 0, refreshStatus: http.StatusOK}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		world.mu.Lock()
+		if r.URL.Path == world.rejectPath {
+			world.rejections++
+			world.rejectPath = ""
+			world.mu.Unlock()
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		world.mu.Unlock()
 		switch r.URL.Path {
 		case "/usercenter/api/refreshToken":
 			world.mu.Lock()
 			status := world.refreshStatus
+			world.rotations++
+			rotation := world.rotations
+			if rotation > 1 && r.Header.Get("Authorization") != "fake-rotated-"+strconv.Itoa(rotation-1) {
+				world.mu.Unlock()
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			started, release := world.refreshEntered, world.releaseRefresh
 			world.mu.Unlock()
+			if started != nil && rotation == 1 {
+				close(started)
+				<-release
+			}
 			if status != http.StatusOK {
 				w.WriteHeader(status)
 				replyCode(w, 1001, "unavailable")
 				return
 			}
-			reply(w, map[string]any{"accessToken": "fake-access", "refreshToken": "fake-rotated-" + strconv.Itoa(int(time.Now().UnixNano()))})
+			reply(w, map[string]any{"accessToken": "fake-access-" + strconv.Itoa(rotation), "refreshToken": "fake-rotated-" + strconv.Itoa(rotation)})
 		case "/apihub/awapi/signin/state":
 			world.mu.Lock()
 			body := map[string]any{"day": 17, "days": world.days, "month": 11, "reSignCnt": 0, "todaySign": world.todaySign}
@@ -188,7 +214,8 @@ func newCheckInWorld(t *testing.T, linked bool) *checkInWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.backend = NewTajiduoBackend(store, client, archives, records)
+	world.backend = NewTajiduoBackend(db, store, client, archives, records)
+	t.Cleanup(world.backend.Close)
 	world.db, world.store, world.accountID, world.dir = db, store, account.ID, dir
 	return world
 }

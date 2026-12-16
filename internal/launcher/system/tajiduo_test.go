@@ -35,6 +35,11 @@ func testTajiduoBackend(t *testing.T, uid string, namesFail ...bool) (*TajiduoBa
 
 func testTajiduoBackendInDir(t *testing.T, dir, uid string, namesFail ...bool) (*TajiduoBackend, *accounts.Store, string, *int) {
 	t.Helper()
+	return testTajiduoServer(t, dir, uid, "", namesFail...)
+}
+
+func testTajiduoServer(t *testing.T, dir, uid, reject string, namesFail ...bool) (*TajiduoBackend, *accounts.Store, string, *int) {
+	t.Helper()
 	namesDown := len(namesFail) > 0 && namesFail[0]
 	db := dbtest.OpenAt(t, dir)
 	store, err := accounts.Open(db, filepath.Join(dir, "accounts"), tajiduoTestProtector{})
@@ -52,6 +57,10 @@ func testTajiduoBackendInDir(t *testing.T, dir, uid string, namesFail ...bool) (
 	binds := new(int)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply := func(data any) { json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": data}) }
+		if r.URL.Path == reject && r.Header.Get("Authorization") == "fake-access" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		switch r.URL.Path {
 		case "/openApi/sms/new/login":
 			json.NewEncoder(w).Encode(map[string]any{"code": 0, "result": map[string]any{"userId": uid, "token": "fake-laohu-token"}})
@@ -59,7 +68,7 @@ func testTajiduoBackendInDir(t *testing.T, dir, uid string, namesFail ...bool) (
 			reply(map[string]any{"uid": "51", "accessToken": "fake-access", "refreshToken": "fake-login-refresh"})
 		case "/usercenter/api/refreshToken":
 			rotations++
-			reply(map[string]any{"accessToken": "fake-access", "refreshToken": fmt.Sprintf("fake-rotated-refresh-%d", rotations)})
+			reply(map[string]any{"accessToken": "rotated-access", "refreshToken": fmt.Sprintf("fake-rotated-refresh-%d", rotations)})
 		case "/apihub/api/getGameBindRole":
 			reply(map[string]any{"roleId": 123})
 		case "/usercenter/api/v2/getGameRoles":
@@ -93,8 +102,33 @@ func testTajiduoBackendInDir(t *testing.T, dir, uid string, namesFail ...bool) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewTajiduoBackend(store, client, archives, records), store, account.ID, binds
+	backend := NewTajiduoBackend(db, store, client, archives, records)
+	t.Cleanup(backend.Close)
+	return backend, store, account.ID, binds
 }
+func TestTajiduoReadRefreshBeforeAndAfterCommit(t *testing.T) {
+	for _, path := range []string{"/apihub/api/getGameBindRole", "/apihub/awapi/yh/gacha", "/apihub/awapi/yh/characters"} {
+		backend, store, id, _ := testTajiduoServer(t, t.TempDir(), "42", path)
+		ctx := t.Context()
+		if err := backend.LoginSaved(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := backend.Roles(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := backend.Complete(ctx, id, "123"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := backend.Fetch(ctx, id, "123"); err != nil {
+			t.Fatal(err)
+		}
+		if saved, err := store.UnlockTajiduo(id); err != nil || saved.RefreshToken != "fake-rotated-refresh-1" {
+			t.Errorf("%s：未准确保存一次轮换", path)
+		}
+		backend.Close()
+	}
+}
+
 func TestTajiduoCancelDoesNotSaveAndRoleReadDoesNotBind(t *testing.T) {
 	b, s, id, binds := testTajiduoBackend(t, "42")
 	ctx := context.Background()
@@ -131,6 +165,9 @@ func TestTajiduoLoginSavedUsesStoredGameCredentialWithoutSaving(t *testing.T) {
 	if *binds != 0 {
 		t.Fatal("role reading changed binding")
 	}
+	if b.sessions[id].session.Grant().RefreshToken != "fake-login-refresh" {
+		t.Error("读取角色不应轮换刚登录的会话")
+	}
 	if _, err = s.UnlockTajiduo(id); !errors.Is(err, accounts.ErrNoTajiduo) {
 		t.Fatal("saved login persisted before completion")
 	}
@@ -155,6 +192,9 @@ func TestTajiduoCompleteThenFetchPreservesArchiveAfterUnlink(t *testing.T) {
 	device := grant.DeviceID
 	grant.Wipe()
 	report, err := b.Fetch(ctx, id, "123")
+	if saved, loadErr := s.UnlockTajiduo(id); loadErr != nil || saved.RefreshToken != "fake-login-refresh" {
+		t.Error("关联后的首次读取不应轮换")
+	}
 	if err != nil || report.Archive.RoleID != "123" {
 		t.Fatalf("fetch merge failed: %v", err)
 	}

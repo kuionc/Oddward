@@ -238,6 +238,7 @@ func (s CheckInState) Reset(accountID string) CheckInState {
 	for k := 0; k < CheckInKinds; k++ {
 		next.Phase[k] = CheckInUnlinked
 		next.Token[k] = s.Token[k] + 1
+		next.AutoToken[k] = s.AutoToken[k] + 1
 	}
 	next.LoadToken = s.LoadToken + 1
 	next.StatusToken = s.StatusToken + 1
@@ -293,6 +294,9 @@ func ReduceCheckIn(m Model, e Event) (Model, []Effect, bool) {
 	c := &m.CheckIn
 	switch e.Kind {
 	case CheckInStateRequested:
+		if m.HomeAccounts.Saving {
+			return m, nil, true
+		}
 		// Account reads are allowed from any page: the scheduler needs them
 		// even while the user is looking at the home page.
 		c.LoadToken++
@@ -393,6 +397,9 @@ func ReduceCheckIn(m Model, e Event) (Model, []Effect, bool) {
 		c.Result[k] = e.Check.Result[k]
 		c.Detail[k] = e.Check.Detail[k]
 		c.Failure[k] = e.Check.Failure[k]
+		if c.Failure[k] == CheckInFailureAuth {
+			c.NeedsRelink = true
+		}
 		c.At[k] = e.Check.At[k]
 		if e.Check.Known[k] {
 			c.Known[k] = true
@@ -423,7 +430,7 @@ func ReduceCheckIn(m Model, e Event) (Model, []Effect, bool) {
 		return m, []Effect{{Kind: TajiduoCheckInAuto, CheckInKind: k, Enabled: e.Check.Enabled, Token: c.AutoToken[k]}}, true
 	case CheckInAutoSaved:
 		k := e.Check.Kind
-		if !k.Valid() || e.Token == 0 {
+		if !k.Valid() || e.Token == 0 || (e.Check.AccountID != "" && e.Check.AccountID != c.AccountID) {
 			return m, nil, true
 		}
 		if e.Check.Fail != CheckInFailureNone {
@@ -468,6 +475,9 @@ func ReduceCheckIn(m Model, e Event) (Model, []Effect, bool) {
 		// fact that this refresh failed is new.
 		c.StatusPhase = CheckStatusFailed
 		c.StatusFailure = e.Check.Fail
+		if e.Check.Fail == CheckInFailureAuth {
+			c.NeedsRelink = true
+		}
 		return m, nil, true
 	}
 	return m, nil, false

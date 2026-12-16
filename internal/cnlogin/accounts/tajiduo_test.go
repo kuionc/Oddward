@@ -4,6 +4,8 @@ package accounts
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -62,6 +64,71 @@ func mustLink(t *testing.T, s *Store, id string, g TajiduoGrant) {
 	t.Helper()
 	if err := s.LinkTajiduo(id, g); err != nil {
 		t.Fatalf("LinkTajiduo: %v", err)
+	}
+}
+
+func TestTajiduoMirrorWriteLease(t *testing.T) {
+	store, dir, _ := newTestStore(t)
+	account := mustSave(t, store, "A", sampleSecret(1))
+	mustLink(t, store, account.ID, sampleGrant(1))
+	lock, err := database.AcquireLock(t.Context(), filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+	defer cancel()
+	if err := store.writeTx(ctx, func(context.Context, *sql.Tx) (mirrorChange, error) {
+		t.Error("持锁期间仍进入镜像写事务")
+		return mirrorChange{}, nil
+	}); !errors.Is(err, database.ErrBusy) {
+		t.Fatalf("写锁未生效：%v", err)
+	}
+}
+
+func TestTajiduoConcurrentUpdates(t *testing.T) {
+	store, dir, protector := newTestStore(t)
+	other, err := Open(store.db, dir, protector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := mustSave(t, store, "A", sampleSecret(1))
+	grant := sampleGrant(1)
+	mustLink(t, store, account.ID, grant)
+	release, err := store.LockTajiduoRefresh(t.Context(), account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Millisecond)
+	defer cancel()
+	if unlock, err := other.LockTajiduoRefresh(ctx, account.ID); !errors.Is(err, context.DeadlineExceeded) {
+		if unlock != nil {
+			unlock()
+		}
+		t.Fatal("第二个实例获得了刷新锁")
+	}
+	old := grant.RefreshToken
+	grant.RefreshToken = "rotated"
+	if err := store.UpdateTajiduoIfMatch(account.ID, old, grant); err != nil {
+		t.Fatal(err)
+	}
+	before := tajiduoRowBytes(t, store, account.ID)
+	if err := other.UpdateTajiduoIfMatch(account.ID, old, sampleGrant(1)); !errors.Is(err, ErrTajiduoConflict) {
+		t.Fatal("未拒绝陈旧更新")
+	}
+	path := tajiduoPath(dir, account.ID)
+	if mirror, err := os.ReadFile(path); err != nil || !bytes.Equal(before, mirror) || !bytes.Equal(before, tajiduoRowBytes(t, other, account.ID)) {
+		t.Fatal("陈旧更新覆盖了附件")
+	}
+	if err := other.UnlinkTajiduo(account.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(store.UpdateTajiduo(account.ID, grant), ErrNoTajiduo) || !errors.Is(store.UpdateTajiduoIfMatch(account.ID, old, grant), ErrNoTajiduo) {
+		t.Fatal("已解除关联的附件仍可更新")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("已删除的镜像被恢复")
 	}
 }
 
@@ -423,5 +490,92 @@ func TestTajiduoLinkRejectsInvalidGrant(t *testing.T) {
 	}
 	if _, err := os.Stat(tajiduoPath(dir, a.ID)); !os.IsNotExist(err) {
 		t.Fatalf("a rejected grant wrote a mirror: %v", err)
+	}
+}
+
+func TestTajiduoRecoverUpdatesDeviceAndRefreshAtomically(t *testing.T) {
+	s, dir, _ := newTestStore(t)
+	now := time.Unix(1730000000, 0).UTC()
+	s.now = func() time.Time { return now }
+	a := mustSave(t, s, "A", sampleSecret(1))
+	g := sampleGrant(1)
+	mustLink(t, s, a.ID, g)
+	linkedAt, ok, err := s.TajiduoUpdatedAt(a.ID)
+	if err != nil || !ok || linkedAt.IsZero() {
+		t.Fatalf("TajiduoUpdatedAt after link = (%v, %v, %v)", linkedAt, ok, err)
+	}
+
+	now = now.Add(2 * time.Hour)
+	recovered := g
+	recovered.DeviceID = strings.ToUpper(sampleSecret(1).DeviceID)
+	recovered.RefreshToken = "refresh-recovered-SECRETVALUE"
+	if err := s.RecoverTajiduo(a.ID, g.RefreshToken, recovered); err != nil {
+		t.Fatalf("RecoverTajiduo: %v", err)
+	}
+	got, err := s.UnlockTajiduo(a.ID)
+	if err != nil || got != recovered {
+		t.Fatalf("UnlockTajiduo after recover = (%+v, %v), want %+v", got, err, recovered)
+	}
+	raw, err := os.ReadFile(tajiduoPath(dir, a.ID))
+	if err != nil || !bytes.Equal(raw, tajiduoRowBytes(t, s, a.ID)) {
+		t.Fatalf("mirror out of sync after recover: %v", err)
+	}
+	recoveredAt, ok, err := s.TajiduoUpdatedAt(a.ID)
+	if err != nil || !ok || !recoveredAt.After(linkedAt) {
+		t.Fatalf("TajiduoUpdatedAt after recover = (%v, %v, %v), want > %v", recoveredAt, ok, err, linkedAt)
+	}
+
+	// Stale expected refresh token must fail with ErrTajiduoConflict and leave DB untouched.
+	stale := recovered
+	stale.RefreshToken = "refresh-stale-SECRETVALUE"
+	if err := s.RecoverTajiduo(a.ID, g.RefreshToken, stale); !errors.Is(err, ErrTajiduoConflict) {
+		t.Fatalf("RecoverTajiduo with stale expected = %v, want ErrTajiduoConflict", err)
+	}
+	if got, err := s.UnlockTajiduo(a.ID); err != nil || got != recovered {
+		t.Fatalf("conflicted recover mutated grant: %+v %v", got, err)
+	}
+}
+
+func TestTajiduoRecoverRejectsIdentityRoleOrUnlinked(t *testing.T) {
+	s, dir, _ := newTestStore(t)
+	a := mustSave(t, s, "A", sampleSecret(1))
+	g := sampleGrant(1)
+	mustLink(t, s, a.ID, g)
+
+	cases := []struct {
+		name string
+		edit func(*TajiduoGrant)
+		want error
+	}{
+		{"blank role", func(x *TajiduoGrant) { x.RoleID = "" }, ErrInvalidSecret},
+		{"different role", func(x *TajiduoGrant) { x.RoleID = "role-other" }, ErrTajiduoImmutable},
+		{"different center uid", func(x *TajiduoGrant) { x.CenterUID = "center-other" }, ErrTajiduoImmutable},
+		{"different laohu uid", func(x *TajiduoGrant) { x.LaohuUserID = "uid-other" }, ErrTajiduoMismatch},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			next := g
+			next.RefreshToken = "refresh-new"
+			tc.edit(&next)
+			if err := s.RecoverTajiduo(a.ID, g.RefreshToken, next); !errors.Is(err, tc.want) {
+				t.Fatalf("RecoverTajiduo(%s) = %v, want %v", tc.name, err, tc.want)
+			}
+		})
+	}
+
+	// Unlinked account must refuse recovery and must not recreate mirror.
+	if err := s.UnlinkTajiduo(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.TajiduoUpdatedAt(a.ID); err != nil || ok {
+		t.Fatalf("TajiduoUpdatedAt after unlink = (%v, %v), want false", ok, err)
+	}
+	next := g
+	next.RefreshToken = "refresh-after-unlink"
+	if err := s.RecoverTajiduo(a.ID, g.RefreshToken, next); !errors.Is(err, ErrNoTajiduo) {
+		t.Fatalf("RecoverTajiduo after unlink = %v, want ErrNoTajiduo", err)
+	}
+	if _, err := os.Stat(tajiduoPath(dir, a.ID)); !os.IsNotExist(err) {
+		t.Fatalf("rejected recover recreated mirror: %v", err)
 	}
 }

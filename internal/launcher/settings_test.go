@@ -3,7 +3,11 @@
 package launcher
 
 import (
+	"context"
+	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -198,5 +202,181 @@ func TestHomeGameSettingsRoutes(t *testing.T) {
 	tt.ClickAt(ui.Point{X: 1, Y: 1})
 	if s.Model.Overlay != state.NoOverlay || s.Model.Page != state.Home {
 		t.Fatalf("a backdrop click must dismiss the modal, overlay=%v page=%v", s.Model.Overlay, s.Model.Page)
+	}
+}
+
+type fakeTajiduoSettingsBackend struct {
+	mu            sync.Mutex
+	status        WishLinkStatus
+	failKeepalive bool
+	autoCalls     []bool
+	keepCalls     []bool
+	started       int
+	onStateChange func()
+}
+
+func (f *fakeTajiduoSettingsBackend) Status(context.Context) (WishLinkStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.status, nil
+}
+func (f *fakeTajiduoSettingsBackend) SendSMS(context.Context, string, string) error       { return nil }
+func (f *fakeTajiduoSettingsBackend) Login(context.Context, string, string, string) error { return nil }
+func (f *fakeTajiduoSettingsBackend) LoginSaved(context.Context, string) error            { return nil }
+func (f *fakeTajiduoSettingsBackend) Roles(context.Context, string) ([]WishLinkRole, error) {
+	return nil, nil
+}
+func (f *fakeTajiduoSettingsBackend) Bind(context.Context, string, string) error     { return nil }
+func (f *fakeTajiduoSettingsBackend) Complete(context.Context, string, string) error { return nil }
+func (f *fakeTajiduoSettingsBackend) Cancel(context.Context, string) error           { return nil }
+func (f *fakeTajiduoSettingsBackend) Unlink(context.Context, string) error           { return nil }
+func (f *fakeTajiduoSettingsBackend) Fetch(context.Context, string, string) (WishImportReport, error) {
+	return WishImportReport{}, nil
+}
+func (f *fakeTajiduoSettingsBackend) SetAutoRecover(_ context.Context, _ string, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.autoCalls = append(f.autoCalls, enabled)
+	f.status.AutoRecover = enabled
+	return nil
+}
+func (f *fakeTajiduoSettingsBackend) SetKeepalive(_ context.Context, _ string, enabled bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keepCalls = append(f.keepCalls, enabled)
+	if f.failKeepalive {
+		return errors.New("disk full")
+	}
+	f.status.Keepalive = enabled
+	return nil
+}
+func (f *fakeTajiduoSettingsBackend) StartKeepalive() {
+	f.mu.Lock()
+	f.started++
+	f.mu.Unlock()
+}
+func (f *fakeTajiduoSettingsBackend) SetOnStateChange(fn func()) {
+	f.mu.Lock()
+	f.onStateChange = fn
+	f.mu.Unlock()
+}
+
+func TestLauncherSettingsTajiduoSessionUnlinkedDisabled(t *testing.T) {
+	m := normalFixture(state.ManagedReady)
+	m.ReducedMotion = true
+	s := NewShell(m)
+	t.Cleanup(s.Dispose)
+	tt := ui.NewTester(s.View, 1280, 720)
+	if err := tt.Click("启动器设置"); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"登录失效时自动恢复", "后台低频保持塔吉多登录"} {
+		sw, ok := tt.AccessByRole(ui.RoleSwitch, label)
+		if !ok {
+			t.Fatalf("missing Tajiduo session switch %q", label)
+		}
+		if !sw.Disabled || sw.Checked {
+			t.Fatalf("switch %q when unlinked: disabled=%t checked=%t, want disabled=true checked=false", label, sw.Disabled, sw.Checked)
+		}
+	}
+	// High-contrast + reduced transparency must keep the card readable and accessible.
+	tt.SetPreferences(ui.Preferences{HighContrast: true, ReduceTransparency: true, ReduceMotion: true})
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleSwitch, "登录失效时自动恢复"); !ok {
+		t.Fatal("Tajiduo session switch missing under high contrast")
+	}
+}
+
+func TestLauncherSettingsTajiduoSessionLinkedToggleRollbackAndPassiveRefresh(t *testing.T) {
+	m := normalFixture(state.ManagedReady)
+	m.ReducedMotion = true
+	m.HomeAccounts.Count = 1
+	m.HomeAccounts.Current = "acct-1"
+	m.HomeAccounts.Accounts[0] = state.SavedAccount{ID: "acct-1", Label: "138****0000"}
+	s := NewShell(m)
+	t.Cleanup(s.Dispose)
+
+	fb := &fakeTajiduoSettingsBackend{
+		status: WishLinkStatus{AccountID: "acct-1", RoleID: "123", Linked: true},
+	}
+	s.WishLinkBackend = fb
+	s.TajiduoSessionBackend = fb
+
+	tt := ui.NewTester(s.View, 1280, 720)
+	if err := tt.Click("启动器设置"); err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor := func(desc string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			tt.Frame()
+			if cond() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor("linked status loaded in general settings", func() bool {
+		return s.Model.Wish.Link.Phase == state.WishLinked
+	})
+
+	fb.mu.Lock()
+	started := fb.started
+	fb.mu.Unlock()
+	if started != 1 {
+		t.Fatalf("StartKeepalive called %d times, want 1", started)
+	}
+
+	// Scroll settings content down if needed so switches are inside viewport.
+	tt.Scroll(ui.Point{X: 700, Y: 400}, 0, 300)
+	tt.Frame()
+
+	autoSw, ok := tt.AccessByRole(ui.RoleSwitch, "登录失效时自动恢复")
+	if !ok || autoSw.Disabled || autoSw.Checked {
+		t.Fatalf("linked auto-recover switch unexpected: found=%t disabled=%t checked=%t", ok, autoSw.Disabled, autoSw.Checked)
+	}
+	tt.ClickAt(ui.Point{X: autoSw.Bounds.X + autoSw.Bounds.W/2, Y: autoSw.Bounds.Y + autoSw.Bounds.H/2})
+	waitFor("auto-recover persisted", func() bool {
+		return s.Model.Wish.Link.AutoRecover && s.Model.Wish.Link.AutoRecoverSaved
+	})
+	if sw, ok := tt.AccessByRole(ui.RoleSwitch, "登录失效时自动恢复"); !ok || !sw.Checked {
+		t.Fatalf("auto-recover switch did not reflect checked state: found=%t checked=%t", ok, sw.Checked)
+	}
+
+	// Failure on Keepalive write must roll back the switch and show inline error.
+	fb.mu.Lock()
+	fb.failKeepalive = true
+	fb.mu.Unlock()
+	keepSw, ok := tt.AccessByRole(ui.RoleSwitch, "后台低频保持塔吉多登录")
+	if !ok || keepSw.Disabled || keepSw.Checked {
+		t.Fatalf("linked keepalive switch unexpected: found=%t disabled=%t checked=%t", ok, keepSw.Disabled, keepSw.Checked)
+	}
+	tt.ClickAt(ui.Point{X: keepSw.Bounds.X + keepSw.Bounds.W/2, Y: keepSw.Bounds.Y + keepSw.Bounds.H/2})
+	waitFor("keepalive rollback on write error", func() bool {
+		return s.Model.Wish.Link.KeepaliveError && !s.Model.Wish.Link.Keepalive
+	})
+	if !tt.HasText("无法保存「后台低频保持塔吉多登录」，已恢复原状态。") {
+		t.Fatal("missing inline keepalive save error notice")
+	}
+
+	// Passive background keepalive state change notification updates UI without popup.
+	fb.mu.Lock()
+	fb.status.Linked = false
+	fb.status.NeedsRelink = true
+	notify := fb.onStateChange
+	fb.mu.Unlock()
+	if notify == nil {
+		t.Fatal("SetOnStateChange was not registered")
+	}
+	notify()
+	waitFor("passive NeedsRelink refresh", func() bool {
+		return s.Model.Wish.Link.Phase == state.WishNeedsRelink
+	})
+	if !tt.HasText("关联已失效") {
+		t.Fatal("general settings did not show NeedsRelink badge after passive state change")
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nerv-base/Oddward/internal/database"
 )
@@ -41,6 +42,7 @@ const (
 )
 
 var (
+	ErrTajiduoConflict = errors.New("accounts: Tajiduo grant was updated concurrently")
 	// ErrTajiduoMismatch means the Tajiduo account is not the one this saved
 	// game account was created for (its LaohuUserID differs from the channel uid).
 	ErrTajiduoMismatch = errors.New("accounts: this Tajiduo account does not belong to this game account")
@@ -325,8 +327,14 @@ func (s *Store) loadTajiduo(ctx context.Context, id string) (TajiduoGrant, error
 	if !isLowerHex(id, 32) {
 		return TajiduoGrant{}, ErrNoTajiduo
 	}
+	return s.readTajiduo(id, s.db.QueryRow(ctx, tajiduoQuery, id))
+}
+
+const tajiduoQuery = `SELECT file FROM account_tajiduo WHERE account_id = ?`
+
+func (s *Store) readTajiduo(id string, row *sql.Row) (TajiduoGrant, error) {
 	var raw []byte
-	err := s.db.QueryRow(ctx, `SELECT file FROM account_tajiduo WHERE account_id = ?`, id).Scan(&raw)
+	err := row.Scan(&raw)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return TajiduoGrant{}, ErrNoTajiduo
@@ -424,33 +432,158 @@ func (s *Store) UnlockTajiduo(id string) (TajiduoGrant, error) {
 // and its DeviceID, CenterUID and LaohuUserID must be unchanged; only the
 // refresh token and role id may differ.
 func (s *Store) UpdateTajiduo(id string, g TajiduoGrant) error {
-	if err := g.validate(); err != nil {
+	return s.updateTajiduo(id, nil, g)
+}
+
+func (s *Store) UpdateTajiduoIfMatch(id, expected string, grant TajiduoGrant) error {
+	return s.updateTajiduo(id, &expected, grant)
+}
+
+// RecoverTajiduo persists a recovered grant minted from the saved game
+// credential. It enforces that the owning account, CenterUID, LaohuUserID,
+// bound RoleID and prior RefreshToken all match inside the write transaction,
+// allowing only RefreshToken and DeviceID to update atomically.
+func (s *Store) RecoverTajiduo(id, expected string, grant TajiduoGrant) error {
+	if err := grant.validate(); err != nil {
+		return err
+	}
+	if grant.RoleID == "" {
+		return fmt.Errorf("%w: role id required for recovery", ErrInvalidSecret)
+	}
+	if !isLowerHex(id, 32) {
+		return ErrNoTajiduo
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writeTx(context.Background(), func(ctx context.Context, tx *sql.Tx) (mirrorChange, error) {
+		var rawAccount []byte
+		err := tx.QueryRowContext(ctx, `SELECT record FROM accounts WHERE id = ?`, id).Scan(&rawAccount)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return mirrorChange{}, ErrNotFound
+		case err != nil:
+			return mirrorChange{}, fmt.Errorf("accounts: load account for Tajiduo recovery: %w", err)
+		}
+		rec, err := parseRecord(id, rawAccount)
+		if err != nil {
+			return mirrorChange{}, err
+		}
+		key, plain, err := s.open(rec)
+		if err != nil {
+			return mirrorChange{}, err
+		}
+		sec, decErr := decodePayload(plain)
+		wipeBytes(key)
+		wipeBytes(plain)
+		if decErr != nil {
+			return mirrorChange{}, decErr
+		}
+		defer sec.Wipe()
+		if subtle.ConstantTimeCompare([]byte(grant.LaohuUserID), []byte(sec.ChannelUID)) != 1 {
+			return mirrorChange{}, ErrTajiduoMismatch
+		}
+		existing, err := s.readTajiduo(id, tx.QueryRowContext(ctx, tajiduoQuery, id))
+		if err != nil {
+			return mirrorChange{}, err
+		}
+		defer existing.Wipe()
+		if existing.CenterUID != grant.CenterUID || existing.LaohuUserID != grant.LaohuUserID ||
+			existing.RoleID == "" || existing.RoleID != grant.RoleID {
+			return mirrorChange{}, ErrTajiduoImmutable
+		}
+		if subtle.ConstantTimeCompare([]byte(existing.RefreshToken), []byte(expected)) != 1 {
+			return mirrorChange{}, ErrTajiduoConflict
+		}
+		data, err := s.sealTajiduo(id, grant)
+		if err != nil {
+			return mirrorChange{}, err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE account_tajiduo SET file = ?, updated_at = ? WHERE account_id = ?`, data, database.Stamp(s.now()), id)
+		if err != nil {
+			return mirrorChange{}, fmt.Errorf("accounts: recover Tajiduo: %w", err)
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return mirrorChange{}, err
+		}
+		if count != 1 {
+			return mirrorChange{}, ErrNoTajiduo
+		}
+		return mirrorChange{write: map[string][]byte{id + tajiduoExt: data}}, nil
+	})
+}
+
+// TajiduoUpdatedAt returns the timestamp of the last link, rotation or recovery
+// for id without decrypting the attachment.
+func (s *Store) TajiduoUpdatedAt(id string) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkDir(); err != nil {
+		return time.Time{}, false, err
+	}
+	if !isLowerHex(id, 32) {
+		return time.Time{}, false, nil
+	}
+	var stamp int64
+	err := s.db.QueryRow(context.Background(), `SELECT updated_at FROM account_tajiduo WHERE account_id = ?`, id).Scan(&stamp)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, false, nil
+	case err != nil:
+		return time.Time{}, false, fmt.Errorf("accounts: read Tajiduo updated_at: %w", err)
+	}
+	return database.StampInt(stamp), true, nil
+}
+
+func (s *Store) updateTajiduo(id string, expected *string, grant TajiduoGrant) error {
+	if err := grant.validate(); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ctx := context.Background()
-	if err := s.checkDir(); err != nil {
-		return err
-	}
-	existing, err := s.loadTajiduo(ctx, id)
-	if err != nil {
-		return err
-	}
-	if g.DeviceID != existing.DeviceID || g.CenterUID != existing.CenterUID || g.LaohuUserID != existing.LaohuUserID {
-		return ErrTajiduoImmutable
-	}
-	data, err := s.sealTajiduo(id, g)
-	if err != nil {
-		return err
-	}
-	return s.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) (mirrorChange, error) {
-		if _, err := tx.ExecContext(ctx, `UPDATE account_tajiduo SET center_uid = ?, file = ?, updated_at = ? WHERE account_id = ?`,
-			g.CenterUID, data, database.Stamp(s.now()), id); err != nil {
+	return s.writeTx(context.Background(), func(ctx context.Context, tx *sql.Tx) (mirrorChange, error) {
+		existing, err := s.readTajiduo(id, tx.QueryRowContext(ctx, tajiduoQuery, id))
+		if err != nil {
+			return mirrorChange{}, err
+		}
+		defer existing.Wipe()
+		if existing.DeviceID != grant.DeviceID || existing.CenterUID != grant.CenterUID || existing.LaohuUserID != grant.LaohuUserID {
+			return mirrorChange{}, ErrTajiduoImmutable
+		}
+		if expected != nil && (existing.RoleID != grant.RoleID || subtle.ConstantTimeCompare([]byte(existing.RefreshToken), []byte(*expected)) != 1) {
+			return mirrorChange{}, ErrTajiduoConflict
+		}
+		data, err := s.sealTajiduo(id, grant)
+		if err != nil {
+			return mirrorChange{}, err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE account_tajiduo SET file = ?, updated_at = ? WHERE account_id = ?`, data, database.Stamp(s.now()), id)
+		if err != nil {
 			return mirrorChange{}, fmt.Errorf("accounts: update Tajiduo: %w", err)
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return mirrorChange{}, err
+		}
+		if count != 1 {
+			return mirrorChange{}, ErrNoTajiduo
 		}
 		return mirrorChange{write: map[string][]byte{id + tajiduoExt: data}}, nil
 	})
+}
+
+func (s *Store) LockTajiduoRefresh(ctx context.Context, id string) (func(), error) {
+	if !isLowerHex(id, 32) {
+		return nil, ErrNoTajiduo
+	}
+	lock, err := s.accountLock(ctx, "tajiduo-refresh.lock")
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	return func() { _ = lock.Release() }, nil
 }
 
 // UnlinkTajiduo deletes the Tajiduo attachment for id. It is idempotent: a

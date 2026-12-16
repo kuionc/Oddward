@@ -4,7 +4,6 @@ package launcher
 
 import (
 	"context"
-	"log"
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/launcher/state"
@@ -46,20 +45,33 @@ func (s *Shell) beginHomeAccounts(f state.Effect) {
 // rememberHomeAccount makes one saved account the next account the game login
 // window proposes. It does not touch the running session.
 func (s *Shell) rememberHomeAccount(f state.Effect) {
-	if s.HomeAccountUse == nil || f.Path == "" {
+	s.setRoleAvatar(nil)
+	s.checkinLaunch = false
+	s.wishLink.statusPending = false
+	s.wishLink.phone, s.wishLink.code, s.wishLink.status = "", "", ""
+	s.wishLink.roles = nil
+	if s.wishLink.cancel != nil {
+		s.wishLink.cancel()
+	}
+	use := s.HomeAccountUse
+	if use == nil || f.Path == "" {
+		s.Dispatch(state.Event{Kind: state.HomeAccountRemembered, Path: f.Path, Message: "无法切换账号"})
 		return
 	}
 	parent, out, wake := s.ctx, s.accountOut, s.wake
 	go func() {
 		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 		defer cancel()
-		if err := s.HomeAccountUse(ctx, f.Path); err != nil {
-			log.Printf("remember account: %v", err)
-			return
+		event := state.Event{Kind: state.HomeAccountRemembered, Path: f.Path}
+		if err := use(ctx, f.Path); err != nil {
+			event.Message = "无法切换账号"
 		}
-		if wake != nil {
-			wake()
+		select {
+		case out <- event:
+			if wake != nil {
+				wake()
+			}
+		case <-parent.Done():
 		}
-		_ = out
 	}()
 }

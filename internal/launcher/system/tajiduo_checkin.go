@@ -16,6 +16,21 @@ import (
 
 var _ launcher.CheckInBackend = (*TajiduoBackend)(nil)
 
+func (link *tajiduoLink) enterLedger(ctx context.Context) error {
+	select {
+	case link.ledger <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-link.ctx.Done():
+		return link.ctx.Err()
+	}
+}
+
+func (link *tajiduoLink) leaveLedger() {
+	<-link.ledger
+}
+
 // checkInFailure maps an internal error to the coarse reason the page shows.
 // Cancellation is passed through so a closing window stops quietly.
 func checkInFailure(err error) error {
@@ -63,8 +78,6 @@ func checkInFailureKind(err error) state.CheckInFailure {
 // today's state; a recoverable refresh failure is reported inside the snapshot
 // so the page keeps showing what is already known.
 func (b *TajiduoBackend) CheckInState(ctx context.Context, refresh bool) (launcher.CheckInSnapshot, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	var out launcher.CheckInSnapshot
 	out.Day = checkin.Day(time.Now())
 	if err := ctx.Err(); err != nil {
@@ -79,9 +92,10 @@ func (b *TajiduoBackend) CheckInState(ctx context.Context, refresh bool) (launch
 	}
 	out.AccountID = id
 	if id == "" {
+		b.AccountChanged()
 		return out, nil
 	}
-	link, err := b.savedLink(id)
+	link, err := b.savedLink(ctx, id)
 	switch {
 	case errors.Is(err, accounts.ErrNoTajiduo):
 		return out, nil
@@ -92,6 +106,12 @@ func (b *TajiduoBackend) CheckInState(ctx context.Context, refresh bool) (launch
 		return out, nil
 	case err != nil:
 		return out, checkInFailure(err)
+	}
+	if refresh {
+		if err := link.enterLedger(ctx); err != nil {
+			return out, err
+		}
+		defer link.leaveLedger()
 	}
 	grant := link.session.Grant()
 	out.Linked, out.RoleID = true, grant.RoleID
@@ -142,18 +162,8 @@ func (b *TajiduoBackend) CheckInState(ctx context.Context, refresh bool) (launch
 	if !refresh || out.NeedsRelink {
 		return out, nil
 	}
-	a, err := link.session.Access(ctx)
-	if err != nil {
-		if kind := checkInFailureKind(err); kind == state.CheckInFailureAuth || kind == state.CheckInFailureMismatch {
-			// The local link is still readable; only its credential is unusable.
-			// Keep the snapshot so the page can offer a relink instead of
-			// dropping back to "not linked" and losing the account context.
-			out.NeedsRelink, out.Fail = true, kind
-			return out, nil
-		}
-		out.Fail = checkInFailureKind(err)
-		return out, nil
-	}
+	ctx, cancel := link.request(ctx)
+	defer cancel()
 	for k := 0; k < state.CheckInKinds; k++ {
 		kind := state.CheckInKind(k)
 		key := b.signKey(id, grant.RoleID, kind, today)
@@ -163,13 +173,14 @@ func (b *TajiduoBackend) CheckInState(ctx context.Context, refresh bool) (launch
 			// result recorded for this role: only that role's own write can.
 			continue
 		}
-		signed, err := b.client.CommunitySignState(ctx, a)
+		signed, err := tajiduo.DoRead(ctx, link.session, b.client.CommunitySignState)
 		if err != nil {
-			if failure := checkInFailureKind(err); failure == state.CheckInFailureAuth || failure == state.CheckInFailureMismatch {
+			failure := checkInFailureKind(err)
+			if link.session.NeedsRelink() || failure == state.CheckInFailureAuth || failure == state.CheckInFailureMismatch {
 				out.NeedsRelink, out.Fail = true, failure
 				return out, nil
 			}
-			out.Fail = checkInFailureKind(err)
+			out.Fail = failure
 			return out, nil
 		}
 		if signed {
@@ -223,8 +234,6 @@ func (b *TajiduoBackend) signKey(accountID, roleID string, kind state.CheckInKin
 // the caller confirms it. The intent is stored before the request leaves the
 // process, so a crash leaves a pending answer instead of a silent retry.
 func (b *TajiduoBackend) Sign(ctx context.Context, accountID string, kind state.CheckInKind, confirm bool) (launcher.CheckInOutcome, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	var out launcher.CheckInOutcome
 	out.Kind = kind
 	if err := ctx.Err(); err != nil {
@@ -248,16 +257,18 @@ func (b *TajiduoBackend) Sign(ctx context.Context, accountID string, kind state.
 		// the current credential on its behalf.
 		return out, launcher.CheckInError{Kind: state.CheckInFailureMismatch}
 	}
-	link, err := b.savedLink(id)
+	link, err := b.savedLink(ctx, id)
 	if err != nil {
 		return out, checkInFailure(err)
 	}
-	if !link.committed || link.session.NeedsRelink() {
+	ctx, cancel := link.request(ctx)
+	defer cancel()
+	if err := link.enterLedger(ctx); err != nil {
+		return out, err
+	}
+	defer link.leaveLedger()
+	if link.session.NeedsRelink() {
 		return out, launcher.CheckInError{Kind: state.CheckInFailureAuth}
-	}
-	a, err := link.session.Access(ctx)
-	if err != nil {
-		return out, checkInFailure(err)
 	}
 	// The ledger lock only covers one write, so a second launcher process could
 	// still decide "not signed yet" at the same time. Hold a lease for the whole
@@ -269,7 +280,7 @@ func (b *TajiduoBackend) Sign(ctx context.Context, accountID string, kind state.
 	}
 	defer release()
 	now := time.Now()
-	key := b.signKey(id, a.RoleID, kind, checkin.Day(now))
+	key := b.signKey(id, link.session.Grant().RoleID, kind, checkin.Day(now))
 	out.At, out.Known = now, true
 
 	// The ledger decides what a click may do. A clean answer already recorded
@@ -299,7 +310,7 @@ func (b *TajiduoBackend) Sign(ctx context.Context, accountID string, kind state.
 	}
 
 	if kind == state.CheckCommunity {
-		signed, err := b.client.CommunitySignState(ctx, a)
+		signed, err := tajiduo.DoRead(ctx, link.session, b.client.CommunitySignState)
 		if err != nil {
 			// Nothing was written yet, so this is a clean failure.
 			out.Result, out.Failure = state.CheckResultFailed, checkInFailureKind(err)
@@ -313,6 +324,14 @@ func (b *TajiduoBackend) Sign(ctx context.Context, accountID string, kind state.
 		}
 	}
 
+	access, err := link.session.Access(ctx)
+	if err != nil {
+		return out, checkInFailure(err)
+	}
+	if err := b.current(ctx, id); err != nil {
+		return out, checkInFailure(err)
+	}
+
 	// The intent is durable before the request leaves the process: a crash or
 	// a lost answer keeps it pending instead of retrying it later.
 	if err := b.checkin.Put(ctx, checkin.Record{AccountID: key.AccountID, RoleID: key.RoleID, Kind: key.Kind, Date: key.Date, Result: checkin.Pending, At: now}); err != nil {
@@ -321,7 +340,7 @@ func (b *TajiduoBackend) Sign(ctx context.Context, accountID string, kind state.
 	}
 
 	if kind == state.CheckCommunity {
-		reward, err := b.client.CommunitySign(ctx, a)
+		reward, err := b.client.CommunitySign(ctx, access)
 		switch {
 		case err == nil:
 			out.Result = state.CheckResultSuccess
@@ -332,20 +351,20 @@ func (b *TajiduoBackend) Sign(ctx context.Context, accountID string, kind state.
 			out.Result, out.Signed = state.CheckResultAlready, true
 			out.Detail = "服务器显示今日已签到"
 		default:
-			out.Result, out.Failure = lostAnswer(err)
+			signFailure(ctx, link.session, access, err, &out)
 		}
 		b.finish(ctx, key, checkin.Result(out.Result), out.Detail, now)
 		return out, nil
 	}
 
-	err = b.client.GameSign(ctx, a)
+	err = b.client.GameSign(ctx, access)
 	switch {
 	case err == nil:
 		out.Result, out.Signed = state.CheckResultSuccess, true
-		out.Detail = b.gameRewardText(ctx, a)
+		out.Detail = b.gameRewardText(ctx, link.session)
 	case errors.Is(err, tajiduo.ErrAlreadySigned):
 		// The state is account-wide, so it is checked before claiming success.
-		if again, stateErr := b.client.GameSignState(ctx, a); stateErr == nil && again.TodaySign {
+		if again, stateErr := tajiduo.DoRead(ctx, link.session, b.client.GameSignState); stateErr == nil && again.TodaySign {
 			out.Result, out.Signed = state.CheckResultAlready, true
 			out.Detail = "服务器显示今日奖励已领取"
 		} else {
@@ -353,10 +372,27 @@ func (b *TajiduoBackend) Sign(ctx context.Context, accountID string, kind state.
 			out.Detail = "服务器称已签到，但状态未确认"
 		}
 	default:
-		out.Result, out.Failure = lostAnswer(err)
+		signFailure(ctx, link.session, access, err, &out)
+	}
+	if link.session.NeedsRelink() {
+		out.Failure = state.CheckInFailureAuth
 	}
 	b.finish(ctx, key, checkin.Result(out.Result), out.Detail, now)
 	return out, nil
+}
+
+func signFailure(ctx context.Context, session *tajiduo.Session, access tajiduo.Access, err error, out *launcher.CheckInOutcome) {
+	if !errors.Is(err, tajiduo.ErrAuthExpired) {
+		out.Result, out.Failure = lostAnswer(err)
+		return
+	}
+	session.InvalidateAccess(access.Token)
+	out.Result = state.CheckResultFailed
+	if _, refreshErr := session.Access(ctx); refreshErr != nil {
+		out.Failure = checkInFailureKind(refreshErr)
+		return
+	}
+	out.Detail = "会话已刷新，请重新点击签到"
 }
 
 // lostAnswer classifies a write that did not return a clean answer. Anything
@@ -387,12 +423,12 @@ func atOrNow(at time.Time) time.Time {
 
 // gameRewardText describes the item the server awarded. It is best-effort: an
 // unreadable reward list leaves the detail empty rather than inventing one.
-func (b *TajiduoBackend) gameRewardText(ctx context.Context, a tajiduo.Access) string {
-	signState, err := b.client.GameSignState(ctx, a)
+func (b *TajiduoBackend) gameRewardText(ctx context.Context, session *tajiduo.Session) string {
+	signState, err := tajiduo.DoRead(ctx, session, b.client.GameSignState)
 	if err != nil || signState.Days <= 0 {
 		return ""
 	}
-	rewards, err := b.client.GameRewards(ctx, a)
+	rewards, err := tajiduo.DoRead(ctx, session, b.client.GameRewards)
 	if err != nil || signState.Days > len(rewards) {
 		return ""
 	}
@@ -405,8 +441,6 @@ func (b *TajiduoBackend) gameRewardText(ctx context.Context, a tajiduo.Access) s
 
 // RoleStatus reads the role summary; the server is the only source of numbers.
 func (b *TajiduoBackend) RoleStatus(ctx context.Context) (state.CheckInRole, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return state.CheckInRole{}, err
 	}
@@ -420,15 +454,13 @@ func (b *TajiduoBackend) RoleStatus(ctx context.Context) (state.CheckInRole, err
 	if id == "" {
 		return state.CheckInRole{}, launcher.CheckInError{Kind: state.CheckInFailureAuth}
 	}
-	link, err := b.savedLink(id)
+	link, err := b.savedLink(ctx, id)
 	if err != nil {
 		return state.CheckInRole{}, checkInFailure(err)
 	}
-	a, err := link.session.Access(ctx)
-	if err != nil {
-		return state.CheckInRole{}, checkInFailure(err)
-	}
-	home, err := b.client.RoleHome(ctx, a)
+	ctx, cancel := link.request(ctx)
+	defer cancel()
+	home, err := tajiduo.DoRead(ctx, link.session, b.client.RoleHome)
 	if err != nil {
 		return state.CheckInRole{}, checkInFailure(err)
 	}
@@ -440,6 +472,9 @@ func (b *TajiduoBackend) RoleStatus(ctx context.Context) (state.CheckInRole, err
 		if png, err := b.client.Avatar(ctx, home.Avatar); err == nil {
 			avatar.PNG = png
 		}
+	}
+	if err := b.current(ctx, id); err != nil {
+		return state.CheckInRole{}, checkInFailure(err)
 	}
 	return state.CheckInRole{
 		RoleID: home.RoleID, Name: home.RoleName, Server: home.ServerName,
@@ -487,8 +522,6 @@ func checkInDetails(home tajiduo.RoleHome) *state.CheckInDetails {
 
 // SetAuto persists one automatic switch for the saved account.
 func (b *TajiduoBackend) SetAuto(ctx context.Context, accountID string, kind state.CheckInKind, enabled bool) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
