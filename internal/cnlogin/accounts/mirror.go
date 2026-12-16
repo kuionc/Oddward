@@ -132,6 +132,39 @@ func mirrorIndexBytes(files map[string][]byte) ([]byte, error) {
 // are written, the digest no longer matches and the next start reconciles the
 // files into the database.
 func (s *Store) writeTx(ctx context.Context, write func(context.Context, *sql.Tx) (mirrorChange, error)) error {
+	lock, err := s.accountLock(ctx, "lock")
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	return s.writeTxLocked(ctx, write)
+}
+
+func (s *Store) accountLock(ctx context.Context, name string) (*database.Lock, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.checkDir(); err != nil {
+		return nil, err
+	}
+	path := s.mirrorPath(name)
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() || isReparse(info) {
+			return nil, ErrUnsafePath
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	} else if file, err := createPrivate(path); err == nil {
+		if err := file.Close(); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	return database.AcquireLock(ctx, path)
+}
+
+func (s *Store) writeTxLocked(ctx context.Context, write func(context.Context, *sql.Tx) (mirrorChange, error)) error {
 	if err := s.checkDir(); err != nil {
 		return err
 	}

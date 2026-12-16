@@ -8,7 +8,7 @@
 
 从 [Go 官方下载页](https://go.dev/dl/) 获取工具链并核对官方校验值。可以安装到 PATH，也可以将压缩包解压到项目的 `.tools/go1.27.3`，使 Go 位于 `.tools/go1.27.3/go/bin/go.exe`。
 
-`scripts/go.ps1` 优先使用项目内工具链，否则使用 PATH 中的同版本 Go。脚本固定 `windows/amd64`、关闭 cgo，并禁止隐式切换工具链；环境设置只对当前调用生效。
+`scripts/go.ps1` 优先使用项目内工具链，否则使用 PATH 中的同版本 Go。脚本固定 `windows/amd64`、默认关闭 cgo，并禁止隐式切换工具链；仅 `test -race` 为竞态检测启用 cgo，需安装兼容的 MinGW-w64 编译器。环境设置只对当前调用生效。
 
 ## 开发构建
 

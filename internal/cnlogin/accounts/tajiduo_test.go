@@ -4,6 +4,8 @@ package accounts
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -62,6 +64,71 @@ func mustLink(t *testing.T, s *Store, id string, g TajiduoGrant) {
 	t.Helper()
 	if err := s.LinkTajiduo(id, g); err != nil {
 		t.Fatalf("LinkTajiduo: %v", err)
+	}
+}
+
+func TestTajiduoMirrorWriteLease(t *testing.T) {
+	store, dir, _ := newTestStore(t)
+	account := mustSave(t, store, "A", sampleSecret(1))
+	mustLink(t, store, account.ID, sampleGrant(1))
+	lock, err := database.AcquireLock(t.Context(), filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+	defer cancel()
+	if err := store.writeTx(ctx, func(context.Context, *sql.Tx) (mirrorChange, error) {
+		t.Error("持锁期间仍进入镜像写事务")
+		return mirrorChange{}, nil
+	}); !errors.Is(err, database.ErrBusy) {
+		t.Fatalf("写锁未生效：%v", err)
+	}
+}
+
+func TestTajiduoConcurrentUpdates(t *testing.T) {
+	store, dir, protector := newTestStore(t)
+	other, err := Open(store.db, dir, protector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := mustSave(t, store, "A", sampleSecret(1))
+	grant := sampleGrant(1)
+	mustLink(t, store, account.ID, grant)
+	release, err := store.LockTajiduoRefresh(t.Context(), account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Millisecond)
+	defer cancel()
+	if unlock, err := other.LockTajiduoRefresh(ctx, account.ID); !errors.Is(err, context.DeadlineExceeded) {
+		if unlock != nil {
+			unlock()
+		}
+		t.Fatal("第二个实例获得了刷新锁")
+	}
+	old := grant.RefreshToken
+	grant.RefreshToken = "rotated"
+	if err := store.UpdateTajiduoIfMatch(account.ID, old, grant); err != nil {
+		t.Fatal(err)
+	}
+	before := tajiduoRowBytes(t, store, account.ID)
+	if err := other.UpdateTajiduoIfMatch(account.ID, old, sampleGrant(1)); !errors.Is(err, ErrTajiduoConflict) {
+		t.Fatal("未拒绝陈旧更新")
+	}
+	path := tajiduoPath(dir, account.ID)
+	if mirror, err := os.ReadFile(path); err != nil || !bytes.Equal(before, mirror) || !bytes.Equal(before, tajiduoRowBytes(t, other, account.ID)) {
+		t.Fatal("陈旧更新覆盖了附件")
+	}
+	if err := other.UnlinkTajiduo(account.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(store.UpdateTajiduo(account.ID, grant), ErrNoTajiduo) || !errors.Is(store.UpdateTajiduoIfMatch(account.ID, old, grant), ErrNoTajiduo) {
+		t.Fatal("已解除关联的附件仍可更新")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("已删除的镜像被恢复")
 	}
 }
 

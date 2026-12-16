@@ -107,6 +107,7 @@ func decodeImageRGBA(data []byte) image.Image {
 type Shell struct {
 	Model                 state.Model
 	WishLinkBackend       WishLinkBackend
+	CloseTajiduo          func()
 	wishLink              wishLinkMedia
 	WishBackend           WishArchiveBackend
 	WishImages            wishImageSource
@@ -391,6 +392,9 @@ func (s *Shell) apply(fx []state.Effect) {
 func (s *Shell) Dispose() {
 	s.stopAllTimers()
 	s.cancel()
+	if s.CloseTajiduo != nil {
+		s.CloseTajiduo()
+	}
 	s.disposeGallery()
 	s.updateNotesMedia.dispose()
 	s.cancelManagedWork()
@@ -662,6 +666,11 @@ func (s *Shell) syncHomeAccounts() {
 	for {
 		select {
 		case e := <-s.accountOut:
+			if e.Kind == state.HomeAccountRemembered {
+				s.Dispatch(e)
+				s.beginWishLinkStatus()
+				continue
+			}
 			s.accountsPending = false
 			s.Dispatch(e)
 		default:

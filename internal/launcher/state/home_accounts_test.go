@@ -62,6 +62,20 @@ func TestHomeAccountsToggleOnlyOnHomeWithoutOverlay(t *testing.T) {
 	}
 }
 
+func TestHomeAccountUseFencesOldResults(t *testing.T) {
+	model := Initial()
+	model.HomeAccounts.Count = 1
+	model.HomeAccounts.Accounts[0] = SavedAccount{ID: "new"}
+	model.CheckIn.AccountID = "old"
+	model.CheckIn.StatusToken = 4
+	model.Wish.Link = WishLinkState{AccountID: "old", Token: 5, Phase: WishLinked}
+	model, _ = Reduce(model, Event{Kind: HomeAccountUse})
+	model, _ = Reduce(model, Event{Kind: CheckInStatusLoaded, Token: 4, Check: CheckInPayload{Role: CheckInRole{RoleID: "old-role"}}})
+	if model.CheckIn.Role.RoleID != "" || model.Wish.Link.Token <= 5 || model.Wish.Link.Phase == WishLinked {
+		t.Fatal("切号后仍使用旧角色或旧关联")
+	}
+}
+
 func TestHomeAccountUseRemembersTheChoice(t *testing.T) {
 	m := Initial()
 	m.HomeAccounts.Count, m.HomeAccounts.Accounts[0] = 1, SavedAccount{ID: "id-1", Label: "138****0001"}

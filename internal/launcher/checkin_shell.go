@@ -107,7 +107,7 @@ func (s *Shell) pumpCheckInAuto() {
 		backend, ctx, wake := s.CheckInBackend, s.ctx, s.wake
 		s.checkinAutoBusy = true
 		go func() {
-			payload := state.CheckInPayload{Kind: kind, Enabled: want}
+			payload := state.CheckInPayload{AccountID: accountID, Kind: kind, Enabled: want}
 			if err := backend.SetAuto(ctx, accountID, kind, want); err != nil {
 				// Nothing was written: report the value still on disk so the
 				// reducer can put the switch back.
@@ -175,7 +175,7 @@ func (s *Shell) syncCheckIn() {
 				s.checkinAutoBusy = false
 			}
 			s.Dispatch(event)
-			if event.Kind == state.CheckInStatusLoaded {
+			if event.Kind == state.CheckInStatusLoaded && event.Token == s.Model.CheckIn.StatusToken {
 				s.setRoleAvatar(event.Check.Role.Avatar)
 			}
 			continue
@@ -183,7 +183,7 @@ func (s *Shell) syncCheckIn() {
 		}
 		break
 	}
-	if s.CheckInBackend == nil {
+	if s.CheckInBackend == nil || s.Model.HomeAccounts.Saving {
 		return
 	}
 	dataPage := s.Model.Page == state.CheckIn || s.Model.Page == state.GameData || s.Model.Page == state.Home

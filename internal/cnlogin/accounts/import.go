@@ -64,9 +64,11 @@ func (s *Store) ImportLegacy(ctx context.Context) error {
 		// publish a mirror, and the rows remain the only authority.
 		return nil
 	}
-	if err := s.checkDir(); err != nil {
+	lock, err := s.accountLock(ctx, "lock")
+	if err != nil {
 		return err
 	}
+	defer lock.Release()
 	// Snapshot the legacy directory once: compute the current index digest and
 	// newest modtime in a single pass instead of re-reading every file multiple
 	// times on steady-state cold starts.
@@ -143,12 +145,12 @@ func (s *Store) importLegacy(ctx context.Context) (string, string, error) {
 		// No legacy source. The rows stay as they are and only the index is
 		// recorded, so the next start does not consider the directory stale
 		// forever.
-		err := s.writeTx(ctx, func(context.Context, *sql.Tx) (mirrorChange, error) {
+		err := s.writeTxLocked(ctx, func(context.Context, *sql.Tx) (mirrorChange, error) {
 			return mirrorChange{}, nil
 		})
 		return "legacy-files", "no legacy account files", err
 	}
-	err = s.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) (mirrorChange, error) {
+	err = s.writeTxLocked(ctx, func(ctx context.Context, tx *sql.Tx) (mirrorChange, error) {
 		// The files describe the whole account set, so they replace it. An empty
 		// set is the previous build deleting the last account, which must delete
 		// the row too: resurrecting removed credentials would be a leak, not a

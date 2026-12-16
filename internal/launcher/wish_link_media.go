@@ -89,7 +89,7 @@ func (s *Shell) applyWishLinkEffect(f state.Effect) bool {
 	return true
 }
 func (s *Shell) beginWishLinkStatus() {
-	if s.WishLinkBackend == nil || s.wishLink.statusPending {
+	if s.WishLinkBackend == nil || s.wishLink.statusPending || s.Model.HomeAccounts.Saving {
 		return
 	}
 	s.wishLink.statusPending = true

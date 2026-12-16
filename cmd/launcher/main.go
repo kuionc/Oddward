@@ -147,6 +147,7 @@ func main() {
 	mygo.App.WhenReady(func() {
 		s := newApplicationShell(*demo)
 		tajiduoBackend := system.NewTajiduoBackend(accountStore, tajiduoClient, wishArchives, checkInRecords)
+		s.CloseTajiduo = tajiduoBackend.Close
 		s.WishLinkBackend = tajiduoBackend
 		s.CheckInBackend = tajiduoBackend
 		s.WishBackend, s.WishLocation = wishArchives, time.Local
@@ -188,7 +189,11 @@ func main() {
 			return out, last, nil
 		}
 		s.HomeAccountUse = func(_ context.Context, id string) error {
-			return accountStore.SetLast(id)
+			if err := accountStore.SetLast(id); err != nil {
+				return err
+			}
+			tajiduoBackend.AccountChanged()
+			return nil
 		}
 		openExternal := func(raw string) {
 			valid, ok := validateExternalURL(raw)
