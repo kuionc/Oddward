@@ -65,22 +65,137 @@ func TestTajiduoAccountSwitchDuringRefresh(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := world.backend.RoleStatus(t.Context()); done <- err }()
 	<-started
-	defer close(resume)
 	if err := world.store.SetLast(other.ID); err != nil {
+		close(resume)
 		t.Fatal(err)
 	}
 	world.backend.AccountChanged()
 	select {
 	case err := <-done:
 		if err == nil {
+			close(resume)
 			t.Fatal("切号后返回旧账号数据")
 		}
 	case <-time.After(time.Second):
+		close(resume)
 		t.Fatal("切号未取消旧轮换")
 	}
 	status, err := world.backend.Status(t.Context())
 	if err != nil || status.AccountID != other.ID || status.Linked {
+		close(resume)
 		t.Fatal("新账号继承了旧关联")
+	}
+
+	// Switch back to the original account while the detached rotation is still
+	// finishing, then release the server response: the rotated refresh token
+	// must be persisted so the original account can continue refreshing without
+	// needing relink.
+	if err := world.store.SetLast(world.accountID); err != nil {
+		close(resume)
+		t.Fatal(err)
+	}
+	world.backend.AccountChanged()
+	switchedBack := make(chan error, 1)
+	go func() { _, err := world.backend.RoleStatus(t.Context()); switchedBack <- err }()
+	close(resume)
+	select {
+	case err := <-switchedBack:
+		if err != nil {
+			t.Fatalf("切回原账号后无法继续续期：%v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("切回原账号后刷新超时")
+	}
+	if world.count(func() int { return world.rotations }) != 2 {
+		t.Fatalf("切回原账号后轮换次数 = %d, want 2", world.count(func() int { return world.rotations }))
+	}
+	saved, err := world.store.UnlockTajiduo(world.accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer saved.Wipe()
+	if saved.RefreshToken != "fake-rotated-2" {
+		t.Fatalf("切回原账号后落库凭据异常: got %q, want fake-rotated-2", saved.RefreshToken)
+	}
+}
+
+func TestTajiduoCloseDuringRefreshPersistsRotatedGrant(t *testing.T) {
+	world := newCheckInWorld(t, true)
+	started, resume := make(chan struct{}), make(chan struct{})
+	world.mu.Lock()
+	world.refreshEntered, world.releaseRefresh = started, resume
+	world.mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() { _, err := world.backend.RoleStatus(t.Context()); done <- err }()
+	<-started
+
+	closed := make(chan struct{})
+	go func() {
+		world.backend.Close()
+		close(closed)
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			close(resume)
+			t.Fatal("退出时旧请求不应返回角色数据")
+		}
+	case <-time.After(time.Second):
+		close(resume)
+		t.Fatal("退出未立即取消等待中的请求")
+	}
+
+	// Release the server response while Close is draining in-flight rotations.
+	close(resume)
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close 未在轮换落库后及时返回")
+	}
+
+	// A fresh backend after restart must reuse the persisted rotated token.
+	restarted := NewTajiduoBackend(world.db, world.store, world.backend.client, nil, nil)
+	defer restarted.Close()
+	if _, err := restarted.RoleStatus(t.Context()); err != nil {
+		t.Fatalf("重启后无法使用退出期间落库的新凭据：%v", err)
+	}
+	if world.count(func() int { return world.rotations }) != 2 {
+		t.Fatalf("重启后轮换次数 = %d, want 2", world.count(func() int { return world.rotations }))
+	}
+}
+
+func TestTajiduoCloseDuringHungRefreshRespectsGraceTimeout(t *testing.T) {
+	world := newCheckInWorld(t, true)
+	world.backend.closeGrace = 120 * time.Millisecond
+	started, resume := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(resume) })
+	world.mu.Lock()
+	world.refreshEntered, world.releaseRefresh = started, resume
+	world.mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() { _, err := world.backend.RoleStatus(t.Context()); done <- err }()
+	<-started
+
+	closed := make(chan struct{})
+	go func() {
+		world.backend.Close()
+		close(closed)
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("退出时挂起请求不应成功")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("退出未立即取消请求")
+	}
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("服务端挂死时 Close 未按宽限超时返回")
 	}
 }
 
@@ -169,6 +284,9 @@ func TestTajiduoUnlinkDuringRotation(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Error("失效请求返回了角色信息")
 	}
+	// Drain any detached refresh persistence attempt and confirm the unlinked
+	// attachment and mirror were not resurrected.
+	world.backend.Close()
 	if _, err := world.store.UnlockTajiduo(world.accountID); !errors.Is(err, accounts.ErrNoTajiduo) {
 		t.Error("解除关联后仍有附件")
 	}

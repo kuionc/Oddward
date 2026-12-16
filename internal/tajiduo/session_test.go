@@ -337,3 +337,99 @@ func TestSessionRefreshNowCoalescesAndRespectsTerminal(t *testing.T) {
 		t.Fatalf("terminal RefreshNow retried: err=%v rotations=%d", err, rotations.Load())
 	}
 }
+
+func TestSessionLifecycleCancelStillPersistsRotatedGrant(t *testing.T) {
+	started, resume := make(chan struct{}), make(chan struct{})
+	persisted, finished := make(chan Grant, 1), make(chan struct{})
+	client := fakeClient(t, func(writer http.ResponseWriter, request *http.Request) {
+		close(started)
+		<-resume
+		refreshed(writer)
+	})
+	lifeCtx, cancelLife := context.WithCancel(t.Context())
+	session := NewSessionWithOptions(client, testGrant(), func(next Grant) error {
+		persisted <- next
+		return nil
+	}, SessionOptions{
+		LifecycleCtx: lifeCtx,
+		CommitCtx:    t.Context(),
+		BeginRefresh: func() (func(), bool) {
+			return func() { close(finished) }, true
+		},
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := session.Access(t.Context())
+		done <- err
+	}()
+	<-started
+	cancelLife()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("caller error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("caller did not cancel promptly on LifecycleCtx cancellation")
+	}
+	close(resume)
+	select {
+	case got := <-persisted:
+		if got.RefreshToken != "refresh-new-secret" {
+			t.Fatalf("persisted wrong refresh token: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("rotated grant was not persisted after LifecycleCtx cancellation")
+	}
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("BeginRefresh finish hook did not run")
+	}
+	if session.CachedAccess().Token != "" {
+		t.Fatal("cancelled session exposed cached access token")
+	}
+	if session.NeedsRelink() {
+		t.Fatal("lifecycle cancellation marked session terminal")
+	}
+}
+
+func TestSessionLifecycleCancelBeforeRefreshSkipsNetwork(t *testing.T) {
+	var hits, commits atomic.Int32
+	client := fakeClient(t, func(writer http.ResponseWriter, request *http.Request) {
+		hits.Add(1)
+		refreshed(writer)
+	})
+	lockEntered := make(chan struct{})
+	lifeCtx, cancelLife := context.WithCancel(t.Context())
+	session := NewSessionWithOptions(client, testGrant(), func(Grant) error {
+		commits.Add(1)
+		return nil
+	}, SessionOptions{
+		LifecycleCtx: lifeCtx,
+		CommitCtx:    t.Context(),
+		LockRefresh: func(ctx context.Context) (func(), error) {
+			close(lockEntered)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := session.Access(t.Context())
+		done <- err
+	}()
+	<-lockEntered
+	cancelLife()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("did not abort while waiting on LockRefresh")
+	}
+	if hits.Load() != 0 || commits.Load() != 0 {
+		t.Fatalf("expected zero network/persist calls, got hits=%d commits=%d", hits.Load(), commits.Load())
+	}
+}

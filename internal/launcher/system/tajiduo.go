@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nerv-base/Oddward/internal/checkin"
 	"github.com/nerv-base/Oddward/internal/cnlogin/accounts"
@@ -16,12 +17,19 @@ import (
 	"github.com/nerv-base/Oddward/internal/tajiduo"
 )
 
+const (
+	defaultTajiduoCloseGrace  = 3 * time.Second
+	defaultTajiduoDetachGrace = 5 * time.Second
+)
+
 // TajiduoBackend serializes staged links and local attachment commits. Secrets
 // stay here and inside Session; no raw error is returned across the UI boundary.
 type TajiduoBackend struct {
 	mu               sync.Mutex
 	ctx              context.Context
 	cancel           context.CancelFunc
+	commitCtx        context.Context
+	commitCancel     context.CancelFunc
 	generation       uint64
 	db               *database.DB
 	accounts         *accounts.Store
@@ -37,6 +45,12 @@ type TajiduoBackend struct {
 	keepaliveCancel  context.CancelFunc
 	keepaliveWG      sync.WaitGroup
 	onStateChange    func()
+	closeGrace       time.Duration
+	refreshMu        sync.Mutex
+	closed           bool
+	refreshWG        sync.WaitGroup
+	closeOnce        sync.Once
+	closeDone        chan struct{}
 }
 type tajiduoLink struct {
 	session   *tajiduo.Session
@@ -53,9 +67,12 @@ var _ launcher.TajiduoSessionBackend = (*TajiduoBackend)(nil)
 
 func NewTajiduoBackend(db *database.DB, store *accounts.Store, client *tajiduo.Client, archives *WishArchives, records *checkin.Store) *TajiduoBackend {
 	ctx, cancel := context.WithCancel(context.Background())
+	commitCtx, commitCancel := context.WithCancel(context.Background())
 	return &TajiduoBackend{
 		ctx:          ctx,
 		cancel:       cancel,
+		commitCtx:    commitCtx,
+		commitCancel: commitCancel,
 		db:           db,
 		accounts:     store,
 		client:       client,
@@ -64,6 +81,7 @@ func NewTajiduoBackend(db *database.DB, store *accounts.Store, client *tajiduo.C
 		sessions:     map[string]*tajiduoLink{},
 		devices:      map[string]string{},
 		keepaliveCfg: DefaultKeepaliveConfig(),
+		closeDone:    make(chan struct{}),
 	}
 }
 func tajiduoFailure(err error) error {
@@ -117,12 +135,78 @@ func toAccountGrant(g tajiduo.Grant) accounts.TajiduoGrant {
 func fromAccountGrant(g accounts.TajiduoGrant) tajiduo.Grant {
 	return tajiduo.Grant{DeviceID: g.DeviceID, CenterUID: g.CenterUID, RefreshToken: g.RefreshToken, LaohuUserID: g.LaohuUserID, RoleID: g.RoleID}
 }
+func (b *TajiduoBackend) beginRefresh() (func(), bool) {
+	b.refreshMu.Lock()
+	defer b.refreshMu.Unlock()
+	if b.closed {
+		return nil, false
+	}
+	b.refreshWG.Add(1)
+	return b.refreshWG.Done, true
+}
+
+func (b *TajiduoBackend) detachCommitContext(lifecycleCtx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(b.commitCtx, timeout)
+	if lifecycleCtx == nil || defaultTajiduoDetachGrace >= timeout {
+		return ctx, cancel
+	}
+	var (
+		mu    sync.Mutex
+		timer *time.Timer
+		done  bool
+	)
+	stopAfter := context.AfterFunc(lifecycleCtx, func() {
+		mu.Lock()
+		if !done {
+			timer = time.AfterFunc(defaultTajiduoDetachGrace, cancel)
+		}
+		mu.Unlock()
+	})
+	return ctx, func() {
+		stopAfter()
+		mu.Lock()
+		done = true
+		if timer != nil {
+			timer.Stop()
+		}
+		mu.Unlock()
+		cancel()
+	}
+}
+
 func (b *TajiduoBackend) Close() {
-	b.cancel()
-	b.mu.Lock()
-	b.stopKeepaliveLocked()
-	b.mu.Unlock()
-	b.keepaliveWG.Wait()
+	b.closeOnce.Do(func() {
+		defer close(b.closeDone)
+		b.refreshMu.Lock()
+		b.closed = true
+		b.refreshMu.Unlock()
+
+		b.cancel()
+		b.mu.Lock()
+		b.stopKeepaliveLocked()
+		b.mu.Unlock()
+		b.keepaliveWG.Wait()
+
+		done := make(chan struct{})
+		go func() {
+			b.refreshWG.Wait()
+			close(done)
+		}()
+		grace := b.closeGrace
+		if grace <= 0 {
+			grace = defaultTajiduoCloseGrace
+		}
+		timer := time.NewTimer(grace)
+		select {
+		case <-done:
+			timer.Stop()
+		case <-timer.C:
+			b.commitCancel()
+			<-done
+		}
+		b.commitCancel()
+	})
+	<-b.closeDone
 }
 
 func (b *TajiduoBackend) discardLocked(id string) {
@@ -162,7 +246,12 @@ func (b *TajiduoBackend) installLocked(id string, grant tajiduo.Grant, initial t
 	b.discardLocked(id)
 	ctx, cancel := context.WithCancel(b.ctx)
 	link := &tajiduoLink{ctx: ctx, cancel: cancel, committed: committed, ledger: make(chan struct{}, 1)}
-	opts := tajiduo.SessionOptions{InitialAccess: initial, LifecycleCtx: ctx}
+	opts := tajiduo.SessionOptions{
+		InitialAccess: initial,
+		LifecycleCtx:  ctx,
+		CommitCtx:     b.commitCtx,
+		BeginRefresh:  b.beginRefresh,
+	}
 	if committed {
 		opts.LockRefresh = func(ctx context.Context) (func(), error) {
 			return b.accounts.LockTajiduoRefresh(ctx, id)
@@ -182,11 +271,9 @@ func (b *TajiduoBackend) installLocked(id string, grant tajiduo.Grant, initial t
 			return b.recoverGrant(ctx, id, link, expired)
 		}
 		opts.PersistRecovered = func(expired, recovered tajiduo.Grant) error {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			if b.sessions[id] != link || b.current(ctx, id) != nil {
-				return context.Canceled
-			}
+			// CAS inside RecoverTajiduo enforces attachment existence, identity,
+			// role and prior refreshToken match; persist even if lifecycle
+			// cancelled so a freshly minted session is not discarded.
 			return b.accounts.RecoverTajiduo(id, expired.RefreshToken, toAccountGrant(recovered))
 		}
 	}
@@ -194,11 +281,9 @@ func (b *TajiduoBackend) installLocked(id string, grant tajiduo.Grant, initial t
 		if !committed {
 			return ctx.Err()
 		}
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if b.sessions[id] != link || b.current(ctx, id) != nil {
-			return context.Canceled
-		}
+		// CAS inside UpdateTajiduoIfMatch blocks unlinked or replaced
+		// attachments while allowing an already-rotated token to persist even
+		// after an account switch or shutdown cancels link.ctx.
 		return b.accounts.UpdateTajiduoIfMatch(id, link.session.Grant().RefreshToken, toAccountGrant(next))
 	}, opts)
 	b.sessions[id] = link
@@ -254,8 +339,12 @@ func (b *TajiduoBackend) recoverGrant(ctx context.Context, id string, link *taji
 		return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrIdentityMismatch
 	}
 	// Read-only role verification: confirm the server still has the exact bound role;
-	// never call BindRole and never silently switch roles.
-	roles, err := b.client.Roles(ctx, access)
+	// never call BindRole and never silently switch roles. Detach from lifecycle
+	// cancellation (bounded by detachGrace / commitCtx) because the exchange
+	// already succeeded on the server and its refresh token should be persisted.
+	rolesCtx, cancelRoles := b.detachCommitContext(ctx, 20*time.Second)
+	roles, err := b.client.Roles(rolesCtx, access)
+	cancelRoles()
 	if err != nil {
 		return tajiduo.Grant{}, tajiduo.Access{}, err
 	}
@@ -264,9 +353,6 @@ func (b *TajiduoBackend) recoverGrant(ctx context.Context, id string, link *taji
 	}
 	if roles.BoundRoleID != expired.RoleID {
 		return tajiduo.Grant{}, tajiduo.Access{}, tajiduo.ErrIdentityMismatch
-	}
-	if !b.isActiveLink(id, link) || b.current(ctx, id) != nil {
-		return tajiduo.Grant{}, tajiduo.Access{}, context.Canceled
 	}
 	grant.RoleID = expired.RoleID
 	access.RoleID = expired.RoleID

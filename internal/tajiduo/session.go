@@ -14,12 +14,15 @@ import (
 const (
 	DefaultAccessTTL     = time.Hour
 	DefaultRefreshLeeway = 5 * time.Minute
+	defaultDetachGrace   = 5 * time.Second
 )
 
 type SessionOptions struct {
 	Leeway           time.Duration
 	InitialAccess    Access
 	LifecycleCtx     context.Context
+	CommitCtx        context.Context
+	BeginRefresh     func() (func(), bool)
 	LockRefresh      func(context.Context) (func(), error)
 	Reload           func(context.Context, Grant) (Grant, error)
 	Recover          func(context.Context, Grant) (Grant, Access, error)
@@ -131,9 +134,18 @@ func (s *Session) acquire(ctx context.Context, force bool) (Access, error) {
 				return access, nil
 			}
 		}
+		var finish func()
+		if s.opts.BeginRefresh != nil {
+			var ok bool
+			finish, ok = s.opts.BeginRefresh()
+			if !ok {
+				s.mu.Unlock()
+				return Access{}, context.Canceled
+			}
+		}
 		flight = &refreshFlight{done: make(chan struct{})}
 		s.flight = flight
-		go s.refresh(flight, s.grant)
+		go s.refresh(flight, s.grant, finish)
 	}
 	s.mu.Unlock()
 	select {
@@ -154,7 +166,46 @@ func isTerminalSessionError(err error) bool {
 		errors.Is(err, ErrNoBoundRole)
 }
 
-func (s *Session) refresh(flight *refreshFlight, grant Grant) {
+// detachCommitContext derives a bounded context from commitParent that survives
+// lifecycleCtx cancellation for up to grace (capped by timeout), allowing an
+// already-sent token rotation to receive and persist its rotated refresh token
+// without hanging indefinitely on a dead connection.
+func detachCommitContext(commitParent, lifecycleCtx context.Context, timeout, grace time.Duration) (context.Context, context.CancelFunc) {
+	if commitParent == nil {
+		commitParent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(commitParent, timeout)
+	if lifecycleCtx == nil || grace <= 0 || grace >= timeout {
+		return ctx, cancel
+	}
+	var (
+		mu    sync.Mutex
+		timer *time.Timer
+		done  bool
+	)
+	stopAfter := context.AfterFunc(lifecycleCtx, func() {
+		mu.Lock()
+		if !done {
+			timer = time.AfterFunc(grace, cancel)
+		}
+		mu.Unlock()
+	})
+	return ctx, func() {
+		stopAfter()
+		mu.Lock()
+		done = true
+		if timer != nil {
+			timer.Stop()
+		}
+		mu.Unlock()
+		cancel()
+	}
+}
+
+func (s *Session) refresh(flight *refreshFlight, grant Grant, finish func()) {
+	if finish != nil {
+		defer finish()
+	}
 	timeout := 20 * time.Second
 	if s.opts.Recover != nil {
 		timeout = 60 * time.Second
@@ -168,8 +219,13 @@ func (s *Session) refresh(flight *refreshFlight, grant Grant) {
 	if err == nil {
 		s.grant = next
 		s.access = access
-	} else if errors.Is(err, ErrNeedsRelink) && access.Token != "" {
-		s.access = access
+	} else {
+		if validGrant(next) && next != grant && !isTerminalSessionError(err) {
+			s.grant = next
+		}
+		if errors.Is(err, ErrNeedsRelink) && access.Token != "" {
+			s.access = access
+		}
 	}
 	if isTerminalSessionError(err) {
 		s.terminal = err
@@ -179,16 +235,16 @@ func (s *Session) refresh(flight *refreshFlight, grant Grant) {
 	close(flight.done)
 }
 
-func (s *Session) rotate(ctx context.Context, grant Grant) (Grant, Access, error) {
+func (s *Session) rotate(lifecycleCtx context.Context, grant Grant) (Grant, Access, error) {
 	if s.opts.LockRefresh != nil {
-		release, err := s.opts.LockRefresh(ctx)
+		release, err := s.opts.LockRefresh(lifecycleCtx)
 		if err != nil {
 			return grant, Access{}, err
 		}
 		defer release()
 	}
 	if s.opts.Reload != nil {
-		current, err := s.opts.Reload(ctx, grant)
+		current, err := s.opts.Reload(lifecycleCtx, grant)
 		if err != nil {
 			return grant, Access{}, err
 		}
@@ -201,20 +257,37 @@ func (s *Session) rotate(ctx context.Context, grant Grant) (Grant, Access, error
 		s.grant = current
 		s.mu.Unlock()
 	}
-	next, access, err := s.client.Refresh(ctx, grant)
+	if err := lifecycleCtx.Err(); err != nil {
+		return grant, Access{}, err
+	}
+	// Once Refresh is sent, the server may have rotated and invalidated the old
+	// refresh token. Detach from LifecycleCtx cancellation (keeping CommitCtx
+	// and a bounded grace window) so an account switch or shutdown does not
+	// drop the newly minted refresh token before persisting it.
+	refreshCtx, cancelRefresh := detachCommitContext(s.opts.CommitCtx, lifecycleCtx, 20*time.Second, defaultDetachGrace)
+	next, access, err := s.client.Refresh(refreshCtx, grant)
+	cancelRefresh()
 	if err == nil {
-		if err := ctx.Err(); err != nil {
-			return grant, Access{}, err
-		}
 		if s.persist == nil || s.persist(next) != nil {
+			if lcErr := lifecycleCtx.Err(); lcErr != nil {
+				return grant, Access{}, lcErr
+			}
 			return next, access, ErrNeedsRelink
 		}
+		if lcErr := lifecycleCtx.Err(); lcErr != nil {
+			// Persisted safely to storage, but do not expose an access token to
+			// a cancelled lifecycle or caller.
+			return next, Access{}, lcErr
+		}
 		return next, access, nil
+	}
+	if lcErr := lifecycleCtx.Err(); lcErr != nil {
+		return grant, Access{}, lcErr
 	}
 	if !errors.Is(err, ErrAuthExpired) || s.opts.Recover == nil {
 		return grant, Access{}, err
 	}
-	recovered, recAccess, recErr := s.opts.Recover(ctx, grant)
+	recovered, recAccess, recErr := s.opts.Recover(lifecycleCtx, grant)
 	if recErr != nil {
 		if errors.Is(recErr, ErrCredentialRejected) {
 			return grant, Access{}, ErrAuthExpired
@@ -232,9 +305,6 @@ func (s *Session) rotate(ctx context.Context, grant Grant) (Grant, Access, error
 		recAccess.LaohuUserID != recovered.LaohuUserID || recAccess.RoleID != recovered.RoleID {
 		return grant, Access{}, ErrIdentityMismatch
 	}
-	if err := ctx.Err(); err != nil {
-		return grant, Access{}, err
-	}
 	var persistErr error
 	switch {
 	case s.opts.PersistRecovered != nil:
@@ -245,8 +315,14 @@ func (s *Session) rotate(ctx context.Context, grant Grant) (Grant, Access, error
 		persistErr = ErrNeedsRelink
 	}
 	if persistErr != nil {
+		if lcErr := lifecycleCtx.Err(); lcErr != nil {
+			return grant, Access{}, lcErr
+		}
 		// Recovery must never claim success when atomic persistence failed.
 		return grant, Access{}, ErrNeedsRelink
+	}
+	if lcErr := lifecycleCtx.Err(); lcErr != nil {
+		return recovered, Access{}, lcErr
 	}
 	return recovered, recAccess, nil
 }

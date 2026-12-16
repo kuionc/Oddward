@@ -35,6 +35,8 @@ type sessionLifecycleWorld struct {
 	gachaCalls    int
 	signCalls     int
 	roleHomeCalls int
+	rolesEntered  chan struct{}
+	releaseRoles  chan struct{}
 	lastExchangeD string
 
 	srv       *httptest.Server
@@ -131,7 +133,13 @@ func newSessionLifecycleWorld(t *testing.T, linked bool) *sessionLifecycleWorld 
 		case "/usercenter/api/v2/getGameRoles":
 			w.mu.Lock()
 			role := w.boundRoleID
+			entered, release := w.rolesEntered, w.releaseRoles
+			w.rolesEntered, w.releaseRoles = nil, nil
 			w.mu.Unlock()
+			if entered != nil {
+				close(entered)
+				<-release
+			}
 			bindVal := any(0)
 			if role != "" {
 				bindVal = role
@@ -616,4 +624,78 @@ func TestTajiduoKeepaliveCancelsOnSwitchAndClose(t *testing.T) {
 	}
 	w.backend.AccountChanged()
 	w.backend.Close() // Close waits on keepaliveWG; returns immediately only if goroutine exited.
+}
+
+func TestTajiduoAccountSwitchDuringRecoveryPersistsRecoveredGrant(t *testing.T) {
+	ctx := t.Context()
+	w := newSessionLifecycleWorld(t, true)
+	other, err := w.store.Save(accounts.Account{Label: "139****0000"}, accounts.Secret{
+		DeviceID: strings.Repeat("b", 32), ChannelUID: "43", ChannelToken: "other-game-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.store.SetLast(w.accountID); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.backend.SetAutoRecover(ctx, w.accountID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	w.mu.Lock()
+	w.refreshMode = "401"
+	w.rolesEntered, w.releaseRoles = entered, release
+	w.mu.Unlock()
+
+	done := make(chan error, 1)
+	go func() { _, err := w.backend.RoleStatus(ctx); done <- err }()
+	<-entered
+
+	// Switch to Account B while P1 recovery already exchanged game credentials
+	// and is completing read-only role verification.
+	if err := w.store.SetLast(other.ID); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	w.backend.AccountChanged()
+	select {
+	case err := <-done:
+		if err == nil {
+			close(release)
+			t.Fatal("account switch during recovery returned old account data")
+		}
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("account switch did not cancel waiting caller during recovery")
+	}
+
+	// Now allow recovery verification to finish and verify Account A persisted
+	// the recovered DeviceID + RefreshToken cleanly without needing another exchange.
+	w.mu.Lock()
+	w.refreshMode = "ok"
+	w.mu.Unlock()
+	close(release)
+
+	if err := w.store.SetLast(w.accountID); err != nil {
+		t.Fatal(err)
+	}
+	w.backend.AccountChanged()
+	if _, err := w.backend.RoleStatus(ctx); err != nil {
+		t.Fatalf("switched-back account failed after recovery during switch: %v", err)
+	}
+	saved, err := w.store.UnlockTajiduo(w.accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer saved.Wipe()
+	if saved.DeviceID != strings.Repeat("A", 32) {
+		t.Fatalf("recovered DeviceID not persisted: got %s, want %s", saved.DeviceID, strings.Repeat("A", 32))
+	}
+	w.mu.Lock()
+	exchanges := w.exchanges
+	w.mu.Unlock()
+	if exchanges != 1 {
+		t.Fatalf("exchanges = %d, want 1 (recovered token should have persisted instead of re-exchanging)", exchanges)
+	}
 }
