@@ -478,6 +478,21 @@ func (s *Shell) resetWishIcons() {
 	b.pinned = nil
 }
 
+// clearWishIconMemoryCache drops decoded icon bitmaps and negative-retry
+// backoff after the user explicitly clears launcher icon caches.
+func (s *Shell) clearWishIconMemoryCache() {
+	b := &s.wishIcons
+	b.cancelAll()
+	b.wanted = nil
+	b.queued = nil
+	b.pinned = nil
+	b.painted = nil
+	clear(b.cache)
+	clear(b.lruNodes)
+	b.lruList.Init()
+	clear(b.failures)
+}
+
 // wishIcon is called by the paint in viewport order. It returns a cached bitmap
 // or queues the id; repeated calls for one id in a frame are free.
 func (s *Shell) wishIcon(id string) *ui.Bitmap {

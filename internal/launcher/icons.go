@@ -65,6 +65,7 @@ var launcherIconPaths = map[string]string{
 	"\uE753": `<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 15h18M12 7.5V12m-2.5-2L12 12.5 14.5 10"/>`,
 	"\uE945": `<circle cx="12" cy="12" r="9"/><path d="M10 9v6m4-6v6"/>`,
 	"\uE7FC": `<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M8 10v4m-2-2h4m5-1h.01M17 13h.01"/>`,
+	"\uE7C3": `<path d="M6 3h8l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v4h4M8.5 11.5h7M8.5 15h7M8.5 18.5h4.5"/>`,
 }
 
 var (

@@ -4,6 +4,7 @@ package launcher
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -160,10 +161,12 @@ func (s *Shell) appearanceMiniStage(tone, toneText style.Color) {
 	})
 }
 
-// filesSection exposes the folders Oddward writes to — using clean single-plane
-// hairline sheets with zero nested boxes.
+// filesSection exposes launcher storage usage, safe cache cleanup, and the
+// folders Oddward writes to — using clean single-plane hairline sheets with
+// zero nested boxes.
 func (s *Shell) filesSection() {
-	settingsSectionHeader("文件", "本地数据与游戏目录位置")
+	settingsSectionHeader("文件", "本地数据占用、安全缓存清理与目录位置")
+	s.storageOverviewCard()
 
 	folderRow := func(key, icon, title, detail, path string) {
 		displayPath := path
@@ -194,9 +197,223 @@ func (s *Shell) filesSection() {
 	if game == "" {
 		detail = "还没有定位游戏；先在主页选择安装或定位。"
 	}
+	showLocal := s.LocalDataDir != "" && !strings.EqualFold(s.LocalDataDir, s.DataDir)
 	s.settingsGroupCard("files-card", func() {
 		folderRow("data-folder", "\uE8B7", "设置与账号", "启动器配置、已保存账号与抽卡档案。", s.DataDir)
+		if showLocal {
+			hairlineRule()
+			folderRow("local-data-folder", "\uE8B7", "本地数据与缓存", "本地数据库、媒体与图标缓存目录。", s.LocalDataDir)
+		}
+		if s.LogsDir != "" {
+			hairlineRule()
+			folderRow("logs-folder", "\uE7C3", "运行日志", "启动器本地诊断日志（自动轮转并脱敏常见凭据与链接参数）。", s.LogsDir)
+		}
 		hairlineRule()
 		folderRow("game-folder", "\uE7FC", "游戏安装", detail, game)
+	})
+}
+
+type storageBarSegment struct {
+	bytes int64
+	color style.Color
+}
+
+// storageOverviewCard shows real measured launcher disk usage with a
+// proportional multi-segment spectrum bar and per-category safe cache cleanup.
+func (s *Shell) storageOverviewCard() {
+	st := s.Model.Storage
+	usage := st.Usage
+	tone := s.tone()
+	toneText := s.toneText()
+	busy := st.Phase == state.StorageScanning || st.Phase == state.StorageClearing
+	hasBackend := s.StorageBackend != nil
+	totalBytes := usage.TotalBytes()
+	totalCache := usage.TotalCacheBytes()
+	coreColor := paper.Alpha(.48)
+	mediaColor := toneText
+	galleryColor := style.Hex("#B98EFF")
+	iconsColor := style.Hex("#5AC8FA")
+	newsColor := wishPityGreen
+	logsColor := style.Hex("#FF9F6E")
+
+	type cacheItem struct {
+		kind   state.StorageCacheKind
+		key    string
+		title  string
+		detail string
+		color  style.Color
+	}
+	items := []cacheItem{
+		{state.StorageCacheMedia, "media", "背景媒体缓存", "官方动态背景视频与静态海报，不影响自定义静态背景。", mediaColor},
+		{state.StorageCacheGallery, "gallery", "相册缩略图缓存", "海特洛相册解码缩略图，不影响原图与归档副本。", galleryColor},
+		{state.StorageCacheIcons, "icons", "角色与物品图标缓存", "抽卡分析与游戏数据页缓存的头像、图标与缩略图。", iconsColor},
+		{state.StorageCacheNews, "news", "公告与更新缓存", "官方公告封面、正文与更新说明封面缓存。", newsColor},
+		{state.StorageCacheLogs, "logs", "运行日志", "启动器本地诊断日志（自动轮转并脱敏常见凭据与链接参数）。", logsColor},
+	}
+
+	s.auraCard("storage-card", tone).Style(style.Padding(20, 24), style.Gap(14)).Label("存储占用与缓存").Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+				ui.Text("存储占用与缓存").Style(style.FontSize(12), style.FontWeight(600), style.TextColor(muted), style.SingleLine(true))
+				totalText := "—"
+				if st.Loaded {
+					totalText = formatGalleryBytes(totalBytes)
+				} else if st.Phase == state.StorageScanning {
+					totalText = "正在统计…"
+				}
+				mono(totalText, 24).Style(style.FontWeight(700), style.TextColor(paper))
+				sub := "仅统计 Oddward 启动器目录，不包含游戏本体与相册归档照片。"
+				if st.Loaded {
+					sub = fmt.Sprintf("核心数据 %s · 可清理缓存 %s", formatGalleryBytes(usage.CoreBytes+usage.OtherBytes), formatGalleryBytes(totalCache))
+				} else if !hasBackend && !st.Loaded {
+					sub = "当前模式不读取本地磁盘占用。"
+				}
+				ui.Text(sub).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true), style.Shrink(1)).Tooltip(sub)
+			})
+			ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+				s.quietButton("storage-rescan", "刷新", busy || !hasBackend).
+					Style(style.Height(32), style.Radius(16), style.Padding(0, 14)).
+					OnClick(func() {
+						s.Dispatch(state.Event{Kind: state.StorageScanRequested})
+					})
+				clearDisabled := busy || !hasBackend || !st.Loaded || totalCache <= 0
+				if !clearDisabled {
+					s.accentButton("storage-clear-all", "清理全部缓存").
+						Style(style.Height(32), style.Radius(16), style.Padding(0, 15)).
+						OnClick(func() {
+							s.Dispatch(state.Event{Kind: state.StorageClearRequested, Storage: state.StoragePayload{Kind: state.StorageCacheAll}})
+						})
+				} else {
+					s.quietButton("storage-clear-all", "清理全部缓存", true).
+						Style(style.Height(32), style.Radius(16), style.Padding(0, 15))
+				}
+			})
+		})
+
+		segments := []storageBarSegment{
+			{bytes: usage.CoreBytes + usage.OtherBytes, color: coreColor},
+			{bytes: usage.CacheBytes[state.StorageCacheMedia], color: mediaColor},
+			{bytes: usage.CacheBytes[state.StorageCacheGallery], color: galleryColor},
+			{bytes: usage.CacheBytes[state.StorageCacheIcons], color: iconsColor},
+			{bytes: usage.CacheBytes[state.StorageCacheNews], color: newsColor},
+			{bytes: usage.CacheBytes[state.StorageCacheLogs], color: logsColor},
+		}
+		storageSpectrumBar(segments, totalBytes)
+
+		switch {
+		case st.Phase == state.StorageScanning:
+			ui.Text("正在统计启动器数据与缓存占用…").Style(style.FontSize(12), style.TextColor(muted))
+		case st.Phase == state.StorageClearing:
+			ui.Text("正在安全清理缓存，不影响账号、设置、抽卡与游戏文件…").Style(style.FontSize(12), style.TextColor(toneText))
+		case st.Error != "":
+			ui.Text("操作未完成 · "+st.Error).Style(style.FontSize(12), style.TextColor(s.wishWarningColor()), style.LineHeight(1.5))
+		case st.ClearedOnce:
+			msg := fmt.Sprintf("已释放 %s 缓存空间，账号、设置、抽卡档案与自定义背景均已保留。", formatGalleryBytes(st.LastCleared))
+			if st.LastCleared == 0 {
+				msg = "缓存目录已经为空，没有可释放的文件。"
+			}
+			ui.Text(msg).Style(style.FontSize(12), style.TextColor(wishPityGreen), style.LineHeight(1.5))
+		}
+
+		hairlineRule()
+
+		ui.Column().Style(style.Width(style.Fill), style.Gap(11)).Children(func() {
+			for i, item := range items {
+				if i > 0 {
+					hairlineRule()
+				}
+				item := item
+				b := usage.CacheBytes[item.kind]
+				files := usage.CacheFiles[item.kind]
+				sizeText := "—"
+				if st.Loaded {
+					sizeText = formatGalleryBytes(b)
+				}
+				clearingThis := st.Phase == state.StorageClearing && (st.ClearingKind == item.kind || st.ClearingKind == state.StorageCacheAll)
+				btnLabel := "清理"
+				if clearingThis {
+					btnLabel = "清理中…"
+				}
+				ui.Row().Key("storage-row-"+item.key).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
+					ui.Box().Style(style.Width(7), style.Height(7), style.Radius(3.5), style.NoShrink(true), style.Background(item.color)).PassThrough(true)
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Text(item.title).Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(paper), style.SingleLine(true))
+						ui.Text(item.detail).Style(style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true), style.Shrink(1)).Tooltip(item.detail)
+					})
+					ui.Column().Style(style.Align(style.End), style.NoShrink(true), style.Gap(1)).Children(func() {
+						mono(sizeText, 13).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.92)))
+						if st.Loaded && files > 0 {
+							mono(fmt.Sprintf("%d 项", files), 10.5).Style(style.TextColor(muted))
+						}
+					})
+					s.quietButton("storage-clear-"+item.key, btnLabel, busy || !hasBackend || !st.Loaded || b <= 0).
+						Label("清理"+item.title).
+						Style(style.Height(30), style.Radius(15), style.Padding(0, 13)).
+						OnClick(func() {
+							s.Dispatch(state.Event{Kind: state.StorageClearRequested, Storage: state.StoragePayload{Kind: item.kind}})
+						})
+				})
+			}
+
+			hairlineRule()
+
+			protectedBytes := usage.CoreBytes + usage.OtherBytes
+			coreSize := "—"
+			if st.Loaded {
+				coreSize = formatGalleryBytes(protectedBytes)
+			}
+			coreDetail := "数据库、已保存账号、抽卡与签到档案、自定义静态背景，清理缓存绝不触碰。"
+			if st.Loaded && usage.OtherBytes > 0 {
+				coreDetail = fmt.Sprintf("数据库、账号、抽卡与签到档案、自定义背景 %s · 其他启动器文件 %s。", formatGalleryBytes(usage.CoreBytes), formatGalleryBytes(usage.OtherBytes))
+			}
+			ui.Row().Key("storage-row-core").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
+				ui.Box().Style(style.Width(7), style.Height(7), style.Radius(3.5), style.NoShrink(true), style.Background(coreColor)).PassThrough(true)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+					ui.Text("核心数据（受保护）").Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(paper.Alpha(.88)), style.SingleLine(true))
+					ui.Text(coreDetail).Style(style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true), style.Shrink(1)).Tooltip(coreDetail)
+				})
+				mono(coreSize, 13).Style(style.FontWeight(600), style.TextColor(muted))
+			})
+		})
+	})
+}
+
+// storageSpectrumBar paints a slim, proportional multi-segment bar showing how
+// Oddward's measured bytes are distributed across core data and cache groups.
+func storageSpectrumBar(segments []storageBarSegment, total int64) {
+	ui.Box().Style(style.Width(style.Fill), style.Height(5), style.Radius(2.5), style.Background(style.RGBA(255, 255, 255, .09))).PassThrough(true).Draw(func(pt *ui.Painter, box ui.Rect) {
+		if total <= 0 || box.W <= 0 {
+			return
+		}
+		var active []storageBarSegment
+		for _, seg := range segments {
+			if seg.bytes > 0 {
+				active = append(active, seg)
+			}
+		}
+		if len(active) == 0 {
+			return
+		}
+		gap := float32(2)
+		usableW := box.W - gap*float32(len(active)-1)
+		if usableW <= 0 {
+			usableW = box.W
+			gap = 0
+		}
+		x := box.X
+		for i, seg := range active {
+			w := usableW * float32(seg.bytes) / float32(total)
+			if w < 3 {
+				w = 3
+			}
+			if i == len(active)-1 || x+w > box.X+box.W {
+				w = box.X + box.W - x
+			}
+			if w <= 0 {
+				break
+			}
+			pt.Fill(ui.Rect{X: x, Y: box.Y, W: w, H: box.H}, seg.color, box.H/2)
+			x += w + gap
+		}
 	})
 }

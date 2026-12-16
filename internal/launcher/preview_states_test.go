@@ -173,6 +173,67 @@ func TestRenderMockStateFrames(t *testing.T) {
 			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
 			s.selectSettingsSection(state.SettingsAppearance)
 		}},
+		{"16c-settings-files", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.DataDir = `C:\Users\Player\AppData\Roaming\Oddward`
+			s.LocalDataDir = `C:\Users\Player\AppData\Local\Oddward`
+			s.LogsDir = `C:\Users\Player\AppData\Local\Oddward\logs`
+			s.OpenFolder = func(string) {}
+			s.Model.Managed.Root = `D:\Games\NevernessToEverness`
+			usage := state.StorageUsage{
+				CoreBytes:  18<<20 + 400<<10,
+				OtherBytes: 2 << 20,
+				CacheBytes: [state.StorageCacheKinds]int64{
+					64<<20 + 200<<10,
+					38 << 20,
+					12<<20 + 500<<10,
+					5 << 20,
+					1<<20 + 800<<10,
+				},
+				CacheFiles: [state.StorageCacheKinds]int{3, 146, 58, 19, 4},
+			}
+			s.StorageBackend = &fakeStorageBackend{usage: usage}
+			s.Model.Storage = state.StorageState{
+				Phase:  state.StorageReady,
+				Loaded: true,
+				Usage:  usage,
+			}
+			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+			s.selectSettingsSection(state.SettingsFiles)
+		}},
+		{"16d-settings-files-scrolled", func(s *Shell, tt *ui.Tester) {
+			loaded(s)
+			s.DataDir = `C:\Users\Player\AppData\Roaming\Oddward`
+			s.LocalDataDir = `C:\Users\Player\AppData\Local\Oddward`
+			s.LogsDir = `C:\Users\Player\AppData\Local\Oddward\logs`
+			s.OpenFolder = func(string) {}
+			s.Model.Managed.Root = `D:\Games\NevernessToEverness`
+			usage := state.StorageUsage{
+				CoreBytes:  18<<20 + 400<<10,
+				OtherBytes: 2 << 20,
+				CacheBytes: [state.StorageCacheKinds]int64{
+					64<<20 + 200<<10,
+					38 << 20,
+					12<<20 + 500<<10,
+					5 << 20,
+					1<<20 + 800<<10,
+				},
+				CacheFiles: [state.StorageCacheKinds]int{3, 146, 58, 19, 4},
+			}
+			s.StorageBackend = &fakeStorageBackend{usage: usage}
+			s.Model.Storage = state.StorageState{
+				Phase:  state.StorageReady,
+				Loaded: true,
+				Usage:  usage,
+			}
+			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+			s.selectSettingsSection(state.SettingsFiles)
+			tt.Advance(time.Second)
+			tt.Frame()
+			tt.Scroll(ui.Point{X: 760, Y: 400}, 0, 520)
+			tt.Advance(500 * time.Millisecond)
+			tt.Frame()
+		}},
 		{"17-scenarios", func(s *Shell, tt *ui.Tester) {
 			loaded(s)
 			s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.Scenarios})
