@@ -62,6 +62,10 @@ func (s *Shell) homePlayTimePillMount() {
 			style.Align(style.Center), style.Justify(style.Center),
 			style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 26, Spread: -2, Color: style.RGBA(0, 0, 0, .30)}),
 			style.Dynamic(func() style.Attr {
+				_ = sig.chrome.Get()
+				return s.colorTransition()
+			}),
+			style.Dynamic(func() style.Attr {
 				if sig.playtimeOpen.Get() {
 					return style.Of(style.BorderWidth(1), style.BorderColor(s.toneText().Alpha(.85)))
 				}
@@ -120,13 +124,14 @@ func (s *Shell) homePlayTimePillMount() {
 		}
 		if s.motion() {
 			panelAttrs = append(panelAttrs,
-				style.Enter(style.Y(10), style.Opacity(0)),
-				style.Exit(style.Y(10), style.Opacity(0)),
+				style.Enter(style.Y(14), style.Scale(0.94), style.Opacity(0)),
+				style.Exit(style.Y(10), style.Scale(0.96), style.Opacity(0)),
 				ui.Animate(&ui.Transition{
 					Pose:         true,
 					Opacity:      true,
-					Animation:    ui.Animation{Duration: 160 * time.Millisecond},
-					ExitDuration: 120 * time.Millisecond,
+					Animation:    ui.Animation{Duration: 220 * time.Millisecond, Ease: pageEaseOut},
+					ExitDuration: 140 * time.Millisecond,
+					ExitEase:     ui.EaseOut,
 				}),
 			)
 		}
@@ -170,7 +175,7 @@ func (s *Shell) homePlayTimePopoverHeader(sum PlayTimeSummary, live time.Duratio
 			}
 			ui.Text(sub).Style(style.FontSize(11), style.TextColor(subColor), style.SingleLine(true), style.Shrink(1))
 		})
-		detailBtn := ui.ButtonBase().Key("home-playtime-detail").Label("详细统计").Tooltip("打开完整游戏时长统计面板").Style(
+		detailAttrs := []style.Attr{
 			style.Height(28), style.Padding(0, 10), style.Gap(4), style.Radius(14),
 			style.Align(style.Center), style.Justify(style.Center),
 			style.Background(style.RGBA(255, 255, 255, .08)),
@@ -179,7 +184,11 @@ func (s *Shell) homePlayTimePopoverHeader(sum PlayTimeSummary, live time.Duratio
 			style.Hover(style.Of(style.Background(style.RGBA(255, 255, 255, .15)), style.BorderColor(toneText.Alpha(.65)))),
 			style.FocusVisible(style.Of(style.Background(style.RGBA(255, 255, 255, .15)), style.BorderColor(toneText.Alpha(.85)))),
 			style.Pressed(style.Background(style.RGBA(255, 255, 255, .20))),
-		)
+		}
+		if tr := s.colorTransition(); tr != (style.Attr{}) {
+			detailAttrs = append(detailAttrs, tr)
+		}
+		detailBtn := ui.ButtonBase().Key("home-playtime-detail").Label("详细统计").Tooltip("打开完整游戏时长统计面板").Style(detailAttrs...)
 		detailBtn.Children(func() {
 			ui.Text("详细统计").Style(style.FontSize(11.5), style.FontWeight(600), style.SingleLine(true)).PassThrough(true)
 			if icon := lookupLauncherIcon("\uE76C"); icon != nil {

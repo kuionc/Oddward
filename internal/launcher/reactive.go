@@ -56,16 +56,23 @@ type shellSignals struct {
 	overlayContent *ui.Signal[uint64]
 	mediaBar       *ui.Signal[uint64]
 
-	staminaOpen      *ui.Signal[bool]
-	playtimeOpen     *ui.Signal[bool]
-	playtimeHoverBar *ui.Signal[int]
-	playtimeHoverCal *ui.Signal[string]
-	newsCollapsed    *ui.Signal[bool]
-	transferPeek     *ui.Signal[bool]
-	locateShown      *ui.Signal[bool]
-	mediaBarShown    *ui.Signal[bool]
-	updateDialogMode *ui.Signal[state.UpdateDialogMode]
-	updateNotesMD    *ui.Signal[string]
+	staminaOpen         *ui.Signal[bool]
+	playtimeOpen        *ui.Signal[bool]
+	playtimeHoverBar    *ui.Signal[int]
+	playtimeHoverCal    *ui.Signal[string]
+	playtimeTab         *ui.Signal[state.PlayTimeTab]
+	playtimeTabDir      *ui.Signal[int8]
+	playtimeChartRange  *ui.Signal[state.PlayTimeChartRange]
+	playtimeCalKey      *ui.Signal[string]
+	playtimeCalDir      *ui.Signal[int8]
+	playtimeConfirmDel  *ui.Signal[bool]
+	playtimeNoticeShown *ui.Signal[bool]
+	newsCollapsed       *ui.Signal[bool]
+	transferPeek        *ui.Signal[bool]
+	locateShown         *ui.Signal[bool]
+	mediaBarShown       *ui.Signal[bool]
+	updateDialogMode    *ui.Signal[state.UpdateDialogMode]
+	updateNotesMD       *ui.Signal[string]
 
 	// Input form signals synchronized with Shell's plain form fields.
 	managedPath   *ui.Signal[string]
@@ -151,16 +158,23 @@ func (s *Shell) ensureSignals() *shellSignals {
 		overlayContent: ui.NewSignal[uint64](0),
 		mediaBar:       ui.NewSignal[uint64](0),
 
-		staminaOpen:      ui.NewSignal(s.staminaOpen),
-		playtimeOpen:     ui.NewSignal(s.playtimeOpen),
-		playtimeHoverBar: ui.NewSignal(-1),
-		playtimeHoverCal: ui.NewSignal(""),
-		newsCollapsed:    ui.NewSignal(s.newsCollapsed),
-		transferPeek:     ui.NewSignal(s.transferPeek),
-		locateShown:      ui.NewSignal(s.locateShown),
-		mediaBarShown:    ui.NewSignal(s.mediaBarShown()),
-		updateDialogMode: ui.NewSignal(s.Model.Update.DialogMode),
-		updateNotesMD:    ui.NewSignal(s.updateNotesDisplayMarkdown()),
+		staminaOpen:         ui.NewSignal(s.staminaOpen),
+		playtimeOpen:        ui.NewSignal(s.playtimeOpen),
+		playtimeHoverBar:    ui.NewSignal(-1),
+		playtimeHoverCal:    ui.NewSignal(""),
+		playtimeTab:         ui.NewSignal(s.Model.PlayTime.Tab),
+		playtimeTabDir:      ui.NewSignal[int8](0),
+		playtimeChartRange:  ui.NewSignal(s.Model.PlayTime.ChartRange),
+		playtimeCalKey:      ui.NewSignal(playTimeCalendarKey(s.Model.PlayTime)),
+		playtimeCalDir:      ui.NewSignal[int8](0),
+		playtimeConfirmDel:  ui.NewSignal(s.Model.PlayTime.ConfirmDeleteID != 0),
+		playtimeNoticeShown: ui.NewSignal(s.Model.PlayTime.Notice != "" || s.Model.PlayTime.Error != ""),
+		newsCollapsed:       ui.NewSignal(s.newsCollapsed),
+		transferPeek:        ui.NewSignal(s.transferPeek),
+		locateShown:         ui.NewSignal(s.locateShown),
+		mediaBarShown:       ui.NewSignal(s.mediaBarShown()),
+		updateDialogMode:    ui.NewSignal(s.Model.Update.DialogMode),
+		updateNotesMD:       ui.NewSignal(s.updateNotesDisplayMarkdown()),
 
 		managedPath:   ui.NewSignal(s.ManagedPathInput),
 		downloadRate:  ui.NewSignal(s.DownloadForm.Rate),
@@ -247,6 +261,15 @@ func (s *Shell) markDirty(mask dirtyMask) {
 	sig.tone.Set(s.tone())
 	syncBoolSignal(sig.staminaOpen, s.staminaOpen)
 	syncBoolSignal(sig.playtimeOpen, s.playtimeOpen)
+	if sig.playtimeTab.Peek() != s.Model.PlayTime.Tab {
+		sig.playtimeTab.Set(s.Model.PlayTime.Tab)
+	}
+	if sig.playtimeChartRange.Peek() != s.Model.PlayTime.ChartRange {
+		sig.playtimeChartRange.Set(s.Model.PlayTime.ChartRange)
+	}
+	syncStringSignal(sig.playtimeCalKey, playTimeCalendarKey(s.Model.PlayTime))
+	syncBoolSignal(sig.playtimeConfirmDel, s.Model.PlayTime.ConfirmDeleteID != 0)
+	syncBoolSignal(sig.playtimeNoticeShown, s.Model.PlayTime.Notice != "" || s.Model.PlayTime.Error != "")
 	syncBoolSignal(sig.newsCollapsed, s.newsCollapsed)
 	syncBoolSignal(sig.transferPeek, s.transferPeek)
 	syncBoolSignal(sig.mediaBarShown, s.mediaBarShown())
@@ -388,6 +411,26 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 		mask |= dirtyGallery | dirtyGalleryCanvas | dirtyGalleryViewer | dirtyStage | dirtySettings
 	}
 	if prev.PlayTime != next.PlayTime {
+		if prev.PlayTime.Tab != next.PlayTime.Tab {
+			dir := int8(1)
+			if next.PlayTime.Tab < prev.PlayTime.Tab {
+				dir = -1
+			}
+			s.rx.sig.playtimeTabDir.Set(dir)
+		}
+		if prev.PlayTime.CalendarMode != next.PlayTime.CalendarMode {
+			s.rx.sig.playtimeCalDir.Set(0)
+		} else if prev.PlayTime.SelectedYear != next.PlayTime.SelectedYear || prev.PlayTime.SelectedMonth != next.PlayTime.SelectedMonth {
+			prevOrd := prev.PlayTime.SelectedYear*12 + prev.PlayTime.SelectedMonth
+			nextOrd := next.PlayTime.SelectedYear*12 + next.PlayTime.SelectedMonth
+			dir := int8(0)
+			if nextOrd > prevOrd {
+				dir = 1
+			} else if nextOrd < prevOrd {
+				dir = -1
+			}
+			s.rx.sig.playtimeCalDir.Set(dir)
+		}
 		mask |= dirtyHomeDock | dirtyOverlay
 	}
 	if prev.SettingsSection != next.SettingsSection {

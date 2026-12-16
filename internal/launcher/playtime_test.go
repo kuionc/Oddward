@@ -247,14 +247,21 @@ func TestHomePlayTimePillPopoverAndMutualExclusion(t *testing.T) {
 		t.Fatal("playtime pill did not display compact total duration")
 	}
 
-	// Open playtime popover.
+	// Open playtime popover and verify upward bloom entrance animation.
 	if err := tt.Click("查看游戏时长"); err != nil {
 		t.Fatalf("click playtime pill: %v", err)
 	}
-	tt.Advance(200 * time.Millisecond)
-	card, ok := tt.Find("游戏时长概览")
+	startCard, ok := tt.Find("游戏时长概览")
 	if !ok {
 		t.Fatal("playtime popover did not open")
+	}
+	tt.Advance(260 * time.Millisecond)
+	card, ok := tt.Find("游戏时长概览")
+	if !ok {
+		t.Fatal("playtime popover missing after settling")
+	}
+	if startCard.Y <= card.Y {
+		t.Fatalf("playtime popover has no upward enter transition: start=%v settled=%v", startCard, card)
 	}
 	if card.X < 700 || card.X+card.W > 1280-dockRight+1 || card.Y+card.H > 720-homeBottom-homeDockHeight {
 		t.Fatalf("playtime popover leaves command-deck bounds: %+v", card)
@@ -291,15 +298,19 @@ func TestPlayTimeDialogChartsCalendarDeleteAndExport(t *testing.T) {
 	s.SetPlayTimeSnapshot(snap)
 
 	tt := ui.NewTester(s.View, 1280, 720)
-	// Open popover -> click "详细统计".
+	// Open popover -> click "详细统计" and verify modal entrance animation.
 	if err := tt.Click("查看游戏时长"); err != nil {
 		t.Fatalf("open popover: %v", err)
 	}
-	tt.Advance(200 * time.Millisecond)
+	tt.Advance(260 * time.Millisecond)
 	if err := tt.Click("详细统计"); err != nil {
 		t.Fatalf("open detail dialog: %v", err)
 	}
-	tt.Advance(240 * time.Millisecond)
+	startDlg, ok := tt.AccessByRole(ui.RoleDialog, "游戏时长统计")
+	if !ok {
+		t.Fatal("playtime statistics dialog did not mount")
+	}
+	tt.Advance(340 * time.Millisecond)
 
 	if s.Model.Overlay != state.OverlayPlayTime {
 		t.Fatalf("overlay = %v, want OverlayPlayTime", s.Model.Overlay)
@@ -308,8 +319,47 @@ func TestPlayTimeDialogChartsCalendarDeleteAndExport(t *testing.T) {
 	if !ok {
 		t.Fatal("playtime statistics dialog missing")
 	}
+	if startDlg.Bounds.Y <= dlg.Bounds.Y {
+		t.Fatalf("playtime dialog has no upward bloom entrance: start=%+v settled=%+v", startDlg.Bounds, dlg.Bounds)
+	}
 	if math.Abs(float64(dlg.Bounds.X+dlg.Bounds.W/2-640)) > 2 || math.Abs(float64(dlg.Bounds.Y+dlg.Bounds.H/2-360)) > 2 {
 		t.Fatalf("playtime dialog not centered in 1280x720: %+v", dlg.Bounds)
+	}
+
+	// Verify yearly heatmap weekday labels and month labels align with matrix rows/columns.
+	matrix, ok := tt.AccessByRole(ui.RoleGroup, "年度活跃热力图")
+	if !ok {
+		t.Fatal("yearly heatmap matrix missing")
+	}
+	slotH := matrix.Bounds.H / 7
+	for _, check := range []struct {
+		lbl string
+		row float32
+	}{
+		{"一", 0}, {"三", 2}, {"五", 4}, {"日", 6},
+	} {
+		r, ok := tt.Find(check.lbl)
+		if !ok {
+			t.Fatalf("heatmap weekday label %q missing", check.lbl)
+		}
+		gotCY := r.Y + r.H/2
+		wantCY := matrix.Bounds.Y + (check.row+0.5)*slotH
+		if math.Abs(float64(gotCY-wantCY)) > 2.5 {
+			t.Fatalf("weekday %q misaligned vertically: center=%.1f want=%.1f (matrix=%+v)", check.lbl, gotCY, wantCY, matrix.Bounds)
+		}
+	}
+	jan, ok := tt.Find("1月")
+	if !ok || math.Abs(float64(jan.X-matrix.Bounds.X)) > 2.5 {
+		t.Fatalf("1月 label must align with matrix left edge: jan=%+v matrix=%+v", jan, matrix.Bounds)
+	}
+	dec, ok := tt.Find("12月")
+	if !ok {
+		t.Fatal("12月 label missing")
+	}
+	// 2026 starts Thu (lead=3), Dec 1 is day index 334 -> col = (3+334)/7 = 48 out of 53 cols.
+	wantDecX := matrix.Bounds.X + (48.0/53.0)*matrix.Bounds.W
+	if math.Abs(float64(dec.X-wantDecX)) > 3.5 {
+		t.Fatalf("12月 label misaligned: x=%.1f want=%.1f (matrix=%+v)", dec.X, wantDecX, matrix.Bounds)
 	}
 
 	// Overview tab assertions: KPIs, 7d/30d bar chart, yearly heatmap & monthly calendar toggle.
@@ -321,11 +371,40 @@ func TestPlayTimeDialogChartsCalendarDeleteAndExport(t *testing.T) {
 	if err := tt.Click("近 30 天"); err != nil || s.Model.PlayTime.ChartRange != state.PlayTimeRange30Days {
 		t.Fatalf("switch to 30d trend: err=%v range=%v", err, s.Model.PlayTime.ChartRange)
 	}
+	tt.Advance(240 * time.Millisecond)
 	if err := tt.Click("月度日历"); err != nil || s.Model.PlayTime.CalendarMode != state.PlayTimeCalMonth {
 		t.Fatalf("switch to month calendar: err=%v mode=%v", err, s.Model.PlayTime.CalendarMode)
 	}
+	tt.Advance(240 * time.Millisecond)
 	if !tt.HasText("周一") || !tt.HasText("周日") {
 		t.Fatal("monthly calendar missing weekday headers")
+	}
+	// Last day of Dec 2026 must fit completely inside the dialog without clipping.
+	day31, ok := tt.AccessByRole(ui.RoleButton, "日历 2026-12-31，0 分钟")
+	if !ok {
+		t.Fatal("monthly calendar day 31 cell missing")
+	}
+	if day31.Bounds.Y+day31.Bounds.H > dlg.Bounds.Y+dlg.Bounds.H-34 {
+		t.Fatalf("monthly calendar bottom row clips near dialog footer: day31=%+v dlg=%+v", day31.Bounds, dlg.Bounds)
+	}
+	// Partial first/last calendar rows must align column-for-column with full rows (all Tuesdays: Dec 1, 8, 15, 22, 29).
+	day8, ok := tt.AccessByRole(ui.RoleButton, "日历 2026-12-08，57 分钟")
+	if !ok {
+		t.Fatal("monthly calendar day 8 cell missing")
+	}
+	day1, ok := tt.AccessByRole(ui.RoleButton, "日历 2026-12-01，2 小时 38 分钟")
+	if !ok {
+		t.Fatal("monthly calendar day 1 cell missing")
+	}
+	day29, ok := tt.AccessByRole(ui.RoleButton, "日历 2026-12-29，0 分钟")
+	if !ok {
+		t.Fatal("monthly calendar day 29 cell missing")
+	}
+	if math.Abs(float64(day1.Bounds.X-day8.Bounds.X)) > 1.0 || math.Abs(float64(day1.Bounds.W-day8.Bounds.W)) > 1.0 {
+		t.Fatalf("calendar row 1 misaligned with row 2: day1=%+v day8=%+v", day1.Bounds, day8.Bounds)
+	}
+	if math.Abs(float64(day29.Bounds.X-day8.Bounds.X)) > 1.0 || math.Abs(float64(day29.Bounds.W-day8.Bounds.W)) > 1.0 {
+		t.Fatalf("calendar last row misaligned with row 2: day29=%+v day8=%+v", day29.Bounds, day8.Bounds)
 	}
 
 	// Export CSV triggers picker + backend Export.

@@ -276,10 +276,10 @@ const (
 	homePlayTimePillHeight    float32 = 36
 	homePlayTimeChartH        float32 = 46
 	playTimeDialogWidth       float32 = 960
-	playTimeDialogHeight      float32 = 636
+	playTimeDialogHeight      float32 = 638
 	playTimeDialogRadius      float32 = 24
-	playTimeBarPlotHeight     float32 = 94
-	playTimeHeatmapGridHeight float32 = 96
+	playTimeBarPlotHeight     float32 = 86
+	playTimeHeatmapGridHeight float32 = 105
 	monoFont                          = "Bahnschrift"
 )
 
