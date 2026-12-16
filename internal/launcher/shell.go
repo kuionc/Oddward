@@ -835,7 +835,7 @@ func (s *Shell) View() {
 		}
 	})
 	ui.Shortcut(0, ui.KeyF6, func() {
-		if s.Model.Page != state.LauncherSettings && s.Model.Overlay == state.NoOverlay {
+		if s.Model.Page != state.LauncherSettings && s.Model.Page != state.Gallery && s.Model.Overlay == state.NoOverlay {
 			s.Dispatch(state.Event{Kind: state.RevealMediaBar})
 			if s.mediaFocus.Valid() {
 				s.mediaFocus.Focus()
