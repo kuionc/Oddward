@@ -115,7 +115,27 @@ func canonicalDownloadManifest(manifest gameres.ResList) (gameres.ResList, error
 			}
 		}
 	}
-	manifest.Files, manifest.Packages = files, packages
+	tags := append([]gameres.TagGroup(nil), manifest.Tags...)
+	for i := range tags {
+		tags[i].Files = append([]gameres.File(nil), tags[i].Files...)
+		for j := range tags[i].Files {
+			tags[i].Files[j].Path, err = downloadTargetPath(tags[i].Files[j].Path)
+			if err != nil {
+				return gameres.ResList{}, err
+			}
+		}
+		tags[i].Packages = append([]gameres.Package(nil), tags[i].Packages...)
+		for j := range tags[i].Packages {
+			tags[i].Packages[j].Entries = append([]gameres.Entry(nil), tags[i].Packages[j].Entries...)
+			for k := range tags[i].Packages[j].Entries {
+				tags[i].Packages[j].Entries[k].Path, err = downloadTargetPath(tags[i].Packages[j].Entries[k].Path)
+				if err != nil {
+					return gameres.ResList{}, err
+				}
+			}
+		}
+	}
+	manifest.Files, manifest.Packages, manifest.Tags = files, packages, tags
 	return manifest, nil
 }
 
@@ -132,8 +152,14 @@ func (b *GameDownloadBackend) planDownload(ctx context.Context, req launcher.Dow
 		return event, err
 	}
 	var base gameinstall.InstallRecord
-	root, branch := req.Root, bootstrapBranch
+	root, branch := req.Root, state.GameEditionFHD
+	if req.Branch != "" && state.GameEditionLabel(req.Branch) == "" {
+		return event, errDownloadMetadata
+	}
 	if req.Kind == state.DownloadInstall {
+		if req.Branch != "" {
+			branch = req.Branch
+		}
 		root, err = downloadDirectory(root, true)
 		if err != nil {
 			return event, err
@@ -164,6 +190,9 @@ func (b *GameDownloadBackend) planDownload(ctx context.Context, req launcher.Dow
 			return event, errors.New("现有安装缺少可验证的资源清单，请重新接管")
 		}
 		branch = base.Branch
+		if req.Branch != "" && req.Branch != base.Branch {
+			branch = req.Branch
+		}
 	}
 	delivery, err := b.metadata().formalDelivery(ctx, branch)
 	if err != nil {
@@ -193,9 +222,23 @@ func downloadCacheCandidates(manifest gameres.ResList, graph *gameres.PatchGraph
 			candidates[gameres.Object{MD5: e.MD5, Size: e.Size}] = true
 		}
 	}
+	sections := map[string]bool{"": true}
+	for _, tg := range manifest.Tags {
+		if tg.Version != "" {
+			sections[tg.Version] = true
+		}
+		for _, f := range tg.Files {
+			candidates[gameres.Object{MD5: f.MD5, Size: f.Size}] = true
+		}
+		for _, pak := range tg.Packages {
+			for _, e := range pak.Entries {
+				candidates[gameres.Object{MD5: e.MD5, Size: e.Size}] = true
+			}
+		}
+	}
 	if graph != nil {
 		for _, edge := range graph.Edges {
-			if edge.Section == "" {
+			if sections[edge.Section] {
 				candidates[edge.Blob] = true
 			}
 		}
@@ -208,6 +251,9 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 	if err != nil {
 		return nil, err
 	}
+	policy := gameinstall.ResourcePolicy(root)
+	selectedTags := policy.FilterTags(manifest.Tags)
+	manifest.Tags = selectedTags
 	key, err := gameinstall.InstallKey(root)
 	if err != nil {
 		return nil, err
@@ -216,7 +262,7 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 	if _, err = rand.Read(nonce[:]); err != nil {
 		return nil, err
 	}
-	p := &downloadPlan{root: root, key: key, id: hex.EncodeToString(nonce[:]), kind: kind, delivery: delivery, base: base}
+	p := &downloadPlan{root: root, key: key, id: hex.EncodeToString(nonce[:]), kind: kind, delivery: delivery, syncedTags: selectedTags, base: base}
 	if cache != "" {
 		if kind != state.DownloadInstall || base.Root != "" {
 			return nil, gameres.ErrPathUnsafe
@@ -238,6 +284,9 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 		}
 		for _, target := range trusted {
 			local.installed[strings.ToUpper(target.Path)] = gameres.Object{MD5: target.MD5, Size: target.Size}
+		}
+		if len(selectedTags) > 0 {
+			scanExistingTagTargets(ctx, root, selectedTags, local)
 		}
 	}
 	caps := gameres.Capabilities{PatchApply: patchApplyAdmitted}
@@ -280,7 +329,7 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 	if err != nil {
 		return nil, err
 	}
-	margin := max(2<<30, delivery.Config.ResSize/50)
+	margin := max(2<<30, (delivery.Config.ResSize+tagGroupBytes(selectedTags))/50)
 	rates, _ := b.downloadPerfRates(ctx, root)
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -294,10 +343,10 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	p.plan, err = gameres.BuildPlan(&manifest, delivery.Graph, local, caps, availability, budget)
+	p.plan, err = gameres.BuildPlanWithPolicy(&manifest, delivery.Graph, local, caps, availability, budget, policy)
 	if errors.Is(err, gameres.ErrInsufficientSpace) {
 		budget.VolumeFreeBytes, budget.CacheFreeBytes = math.MaxInt64, math.MaxInt64
-		p.plan, err = gameres.BuildPlan(&manifest, delivery.Graph, local, caps, availability, budget)
+		p.plan, err = gameres.BuildPlanWithPolicy(&manifest, delivery.Graph, local, caps, availability, budget, policy)
 	}
 	if err != nil {
 		return nil, err
@@ -379,6 +428,22 @@ func preloadMatchingBlobs(manifest gameres.ResList, graph *gameres.PatchGraph, l
 			obj := gameres.Object{MD5: e.MD5, Size: e.Size}
 			if needTarget(e.Path, obj) {
 				needed[obj] = true
+			}
+		}
+	}
+	for _, tg := range manifest.Tags {
+		for _, f := range tg.Files {
+			obj := gameres.Object{MD5: f.MD5, Size: f.Size}
+			if needTarget(f.Path, obj) {
+				needed[obj] = true
+			}
+		}
+		for _, pak := range tg.Packages {
+			for _, e := range pak.Entries {
+				obj := gameres.Object{MD5: e.MD5, Size: e.Size}
+				if needTarget(e.Path, obj) {
+					needed[obj] = true
+				}
 			}
 		}
 	}

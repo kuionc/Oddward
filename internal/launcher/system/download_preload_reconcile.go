@@ -114,8 +114,13 @@ func (b *GameDownloadBackend) preloadReconcileLocked(ctx context.Context, root s
 		return gameinstall.ReconcileResult{}, nil, errDownloadProcessCheck
 	}
 	rates, _ := b.downloadPerfRates(ctx, root)
-	budget := gameres.BudgetInput{VolumeFreeBytes: free, CacheFreeBytes: free, ReserveBytes: max(2<<30, formal.Config.ResSize/50), NetBytesPerSecond: rates.NetBytesPerSecond, VerifyBytesPerSecond: rates.HashBytesPerSecond, IOBytesPerSecond: rates.IOBytesPerSecond}
-	result, err := gameinstall.Reconcile(ctx, gameinstall.ReconcileInput{Record: r, Formal: formalSnapshot, PreRelease: preSnapshot, CurrentBranch: base.Branch, CurrentVersion: base.Version, BaselineVerified: true, Local: local, Capabilities: gameres.Capabilities{PatchApply: patchApplyAdmitted}, Budget: budget, Now: time.Now().UTC(), NewerFormalVersions: len(r.ObservedFormalVersions), VerifiedBlobs: verified, GameRunning: processes.game, OfficialRunning: processes.official, LockAvailable: true})
+	policy := gameinstall.ResourcePolicy(root)
+	p.syncedTags = policy.FilterTags(formal.Manifest.Tags)
+	if downloadVersionNewer(formal.Config.ResVersion, base.Version) && checkBlobs {
+		scanExistingTagTargets(ctx, root, p.syncedTags, local)
+	}
+	budget := gameres.BudgetInput{VolumeFreeBytes: free, CacheFreeBytes: free, ReserveBytes: max(2<<30, (formal.Config.ResSize+tagGroupBytes(p.syncedTags))/50), NetBytesPerSecond: rates.NetBytesPerSecond, VerifyBytesPerSecond: rates.HashBytesPerSecond, IOBytesPerSecond: rates.IOBytesPerSecond}
+	result, err := gameinstall.Reconcile(ctx, gameinstall.ReconcileInput{Record: r, ResourcePolicy: policy, Formal: formalSnapshot, PreRelease: preSnapshot, CurrentBranch: base.Branch, CurrentVersion: base.Version, BaselineVerified: true, Local: local, Capabilities: gameres.Capabilities{PatchApply: patchApplyAdmitted}, Budget: budget, Now: time.Now().UTC(), NewerFormalVersions: len(r.ObservedFormalVersions), VerifiedBlobs: verified, GameRunning: processes.game, OfficialRunning: processes.official, LockAvailable: true})
 	if err != nil {
 		return result, nil, err
 	}
@@ -244,6 +249,7 @@ func (b *GameDownloadBackend) preloadBeforeApply(ctx context.Context, p *downloa
 	p.preload = &r
 	p.plan = fresh.plan
 	p.delivery = fresh.delivery
+	p.syncedTags = fresh.syncedTags
 	p.base = fresh.base
 	p.need = fresh.need
 	p.free = fresh.free

@@ -112,22 +112,53 @@ func (s *Store) AdoptQuick(ctx context.Context, selected string, remote *AdoptMe
 			return result, err
 		}
 		record.Targets = targets
-		result.Files = len(targets)
+		seenTarget := make(map[string]bool, len(targets))
+		for _, t := range targets {
+			seenTarget[strings.ToUpper(t.Path)] = true
+		}
 		result.Mismatches, err = adoptCheckSizes(ctx, r, targets)
 		if err != nil {
 			return result, err
 		}
+		policy := ResourcePolicy(record.Root)
 		for _, tag := range manifest.Tags {
-			targets, err := adoptTargets(tag.Files, tag.Packages)
+			rule, managed := policy.RuleFor(tag.Tag)
+			if managed {
+				tag = rule.FilterTagGroup(tag)
+			}
+			tagTargets, err := adoptTargets(tag.Files, tag.Packages)
 			if err != nil {
 				return result, err
 			}
-			drift, err := adoptCheckSizes(ctx, r, targets)
+			drift, err := adoptCheckSizes(ctx, r, tagTargets)
 			if err != nil {
 				return result, err
 			}
 			result.TagDrift = append(result.TagDrift, drift...)
+			if !managed || tag.Version == "" || len(drift) > 0 {
+				continue
+			}
+			collision := false
+			for _, t := range tagTargets {
+				if seenTarget[strings.ToUpper(t.Path)] {
+					collision = true
+					break
+				}
+			}
+			if collision {
+				continue
+			}
+			for _, t := range tagTargets {
+				seenTarget[strings.ToUpper(t.Path)] = true
+				record.SetTargetTag(t.Path, tag.Tag)
+			}
+			record.Targets = append(record.Targets, tagTargets...)
+			if record.TagVersions == nil {
+				record.TagVersions = map[string]string{}
+			}
+			record.TagVersions[tag.Tag] = tag.Version
 		}
+		result.Files = len(record.Targets)
 		if len(result.Mismatches) == 0 {
 			record.State = Adopted
 			result.State = Adopted

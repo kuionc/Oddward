@@ -8,6 +8,7 @@ import (
 	"crypto/md5"
 	"debug/pe"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/nerv-base/Oddward/internal/database/dbtest"
@@ -25,6 +26,9 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
+
+// Legacy branch used by the pre-1.6 historical fixtures.
+const bootstrapBranch = "PC_150"
 
 func TestDownloadCacheCandidatesIncludePatchChainBlobs(t *testing.T) {
 	old := adapterObject([]byte("old source"))
@@ -210,6 +214,10 @@ func testGameDownloadFirstInstall(t *testing.T, external bool) {
 	}
 	if _, err = os.Stat(filepath.Join(root, "NTELauncher", "NTEGame.exe")); err != nil {
 		t.Fatalf("runtime components missing: %v", err)
+	}
+	patcher, err := os.ReadFile(filepath.Join(root, "NTELauncher/ResFilesM/1289/PatcherConfig/PatcherConfig.json"))
+	if err != nil || !bytes.Contains(patcher, []byte(delivery.Branch)) {
+		t.Fatalf("runtime branch not synced: %s err=%v", patcher, err)
 	}
 	pointer, err := os.ReadFile(filepath.Join(root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "GameLauncher.config"))
 	if err != nil || !strings.Contains(string(pointer), "WPGameClientSDK_64.dll") {
@@ -444,5 +452,137 @@ func TestUpdateCommitSyncsCoexistingOfficialPatcherMetadata(t *testing.T) {
 	gotRes, err := gameres.ParseResList(gotResPlain)
 	if err != nil || gotRes.Version != "1.5.7" || len(gotRes.Files) != 1 || gotRes.Files[0].MD5 != newObj.MD5 {
 		t.Fatalf("official ResList.xml not synced: %+v %v", gotRes, err)
+	}
+}
+
+func TestCrossBranchUpdateCommitSyncsOfficialPatcherMetadataAndConfig(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	oldContent := []byte("old-pc150-payload")
+	newContent := []byte("new-pc160-payload-updated")
+	oldObj := adapterObject(oldContent)
+	newObj := adapterObject(newContent)
+
+	const patcherDir = "NTELauncher/UserData/Patcher/PatcherSDK/"
+	const officialCfgJSON = "NTELauncher/ResFilesM/1289/PatcherConfig/PatcherConfig.json"
+	oldResPlain := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8" ?><ResList version="1.5.14" tag="baseTag"><BaseVersion version="0.101.13" tag="pakchunk101"><ResList><Res filename="Client/WindowsNoEditor/HT/Content/TagPatchPaks/pakchunk101-Windows.sig" md5="%s" timestamp="1" filesize="1" /></ResList></BaseVersion><Res filename="Client/WindowsNoEditor/HT/Content/Paks/demo.pak" md5="%s" timestamp="1776732768" filesize="%d" /></ResList>`, strings.Repeat("a", 32), oldObj.MD5, oldObj.Size)
+	oldResSealed, err := gameres.SealContainer([]byte(oldResPlain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldCfg := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8" ?><config><LocalBranch>PC_150</LocalBranch><ResVersion>1.5.14</ResVersion><AppVersion>0.0</AppVersion><UpdateResVersion>0.0</UpdateResVersion><Tag>baseTag</Tag><ResSize>%d</ResSize><ResCount>1</ResCount><BaseVerson appVersion="0.0"><Res section="0.101" version="0.101.13" Tag="pakchunk101" ResSize="1" ResCount="1" /></BaseVerson><Extra><listHash>%x</listHash><BaseTag><item name="baseTag" /></BaseTag><speed>50</speed></Extra><Hash>oldh</Hash></config>`, oldObj.Size, md5.Sum([]byte(oldResPlain)))
+	preloadSystemPut(t, root, patcherDir+"config.xml", []byte(oldCfg))
+	preloadSystemPut(t, root, patcherDir+"ResList.xml", oldResSealed)
+	preloadSystemPut(t, root, officialCfgJSON, []byte(`{"appId":"1289","branchName":"PC_150","updateBranchName":"publish_Updata","gameResUrl":["https://example.invalid"],"gameGetServerListUrl":["https://example.invalid/serverlist.json"]}`))
+	preloadSystemPut(t, root, "Client/WindowsNoEditor/HT/Content/Paks/demo.pak", oldContent)
+	preloadSystemPut(t, root, "Client/WindowsNoEditor/PatcherConfig/Patch_Windows.json", []byte(`{"appId":"1289","branchName":"PC_150","updateBranchName":"publish_Updata","gameResUrl":["https://example.invalid"],"gameGetServerListUrl":["https://example.invalid/serverlist.json"]}`))
+
+	exe := bytes.NewBuffer(make([]byte, 64))
+	copy(exe.Bytes(), "MZ")
+	binary.LittleEndian.PutUint32(exe.Bytes()[60:], 64)
+	exe.WriteString("PE\x00\x00")
+	if err := binary.Write(exe, binary.LittleEndian, pe.FileHeader{Machine: pe.IMAGE_FILE_MACHINE_AMD64, SizeOfOptionalHeader: 240, Characteristics: pe.IMAGE_FILE_EXECUTABLE_IMAGE}); err != nil {
+		t.Fatal(err)
+	}
+	if err := binary.Write(exe, binary.LittleEndian, pe.OptionalHeader64{Magic: 0x20b, NumberOfRvaAndSizes: 16}); err != nil {
+		t.Fatal(err)
+	}
+	preloadSystemPut(t, root, "Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", exe.Bytes())
+
+	const nextBranch = "PC_160_FHD"
+	casPath := func(o gameres.Object) string { return fmt.Sprintf("/%s/Res/%c/%s", nextBranch, o.MD5[0], o) }
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == casPath(newObj) {
+			http.ServeContent(w, r, "new", time.Time{}, bytes.NewReader(newContent))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	backend := &GameDownloadBackend{
+		DB: dbtest.Open(t), StateRoot: t.TempDir(), Client: srv.Client(), roots: []string{srv.URL},
+		free:      func(string) (int64, error) { return 8 << 30, nil },
+		processes: func(context.Context) (downloadProcesses, error) { return downloadProcesses{}, nil },
+	}
+	store, err := backend.installStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	adopted, err := store.AdoptQuick(ctx, root, nil)
+	if err != nil || adopted.State != gameinstall.Adopted {
+		t.Fatalf("AdoptQuick = %+v %v", adopted, err)
+	}
+
+	rawResList := []byte(fmt.Sprintf(`<?xml version="1.0" encoding="utf-8" ?><ResList version="1.6.6" tag="baseTag"><Res filename="HT/Content/Paks/demo.pak" md5="%s" filesize="%d" /></ResList>`, newObj.MD5, newObj.Size))
+	rawLastDiff := []byte(`<?xml version="1.0" encoding="utf-8" ?><PatchList version="1.6.6" />`)
+	delivery := gameDelivery{
+		Branch: nextBranch,
+		Config: gameres.Config{
+			ResVersion:   "1.6.6",
+			UpdateBranch: "publish_Updata",
+			Tag:          "baseTag",
+			BaseTag:      "baseTag",
+			ListHash:     fmt.Sprintf("%x", md5.Sum(rawResList)),
+			DiffHash:     fmt.Sprintf("%x", md5.Sum(rawLastDiff)),
+			CheckHash:    "27642b",
+			ResSize:      newObj.Size,
+			Compressed:   true,
+			Encrypt:      true,
+			BaseVersionTags: []gameres.ConfigTagVersion{
+				{Section: "1.6", Version: "1.6.6", Tag: "baseTag"},
+				{Section: "0.101", Version: "0.101.5", Tag: "ManageResTag"},
+			},
+		},
+		ConfigResponse: downloadResponse{Root: srv.URL, URL: srv.URL + "/config.xml"},
+		Manifest: gameres.ResList{
+			Version: "1.6.6",
+			Tag:     "baseTag",
+			Files:   []gameres.File{{Path: "HT/Content/Paks/demo.pak", MD5: newObj.MD5, Size: newObj.Size}},
+		},
+		XML: gameres.ManifestXML{ResList: rawResList, LastDiff: rawLastDiff},
+	}
+	p, err := backend.buildDownloadPlan(ctx, root, state.DownloadUpdate, delivery, adopted.Record, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend.putPlan(root, p)
+	req := launcher.DownloadRequest{Root: root, Kind: state.DownloadUpdate, Effect: state.Effect{Kind: state.EffectDownloadRun, Token: 1}}
+	if got := backend.HandleDownload(ctx, req, nil); got.Kind != state.DownloadVerified {
+		t.Fatalf("run = %+v", got)
+	}
+	req.Effect.Kind = state.EffectDownloadCommit
+	if got := backend.HandleDownload(ctx, req, nil); got.Kind != state.DownloadCommitted || got.Message != "1.6.6" {
+		t.Fatalf("commit = %+v", got)
+	}
+
+	gotCfgBytes, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(patcherDir+"config.xml")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotCfg, err := gameres.ParseConfig(gotCfgBytes)
+	if err != nil || gotCfg.LocalBranch != nextBranch || gotCfg.ResVersion != "1.6.6" || !gotCfg.Compressed || !gotCfg.Encrypt || strings.Contains(string(gotCfgBytes), "pakchunk101") {
+		t.Fatalf("official config.xml mismatch: %+v err=%v\n%s", gotCfg, err, gotCfgBytes)
+	}
+	for name, want := range map[string][]byte{"ResList.xml": rawResList, "lastdiff.xml": rawLastDiff} {
+		sealed, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(patcherDir+"tmp/"+name)))
+		if err != nil {
+			t.Fatalf("missing tmp/%s: %v", name, err)
+		}
+		plain, err := gameres.OpenContainer(sealed)
+		if err != nil || !bytes.Equal(plain, want) {
+			t.Fatalf("tmp/%s mismatch: err=%v got=%q want=%q", name, err, plain, want)
+		}
+	}
+	gotPatcherBytes, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(officialCfgJSON)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotPatcher map[string]any
+	if err := json.Unmarshal(gotPatcherBytes, &gotPatcher); err != nil {
+		t.Fatal(err)
+	}
+	if gotPatcher["branchName"] != nextBranch {
+		t.Fatalf("official PatcherConfig.json branchName = %v; want %s", gotPatcher["branchName"], nextBranch)
 	}
 }

@@ -41,6 +41,19 @@ var (
 )
 
 const (
+	editionButtonWidth     float32 = 124
+	editionButtonRadius    float32 = 12
+	installDialogWidth     float32 = 524
+	installDialogHeight    float32 = 396
+	installDialogEmpty     float32 = 318
+	installDialogInset     float32 = 24
+	installDialogGap       float32 = 14
+	installPathHeight      float32 = 40
+	installCloseSize       float32 = 32
+	installDialogTitleSize float32 = 22
+)
+
+const (
 	downloadInputHeight        float32 = 36
 	downloadGap                float32 = 10
 	downloadTitleSize          float32 = 20

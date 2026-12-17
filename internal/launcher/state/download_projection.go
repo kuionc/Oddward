@@ -11,6 +11,10 @@ type DownloadPresentation struct {
 	CanSelectCache                                                              bool
 	StageText, RouteText, Note, Error, NextAction                               string
 	OfferVersion, PreloadOfferVersion                                           string
+	OfferTagUpdate                                                              bool
+	Branch, BranchLabel, InstallBranch                                          string
+	CanSwitchBranch                                                             bool
+	SwitchBranchTarget, SwitchBranchLabel                                       string
 	Version, Current                                                            string
 	Downloaded, Total, PatchBytes, Reused, Rate, ETA                            int64
 	FilesDone, FilesTotal                                                       uint16
@@ -24,7 +28,14 @@ type DownloadPresentation struct {
 func PresentDownload(m Model) DownloadPresentation {
 	d := m.Download
 	cacheRoot := DownloadCacheRoot(m)
-	p := DownloadPresentation{Version: d.Version, Current: d.Current, Downloaded: d.Downloaded, Total: d.Total, PatchBytes: d.PatchBytes, Reused: d.Reused, FilesDone: d.FilesDone, FilesTotal: d.FilesTotal, Note: DownloadNoteText(d.Note), Error: d.Error, AwaitingConfirmation: d.AwaitingConfirmation, SpaceShort: d.SpaceShort, FallbackNote: d.FallbackNote, Needed: d.Needed, Free: d.Free, Suggested: d.Suggested}
+	p := DownloadPresentation{Version: d.Version, Current: d.Current, Branch: d.Branch, BranchLabel: GameEditionLabel(d.Branch), InstallBranch: effectiveInstallBranch(d.InstallBranch), Downloaded: d.Downloaded, Total: d.Total, PatchBytes: d.PatchBytes, Reused: d.Reused, FilesDone: d.FilesDone, FilesTotal: d.FilesTotal, Note: DownloadNoteText(d.Note), Error: d.Error, AwaitingConfirmation: d.AwaitingConfirmation, SpaceShort: d.SpaceShort, FallbackNote: d.FallbackNote, Needed: d.Needed, Free: d.Free, Suggested: d.Suggested}
+	if target, ok := GameEditionAlternate(d.Branch); ok {
+		p.SwitchBranchTarget = target
+		p.SwitchBranchLabel = GameEditionLabel(target)
+		p.CanSwitchBranch = m.NormalMode && m.Managed.Root != "" && !pendingGameInstall(d) &&
+			!downloadUnfinished(d) && !ManagedBusy(m.Managed.Phase) && !ManagedActive(m.Managed.Phase) &&
+			DownloadWriteBlocked(m) == ""
+	}
 	p.CacheRoot, p.CanSelectCache, p.BudgetVolume = cacheRoot, canSelectDownloadCache(m), "安装卷"
 	if d.CrossVolume {
 		p.StorageNote = "跨卷安装：下载暂存位于另一磁盘；校验后复制到安装卷，仍需预留完整安装空间"
@@ -33,7 +44,7 @@ func PresentDownload(m Model) DownloadPresentation {
 		p.BudgetVolume = "下载暂存卷"
 	}
 	if downloadOfferIdle(m) && d.offerResultRoot != "" && SameManagedRoot(d.offerResultRoot, m.Managed.Root) {
-		p.OfferVersion, p.PreloadOfferVersion = d.OfferVersion, d.PreloadOfferVersion
+		p.OfferVersion, p.PreloadOfferVersion, p.OfferTagUpdate = d.OfferVersion, d.PreloadOfferVersion, d.OfferTagUpdate
 	}
 	switch d.Stage {
 	case StagePlanning:

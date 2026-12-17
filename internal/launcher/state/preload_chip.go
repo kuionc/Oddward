@@ -36,7 +36,7 @@ func PresentPreload(m Model) PreloadPresentation {
 	p := PresentDownload(m)
 	// When a formal update is available, the primary "更新游戏" button takes over
 	// and automatically reconciles and reuses any staged preload.
-	if p.OfferVersion != "" && p.OfferVersion != p.Current {
+	if p.OfferVersion != "" && (p.OfferVersion != p.Current || p.OfferTagUpdate) {
 		return PreloadPresentation{}
 	}
 	networkOK := DownloadNetworkBlocked(m) == ""

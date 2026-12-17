@@ -129,7 +129,7 @@ func (b *GameDownloadBackend) recoverDownload(ctx context.Context, req launcher.
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return event, err
 	}
-	event.CurrentVersion = base.Version
+	event.CurrentVersion, event.Branch = base.Version, base.Branch
 	event.Enabled = base.VerifyCoverage == "full"
 	if status.Published {
 		event.Message = base.Version

@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nerv-base/Oddward/internal/gameres"
 )
 
 var ErrRecoveryRequired = errors.New("installation recovery required")
@@ -29,11 +32,15 @@ var ErrUnsafeTarget = errors.New("unsafe installation target")
 // TxnFile identifies one complete final file. Source is relative to WorkRoot
 // (or SourceRoot for Files when explicitly selected for a fresh installation);
 // empty Source means an installed file that must already match. Retain copies
-// rather than transfers the source. No path is ever linked to the cache.
+// rather than transfers the source. AllowExisting lets an update transaction
+// atomically back up and replace an unowned file already present on disk at
+// Path (for example a partial or stale optional tag resource). No path is ever
+// linked to the cache.
 type TxnFile struct {
 	Path, Source, MD5 string
 	Size              int64
 	Retain            bool
+	AllowExisting     bool
 	Origin            string
 }
 
@@ -159,10 +166,10 @@ func txnRequired(err error) (RecoveryStatus, error) {
 	return RecoveryStatus{State: "recovery_required", LaunchBlocked: true}, fmt.Errorf("%w: %w", ErrRecoveryRequired, err)
 }
 func txnPublished(j *txnJournal, r InstallRecord) bool {
-	return !r.BaselineMismatch && r.State == "ready" && r.TxnID == j.TxnID && r.Version == j.Candidate.Version && r.InstallKey == j.InstallKey && r.ListHash == j.Candidate.ListHash && r.ManifestDigest == j.Candidate.ManifestDigest && r.Branch == j.Candidate.Branch && r.Mode == j.Candidate.Mode && r.RootFileID == j.Candidate.RootFileID && txnSameTargets(r.Targets, j.Candidate.Targets) && r.VerifyCoverage == j.Candidate.VerifyCoverage && r.VerifiedTargets == j.Candidate.VerifiedTargets
+	return !r.BaselineMismatch && r.State == "ready" && r.TxnID == j.TxnID && r.Version == j.Candidate.Version && r.InstallKey == j.InstallKey && r.ListHash == j.Candidate.ListHash && r.ManifestDigest == j.Candidate.ManifestDigest && r.Branch == j.Candidate.Branch && r.Mode == j.Candidate.Mode && r.RootFileID == j.Candidate.RootFileID && txnSameTargets(r.Targets, j.Candidate.Targets) && txnSameTags(r, j.Candidate) && r.VerifyCoverage == j.Candidate.VerifyCoverage && r.VerifiedTargets == j.Candidate.VerifiedTargets
 }
 func txnBaseMatches(j *txnJournal, r InstallRecord) bool {
-	return r.BaselineMismatch == j.Base.BaselineMismatch && r.InstallKey == j.Base.InstallKey && r.RootFileID == j.Base.RootFileID && r.Version == j.Base.Version && r.TxnID == j.Base.TxnID && r.ListHash == j.Base.ListHash && r.ManifestDigest == j.Base.ManifestDigest && r.Branch == j.Base.Branch && r.Mode == j.Base.Mode && txnSameTargets(r.Targets, j.Base.Targets) && (r.State == j.Base.State || j.Kind == "install" && (r.State == "installing" || r.State == "incomplete"))
+	return r.BaselineMismatch == j.Base.BaselineMismatch && r.InstallKey == j.Base.InstallKey && r.RootFileID == j.Base.RootFileID && r.Version == j.Base.Version && r.TxnID == j.Base.TxnID && r.ListHash == j.Base.ListHash && r.ManifestDigest == j.Base.ManifestDigest && r.Branch == j.Base.Branch && r.Mode == j.Base.Mode && txnSameTargets(r.Targets, j.Base.Targets) && txnSameTags(r, j.Base) && (r.State == j.Base.State || j.Kind == "install" && (r.State == "installing" || r.State == "incomplete"))
 }
 func txnJournalName(j *txnJournal) string  { return j.InstallKey + "/txn/" + j.TxnID + ".json" }
 func txnDir(j *txnJournal) string          { return "txn/" + j.TxnID }
@@ -212,7 +219,7 @@ func (s *Store) Commit(ctx context.Context, in TxnInput) (RecoveryStatus, error)
 				return txnRequired(err)
 			}
 		} else if j.TxnID == in.TxnID && txnBaseMatches(j, record) && (j.Kind == "install" || j.Phase == "staged") {
-			if !txnSameTargets(j.Candidate.Targets, in.Candidate.Targets) || j.Candidate.ListHash != in.Candidate.ListHash || j.Candidate.ManifestDigest != in.Candidate.ManifestDigest || j.Candidate.Version != in.Candidate.Version || j.Candidate.Branch != in.Candidate.Branch {
+			if !txnSameTargets(j.Candidate.Targets, in.Candidate.Targets) || !txnSameTags(j.Candidate, in.Candidate) || j.Candidate.ListHash != in.Candidate.ListHash || j.Candidate.ManifestDigest != in.Candidate.ManifestDigest || j.Candidate.Version != in.Candidate.Version || j.Candidate.Branch != in.Candidate.Branch {
 				return txnRequired(errors.New("resume candidate changed"))
 			}
 			if j.Kind == "install" {
@@ -236,7 +243,7 @@ func (s *Store) Commit(ctx context.Context, in TxnInput) (RecoveryStatus, error)
 		return txnRequired(err)
 	}
 	if !fresh && base.Mode == "fresh" && (base.State == "installing" || base.State == "incomplete") && in.Candidate.Mode == "fresh" {
-		if base.Version != in.Candidate.Version || base.ListHash != in.Candidate.ListHash || base.ManifestDigest != in.Candidate.ManifestDigest || !txnSameTargets(base.Targets, in.Candidate.Targets) {
+		if base.Version != in.Candidate.Version || base.ListHash != in.Candidate.ListHash || base.ManifestDigest != in.Candidate.ManifestDigest || !txnSameTargets(base.Targets, in.Candidate.Targets) || !txnSameTags(base, in.Candidate) || base.Branch != in.Candidate.Branch {
 			return txnRequired(errors.New("incomplete installation candidate changed"))
 		}
 		// Without a journal, explicit restart is permitted only before any game
@@ -261,7 +268,7 @@ func (s *Store) Commit(ctx context.Context, in TxnInput) (RecoveryStatus, error)
 	}
 	metadataBaseline := in.AllowMetadataBaseline && (base.State == Adopted || base.State == "ready") && base.VerifyCoverage == "metadata" && len(base.Targets) > 0
 	if !fresh && base.State != "ready" && base.State != "verified" && !metadataBaseline {
-		exactRepair := in.Repair && (base.State == Detected || base.State == Adopted) && base.Version == in.Candidate.Version && base.Branch == in.Candidate.Branch && base.ListHash != "" && base.ListHash == in.Candidate.ListHash && base.ManifestDigest != "" && base.ManifestDigest == in.Candidate.ManifestDigest && txnSameTargets(base.Targets, in.Candidate.Targets)
+		exactRepair := in.Repair && (base.State == Detected || base.State == Adopted) && base.Version == in.Candidate.Version && base.Branch == in.Candidate.Branch && base.ListHash != "" && base.ListHash == in.Candidate.ListHash && base.ManifestDigest != "" && base.ManifestDigest == in.Candidate.ManifestDigest && txnSameTargets(base.Targets, in.Candidate.Targets) && txnSameTags(base, in.Candidate)
 		if !exactRepair {
 			return txnRequired(errors.New("baseline is not ready or verified, or exact repair candidate"))
 		}
@@ -421,6 +428,9 @@ func txnSameTargets(a, b []InstallTarget) bool {
 	}
 	return true
 }
+func txnSameTags(a, b InstallRecord) bool {
+	return maps.Equal(a.TagVersions, b.TagVersions) && maps.Equal(a.TargetTags, b.TargetTags)
+}
 
 func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in TxnInput, ledger *txnLedger) error {
 	for _, file := range in.RebuildCleanup {
@@ -540,7 +550,7 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 				e.OldMetaOnly = probe.oldMetaOnly
 			} else if actual == t {
 				e.Reuse = true
-			} else if txnBootstrapPath(f.Path) && j.Kind == "update" && j.Candidate.Branch != j.Base.Branch {
+			} else if (txnBootstrapPath(f.Path) && j.Kind == "update" && j.Candidate.Branch != j.Base.Branch) || (f.AllowExisting && j.Candidate.TargetTags[f.Path] != "" && f.Source != "" && j.Kind == "update") {
 				e.Old = &actual
 			} else {
 				return fmt.Errorf("%w: %s", ErrTargetExists, f.Path)
@@ -573,8 +583,12 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 	// Only an exact old-owned, unchanged file absent from the new set is pruned.
 	// User edits, unrelated files and tag resources are never inferred as deletable.
 	var pruneCandidates []InstallTarget
+	var policy gameres.ResourcePolicy
+	if len(j.Base.TargetTags) > 0 {
+		policy = ResourcePolicy(in.Root)
+	}
 	for _, t := range j.Base.Targets {
-		if !targetSet[strings.ToUpper(t.Path)] {
+		if !targetSet[strings.ToUpper(t.Path)] && !j.Base.ExcludesTarget(policy, t.Path) {
 			pruneCandidates = append(pruneCandidates, t)
 		}
 	}

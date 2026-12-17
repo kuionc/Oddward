@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -42,6 +44,11 @@ func (p *downloadPlan) transferTask() gamedl.Task {
 	blocks := make(map[gameres.Object][]gameres.Block)
 	for _, f := range p.delivery.Manifest.Files {
 		blocks[gameres.Object{MD5: f.MD5, Size: f.Size}] = f.Blocks
+	}
+	for _, tag := range p.syncedTags {
+		for _, f := range tag.Files {
+			blocks[gameres.Object{MD5: f.MD5, Size: f.Size}] = f.Blocks
+		}
 	}
 	seen := make(map[gameres.Object]bool)
 	add := func(id gameres.Object, source gameres.Source, parts []gameres.Block) {
@@ -301,6 +308,19 @@ func (b *GameDownloadBackend) checkPlanBase(ctx context.Context, p *downloadPlan
 	if err != nil {
 		return err
 	}
+	// A cleanup made after planning must not be undone by a resumed job.
+	if len(p.syncedTags) > 0 {
+		policy := gameinstall.ResourcePolicy(p.root)
+		for _, t := range p.plan.Targets {
+			if t.Tag == "" {
+				continue
+			}
+			rule, ok := policy.RuleFor(t.Tag)
+			if !ok || rule.Excludes(t.Path) {
+				return gameinstall.ErrStaleState
+			}
+		}
+	}
 	status, err := store.TransactionStatus(ctx, p.root, downloadWork(p.root))
 	if err != nil {
 		return err
@@ -315,7 +335,7 @@ func (b *GameDownloadBackend) checkPlanBase(ctx context.Context, p *downloadPlan
 	if err != nil {
 		return err
 	}
-	if r.Version != p.base.Version || r.ListHash != p.base.ListHash || r.ManifestDigest != p.base.ManifestDigest || r.TxnID != p.base.TxnID || r.RootFileID != p.base.RootFileID {
+	if r.Branch != p.base.Branch || !maps.Equal(r.TagVersions, p.base.TagVersions) || !maps.Equal(r.TargetTags, p.base.TargetTags) || !slices.Equal(r.Targets, p.base.Targets) || r.Version != p.base.Version || r.ListHash != p.base.ListHash || r.ManifestDigest != p.base.ManifestDigest || r.TxnID != p.base.TxnID || r.RootFileID != p.base.RootFileID {
 		return gameinstall.ErrStaleState
 	}
 	return nil

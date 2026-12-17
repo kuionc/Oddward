@@ -305,6 +305,22 @@ func (s *Store) VerifyInstallation(ctx context.Context, selected string, report 
 	if err := verifyCheckOfficial(r, record); err != nil {
 		return result, err
 	}
+	if len(record.TargetTags) > 0 {
+		policy := ResourcePolicy(record.Root)
+		kept := record.Targets[:0]
+		for _, target := range record.Targets {
+			if record.ExcludesTarget(policy, target.Path) {
+				delete(record.TargetTags, target.Path)
+				continue
+			}
+			kept = append(kept, target)
+		}
+		record.Targets = kept
+		result.Files = len(kept)
+		if len(kept) == 0 {
+			return result, ErrStaleState
+		}
+	}
 	doc, exactDigest, err := s.verifyReadEntries(record, false)
 	if err != nil {
 		return result, err

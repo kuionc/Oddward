@@ -124,6 +124,19 @@ func TestRenderMockStateFrames(t *testing.T) {
 		setup func(*Shell, *ui.Tester)
 	}
 	frames := []frame{
+		{"edition-install", func(s *Shell, _ *ui.Tester) {
+			s.Model = normalFixture(state.ManagedReady)
+			s.Model.ReducedMotion = true
+			s.Model.Overlay = state.OverlayInstallPath
+			s.Model.Download = state.DownloadState{Kind: state.DownloadInstall, InstallBranch: state.GameEditionHD, Phase: state.DownloadPreparing, Stage: state.StagePlanning, AwaitingConfirmation: true, Total: 45 << 30, Needed: 62 << 30, Free: 105 << 30}
+		}},
+		{"edition-settings", func(s *Shell, _ *ui.Tester) {
+			s.Model = normalFixture(state.ManagedReady)
+			s.Model.ReducedMotion = true
+			s.Model.Overlay = state.GameSettings
+			s.Model.Download.Branch = state.GameEditionFHD
+			s.Model.Download.Current = "1.6.6"
+		}},
 		{"01-checking", flow(state.Checking, 0)},
 		{"02-not-installed", flow(state.NotInstalled, 0)},
 		{"03-update-available", flow(state.UpdateAvailable, 0)},

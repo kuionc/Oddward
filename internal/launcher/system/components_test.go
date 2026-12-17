@@ -26,6 +26,9 @@ func fakeComponentManifest(t *testing.T) string {
 	entries := make([]entry, 0, len(launcherfiles.Required))
 	for i, path := range launcherfiles.Required {
 		body := []byte(fmt.Sprintf("component %d %s", i, path))
+		if strings.HasSuffix(path, "/PatcherConfig.json") {
+			body = []byte(`{"appId":"1289","branchName":"previous"}`)
+		}
 		var buf bytes.Buffer
 		zw := zip.NewWriter(&buf)
 		w, err := zw.Create(strings.TrimPrefix(path, "/"))

@@ -21,7 +21,7 @@ func downloadOfferIdle(m Model) bool {
 
 func hasFormalUpdateOffer(m Model) bool {
 	d := m.Download
-	return d.OfferVersion != "" && d.Current != d.OfferVersion && SameManagedRoot(d.offerResultRoot, m.Managed.Root)
+	return d.OfferVersion != "" && (d.Current != d.OfferVersion || d.OfferTagUpdate) && SameManagedRoot(d.offerResultRoot, m.Managed.Root)
 }
 
 func reduceDownloadOffer(m Model, e Event) (Model, []Effect, bool) {
@@ -48,7 +48,11 @@ func reduceDownloadOffer(m Model, e Event) (Model, []Effect, bool) {
 		if e.CurrentVersion != "" {
 			d.Current = e.CurrentVersion
 		}
+		if e.Branch != "" {
+			d.Branch = e.Branch
+		}
 		d.OfferVersion = e.Message
+		d.OfferTagUpdate = e.HasTagUpdate
 		d.PreloadOfferVersion = ""
 		d.offerResultRoot = m.Managed.Root
 		d.offerNeedsAdoption, d.offerNeedsVerification = e.NeedsAdoption, e.NeedsVerification

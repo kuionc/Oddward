@@ -143,3 +143,51 @@ func TestInstallStoreMissingAtomicValidatedAndRootKey(t *testing.T) {
 		t.Fatalf("valid record lost: %+v %v", persisted, err)
 	}
 }
+
+func TestAdoptQuickAdoptsCompleteNamedTagsAndLeavesIncompleteAsDrift(t *testing.T) {
+	root, _ := adoptFixture(t)
+	s := adoptStore(t)
+	movie := []byte("login-movie-usm")
+	adoptPut(t, root, "Client/WindowsNoEditor/HT/Content/PatchPaks/notneed.data", []byte("Movies/FFMpeg/skip.mp4"))
+	adoptPut(t, root, "Client/WindowsNoEditor/HT/Content/Movies/FFMpeg_Mana/login.usm", movie)
+	manifest := []byte(`<?xml version="1.0" encoding="utf-8" ?>
+<ResList version="1.6.6" tag="baseTag">
+    <BaseVersion version="0.102.5" tag="MoviesTag">
+        <ResList>
+            <Res filename="Client/WindowsNoEditor/HT/Content/Movies/FFMpeg_Mana/skip.usm" md5="11111111111111111111111111111111" filesize="15" />
+            <Res filename="Client/WindowsNoEditor/HT/Content/Movies/FFMpeg_Mana/login.usm" md5="11111111111111111111111111111111" filesize="15" />
+        </ResList>
+    </BaseVersion>
+    <BaseVersion version="0.101.5" tag="ManageResTag">
+        <ResList>
+            <Res filename="Client/WindowsNoEditor/HT/Content/Paks/pakchunk6-Windows.pak" md5="22222222222222222222222222222222" filesize="99" />
+        </ResList>
+    </BaseVersion>
+    <Res filename="Client/WindowsNoEditor/HT/Content/Paks/a.pak" md5="33333333333333333333333333333333" filesize="13" />
+    <Res filename="Client/WindowsNoEditor/HT/Content/Paks/b.pak" md5="44444444444444444444444444444444" filesize="14" />
+</ResList>`)
+	adoptPut(t, root, adoptOfficialDir+"ResList.xml", manifest)
+	cfg := []byte(`<config><LocalBranch>PC_150</LocalBranch><ResVersion>1.6.6</ResVersion><ResSize>27</ResSize><BaseVerson appVersion="0.0"><Res section="0.102" version="0.102.5" Tag="MoviesTag" ResSize="15" ResCount="1" /></BaseVerson><Extra><listHash>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</listHash></Extra></config>`)
+	adoptPut(t, root, adoptOfficialDir+"config.xml", cfg)
+
+	got, err := s.AdoptQuick(context.Background(), root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != Adopted || got.Files != 3 || len(got.Record.Targets) != 3 {
+		t.Fatalf("adopted record should include baseTag + complete MoviesTag: %+v", got)
+	}
+	if got.Record.TagVersions["MoviesTag"] != "0.102.5" {
+		t.Fatalf("TagVersions = %+v, want MoviesTag=0.102.5", got.Record.TagVersions)
+	}
+	if _, ok := got.Record.TagVersions["ManageResTag"]; ok {
+		t.Fatalf("incomplete ManageResTag should not be recorded in TagVersions: %+v", got.Record.TagVersions)
+	}
+	if len(got.TagDrift) != 1 {
+		t.Fatalf("incomplete ManageResTag should still report drift: %+v", got.TagDrift)
+	}
+	_, tags, err := ReadOfficialVersions(got.Installation)
+	if err != nil || tags["MoviesTag"] != "0.102.5" {
+		t.Fatalf("ReadOfficialVersions = %+v %v", tags, err)
+	}
+}

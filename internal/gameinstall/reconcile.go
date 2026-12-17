@@ -16,6 +16,7 @@ type ReconcileInput struct {
 	Capabilities                                                         gameres.Capabilities
 	Availability                                                         gameres.AvailabilitySnapshot
 	Budget                                                               gameres.BudgetInput
+	ResourcePolicy                                                       gameres.ResourcePolicy
 	Now                                                                  time.Time
 	VerifiedBlobs                                                        map[gameres.Object]bool
 	NewerFormalVersions                                                  int
@@ -104,10 +105,24 @@ func Reconcile(ctx context.Context, i ReconcileInput) (ReconcileResult, error) {
 			formalTargets[e.Path] = gameres.Object{MD5: e.MD5, Size: e.Size}
 		}
 	}
+	selectedSections := map[string]bool{"": true}
+	for _, tg := range i.ResourcePolicy.FilterTags(i.Formal.Manifest.Tags) {
+		if tg.Version != "" {
+			selectedSections[tg.Version] = true
+		}
+		for _, f := range tg.Files {
+			formalTargets[f.Path] = gameres.Object{MD5: f.MD5, Size: f.Size}
+		}
+		for _, p := range tg.Packages {
+			for _, e := range p.Entries {
+				formalTargets[e.Path] = gameres.Object{MD5: e.MD5, Size: e.Size}
+			}
+		}
+	}
 	patches := map[gameres.Object]bool{}
 	if i.Capabilities.PatchApply && i.Formal.Graph != nil {
 		for _, e := range i.Formal.Graph.Edges {
-			if e.Section == "" {
+			if selectedSections[e.Section] {
 				patches[e.Blob] = true
 			}
 		}
@@ -137,7 +152,7 @@ func Reconcile(ctx context.Context, i ReconcileInput) (ReconcileResult, error) {
 		}
 	}
 	local := preloadReconcileLocal{local: i.Local, allowed: allowed, blocked: blocked}
-	in := PreloadInput{Advertisement: gameres.Config{PreReleaseStatus: "start", PreReleaseBranch: i.Formal.Branch, PreReleaseVersion: i.Formal.Config.ResVersion}, Snapshot: i.Formal, CurrentBranch: i.CurrentBranch, CurrentVersion: i.CurrentVersion, BaselineTrusted: true, Local: local, Capabilities: i.Capabilities, Availability: i.Availability, Budget: i.Budget, Now: i.Now}
+	in := PreloadInput{Advertisement: gameres.Config{PreReleaseStatus: "start", PreReleaseBranch: i.Formal.Branch, PreReleaseVersion: i.Formal.Config.ResVersion}, Snapshot: i.Formal, CurrentBranch: i.CurrentBranch, CurrentVersion: i.CurrentVersion, BaselineTrusted: true, Local: local, Capabilities: i.Capabilities, Availability: i.Availability, Budget: i.Budget, ResourcePolicy: i.ResourcePolicy, Now: i.Now}
 	// Planning must run even with low space, so return a content result and a
 	// separate disk gate. The original budget is used again for the Apply gate.
 	in.Budget.VolumeFreeBytes = 1 << 62

@@ -363,3 +363,74 @@ func TestTxnBranchSwitchUpdatesAndRollsBackBootstrap(t *testing.T) {
 		})
 	}
 }
+
+func TestTxnAllowExistingReplacesAndRollsBackUnownedTagFile(t *testing.T) {
+	for _, interrupt := range []bool{false, true} {
+		t.Run(fmt.Sprintf("interrupt=%t", interrupt), func(t *testing.T) {
+			s, in, _ := txnFixture(t)
+			// Pre-existing unowned movie file on disk with stale/partial bytes.
+			stale := "partial-movie-bytes"
+			fresh := "complete-movie-bytes-v166"
+			txnPut(t, in.Root, txnPrefix+"HT/Content/Movies/FFMpeg_Mana/login.usm", stale)
+			txnPut(t, in.WorkRoot, "cache/blobs/movie", fresh)
+			movieTarget := txnTarget(txnPrefix+"HT/Content/Movies/FFMpeg_Mana/login.usm", fresh)
+			in.Candidate.Targets = append(in.Candidate.Targets, movieTarget)
+			in.Candidate.TagVersions = map[string]string{"MoviesTag": "0.102.5"}
+			in.Files = append(in.Files, TxnFile{
+				Path:   movieTarget.Path,
+				MD5:    movieTarget.MD5,
+				Size:   movieTarget.Size,
+				Source: "cache/blobs/movie",
+				Origin: "full",
+			})
+
+			// Without AllowExisting, an unowned pre-existing file must fail with ErrTargetExists.
+			if _, err := s.Commit(context.Background(), in); !errors.Is(err, ErrTargetExists) {
+				t.Fatalf("without AllowExisting = %v, want ErrTargetExists", err)
+			}
+			if got := txnRead(t, in.Root, movieTarget.Path); got != stale {
+				t.Fatalf("rejected commit modified existing file: %q", got)
+			}
+
+			in.Files[len(in.Files)-1].AllowExisting = true
+			if _, err := s.Commit(context.Background(), in); !errors.Is(err, ErrTargetExists) {
+				t.Fatalf("must not replace unrelated existing files without a tag binding: %v", err)
+			}
+			in.Candidate.SetTargetTag(movieTarget.Path, "MoviesTag")
+			if interrupt {
+				in.Checkpoint = func(p string) error {
+					if p == "after-all-placements" {
+						return errors.New("stop")
+					}
+					return nil
+				}
+			}
+			_, err := s.Commit(context.Background(), in)
+			if interrupt {
+				if err == nil {
+					t.Fatal("expected checkpoint stop")
+				}
+				if _, err := s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard); err != nil {
+					t.Fatal(err)
+				}
+				if got := txnRead(t, in.Root, movieTarget.Path); got != stale {
+					t.Fatalf("rollback did not restore pre-existing tag file: got %q, want %q", got, stale)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Commit with AllowExisting failed: %v", err)
+			}
+			if got := txnRead(t, in.Root, movieTarget.Path); got != fresh {
+				t.Fatalf("replaced tag file = %q, want %q", got, fresh)
+			}
+			r, err := s.ReadInstall(in.Root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.TagVersions["MoviesTag"] != "0.102.5" {
+				t.Fatalf("TagVersions = %+v, want MoviesTag=0.102.5", r.TagVersions)
+			}
+		})
+	}
+}

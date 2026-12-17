@@ -115,7 +115,15 @@ func (b *GameDownloadBackend) preloadBase(ctx context.Context, root string) (str
 	for _, target := range trusted {
 		local.installed[strings.ToUpper(target.Path)] = gameres.Object{MD5: target.MD5, Size: target.Size}
 	}
-	if base.BaselineMismatch || len(base.Targets) == 0 || len(trusted) != len(base.Targets) {
+	if len(trusted) != len(base.Targets) {
+		policy := gameinstall.ResourcePolicy(root)
+		for _, t := range base.Targets {
+			if _, ok := local.Identity(t.Path); !ok && !base.ExcludesTarget(policy, t.Path) {
+				return "", gameinstall.InstallRecord{}, downloadLocal{}, gameinstall.ErrStaleState
+			}
+		}
+	}
+	if base.BaselineMismatch || len(base.Targets) == 0 {
 		return "", gameinstall.InstallRecord{}, downloadLocal{}, gameinstall.ErrStaleState
 	}
 	return root, base, local, nil

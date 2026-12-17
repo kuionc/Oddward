@@ -132,13 +132,19 @@ func downloadProbeCandidates(manifest gameres.ResList, graph *gameres.PatchGraph
 		return !local.Trusted(path, object) && !local.Cached(object)
 	}
 	// Probe Pak containers first, then entry CAS counterparts and standalone files.
-	for _, pack := range manifest.Packages {
-		for _, entry := range pack.Entries {
-			if needed(entry.Path, gameres.Object{MD5: entry.MD5, Size: entry.Size}) {
-				objects = append(objects, pack.Pak)
-				break
+	addPackages := func(packages []gameres.Package) {
+		for _, pack := range packages {
+			for _, entry := range pack.Entries {
+				if needed(entry.Path, gameres.Object{MD5: entry.MD5, Size: entry.Size}) {
+					objects = append(objects, pack.Pak)
+					break
+				}
 			}
 		}
+	}
+	addPackages(manifest.Packages)
+	for _, tg := range manifest.Tags {
+		addPackages(tg.Packages)
 	}
 	if patch && graph != nil {
 		for _, entry := range relevantPatchEdges(manifest, graph, local, needed) {
@@ -147,13 +153,19 @@ func downloadProbeCandidates(manifest gameres.ResList, graph *gameres.PatchGraph
 			}
 		}
 	}
-	for _, pack := range manifest.Packages {
-		for _, entry := range pack.Entries {
-			object := gameres.Object{MD5: entry.MD5, Size: entry.Size}
-			if needed(entry.Path, object) {
-				objects = append(objects, object)
+	addEntries := func(packages []gameres.Package) {
+		for _, pack := range packages {
+			for _, entry := range pack.Entries {
+				object := gameres.Object{MD5: entry.MD5, Size: entry.Size}
+				if needed(entry.Path, object) {
+					objects = append(objects, object)
+				}
 			}
 		}
+	}
+	addEntries(manifest.Packages)
+	for _, tg := range manifest.Tags {
+		addEntries(tg.Packages)
 	}
 	for _, file := range manifest.Files {
 		object := gameres.Object{MD5: file.MD5, Size: file.Size}
@@ -161,84 +173,119 @@ func downloadProbeCandidates(manifest gameres.ResList, graph *gameres.PatchGraph
 			objects = append(objects, object)
 		}
 	}
+	for _, tg := range manifest.Tags {
+		for _, file := range tg.Files {
+			object := gameres.Object{MD5: file.MD5, Size: file.Size}
+			if needed(file.Path, object) {
+				objects = append(objects, object)
+			}
+		}
+	}
 	return objects
 }
 
-// relevantPatchEdges returns only baseTag patch edges that lie on at least one
-// directed path from an installed object for a needed target to a needed
-// manifest target. Historical edges from unrelated versions are skipped so
-// bounded HEAD probing checks only the active update's candidate blobs.
+// relevantPatchEdges returns patch edges (baseTag and selected manifest tag
+// sections) that lie on at least one directed path from an installed object for
+// a needed target to a needed manifest target. Historical edges from unrelated
+// versions are skipped so bounded HEAD probing checks only the active update's
+// candidate blobs.
 func relevantPatchEdges(manifest gameres.ResList, graph *gameres.PatchGraph, local downloadLocal, needed func(string, gameres.Object) bool) []gameres.PatchEntry {
 	if graph == nil || len(graph.Edges) == 0 {
 		return nil
 	}
-	starts := make(map[gameres.Object]bool)
-	wants := make(map[gameres.Object]bool)
-	collect := func(path string, target gameres.Object) {
+	type sectionTargets struct {
+		starts map[gameres.Object]bool
+		wants  map[gameres.Object]bool
+	}
+	sections := map[string]*sectionTargets{}
+	collect := func(section, path string, target gameres.Object) {
 		if !needed(path, target) {
 			return
 		}
-		wants[target] = true
+		st := sections[section]
+		if st == nil {
+			st = &sectionTargets{starts: make(map[gameres.Object]bool), wants: make(map[gameres.Object]bool)}
+			sections[section] = st
+		}
+		st.wants[target] = true
 		if old, ok := local.Identity(path); ok {
-			starts[old] = true
+			st.starts[old] = true
 		}
 	}
 	for _, pack := range manifest.Packages {
 		for _, entry := range pack.Entries {
-			collect(entry.Path, gameres.Object{MD5: entry.MD5, Size: entry.Size})
+			collect("", entry.Path, gameres.Object{MD5: entry.MD5, Size: entry.Size})
 		}
 	}
 	for _, file := range manifest.Files {
-		collect(file.Path, gameres.Object{MD5: file.MD5, Size: file.Size})
+		collect("", file.Path, gameres.Object{MD5: file.MD5, Size: file.Size})
 	}
-	if len(starts) == 0 || len(wants) == 0 {
-		return nil
-	}
-	byOld := make(map[gameres.Object][]int)
-	byNew := make(map[gameres.Object][]int)
-	for i, edge := range graph.Edges {
-		if edge.Section != "" {
+	for _, tg := range manifest.Tags {
+		if tg.Version == "" {
 			continue
 		}
-		byOld[edge.Old] = append(byOld[edge.Old], i)
-		byNew[edge.New] = append(byNew[edge.New], i)
-	}
-	forward := make(map[gameres.Object]bool, len(starts))
-	queue := make([]gameres.Object, 0, len(starts))
-	for obj := range starts {
-		forward[obj] = true
-		queue = append(queue, obj)
-	}
-	for head := 0; head < len(queue); head++ {
-		for _, idx := range byOld[queue[head]] {
-			next := graph.Edges[idx].New
-			if !forward[next] {
-				forward[next] = true
-				queue = append(queue, next)
+		for _, pack := range tg.Packages {
+			for _, entry := range pack.Entries {
+				collect(tg.Version, entry.Path, gameres.Object{MD5: entry.MD5, Size: entry.Size})
 			}
 		}
-	}
-	backward := make(map[gameres.Object]bool, len(wants))
-	queue = queue[:0]
-	for obj := range wants {
-		if forward[obj] {
-			backward[obj] = true
-			queue = append(queue, obj)
+		for _, file := range tg.Files {
+			collect(tg.Version, file.Path, gameres.Object{MD5: file.MD5, Size: file.Size})
 		}
 	}
-	for head := 0; head < len(queue); head++ {
-		for _, idx := range byNew[queue[head]] {
-			prev := graph.Edges[idx].Old
-			if forward[prev] && !backward[prev] {
-				backward[prev] = true
-				queue = append(queue, prev)
-			}
-		}
+	if len(sections) == 0 {
+		return nil
 	}
 	var out []gameres.PatchEntry
-	for _, edge := range graph.Edges {
-		if edge.Section == "" && forward[edge.Old] && backward[edge.New] {
-			out = append(out, edge)
+	for section, st := range sections {
+		if len(st.starts) == 0 || len(st.wants) == 0 {
+			continue
+		}
+		byOld := make(map[gameres.Object][]int)
+		byNew := make(map[gameres.Object][]int)
+		for i, edge := range graph.Edges {
+			if edge.Section != section {
+				continue
+			}
+			byOld[edge.Old] = append(byOld[edge.Old], i)
+			byNew[edge.New] = append(byNew[edge.New], i)
+		}
+		forward := make(map[gameres.Object]bool, len(st.starts))
+		queue := make([]gameres.Object, 0, len(st.starts))
+		for obj := range st.starts {
+			forward[obj] = true
+			queue = append(queue, obj)
+		}
+		for head := 0; head < len(queue); head++ {
+			for _, idx := range byOld[queue[head]] {
+				next := graph.Edges[idx].New
+				if !forward[next] {
+					forward[next] = true
+					queue = append(queue, next)
+				}
+			}
+		}
+		backward := make(map[gameres.Object]bool, len(st.wants))
+		queue = queue[:0]
+		for obj := range st.wants {
+			if forward[obj] {
+				backward[obj] = true
+				queue = append(queue, obj)
+			}
+		}
+		for head := 0; head < len(queue); head++ {
+			for _, idx := range byNew[queue[head]] {
+				prev := graph.Edges[idx].Old
+				if forward[prev] && !backward[prev] {
+					backward[prev] = true
+					queue = append(queue, prev)
+				}
+			}
+		}
+		for _, edge := range graph.Edges {
+			if edge.Section == section && forward[edge.Old] && backward[edge.New] {
+				out = append(out, edge)
+			}
 		}
 	}
 	return out

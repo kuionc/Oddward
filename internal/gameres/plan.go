@@ -49,6 +49,7 @@ type Fallback struct {
 
 type Target struct {
 	Path     string
+	Tag      string
 	MD5      string
 	Size     int64
 	Action   ActionKind
@@ -124,9 +125,11 @@ const (
 )
 
 type planResource struct {
-	path string
-	id   Object
-	full Source
+	path    string
+	tag     string
+	section string
+	id      Object
+	full    Source
 }
 
 type actionCost struct {
@@ -153,7 +156,15 @@ type actionChoice struct {
 // A selected fallback must be rechecked at execution against free space and
 // availability. No partial plan is returned on error.
 func BuildPlan(m *ResList, g *PatchGraph, local Local, caps Capabilities, avail AvailabilitySnapshot, budget BudgetInput) (Plan, error) {
-	resources, total, err := plannedResources(m)
+	return BuildPlanWithPolicy(m, g, local, caps, avail, budget, ResourcePolicy{})
+}
+
+// BuildPlanWithPolicy selects actions for baseTag resources plus any optional
+// tag groups selected and filtered by policy (such as MoviesTag and
+// ManageResTag). Tag targets may use patch routes scoped to their matching
+// Section in lastdiff.
+func BuildPlanWithPolicy(m *ResList, g *PatchGraph, local Local, caps Capabilities, avail AvailabilitySnapshot, budget BudgetInput, policy ResourcePolicy) (Plan, error) {
+	resources, total, skippedTags, err := plannedResources(m, policy)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -172,7 +183,7 @@ func BuildPlan(m *ResList, g *PatchGraph, local Local, caps Capabilities, avail 
 		return Plan{}, spaceError(uint64(budget.ReserveBytes), uint64(free))
 	}
 	notes := append([]string(nil), m.Warnings...)
-	if len(m.Tags) > 0 {
+	if skippedTags {
 		notes = append(notes, "optional tags excluded from baseTag plan")
 	}
 	choices := make([]actionChoice, 0, len(resources))
@@ -451,18 +462,26 @@ func summarizePlan(selected []candidate, notes []string, local Local, avail Avai
 	return p
 }
 
-func plannedResources(m *ResList) ([]planResource, int64, error) {
+func plannedResources(m *ResList, policy ResourcePolicy) ([]planResource, int64, bool, error) {
 	if m == nil || m.Tag != "baseTag" {
-		return nil, 0, fmt.Errorf("%w: baseTag resource list required", ErrNoViableAction)
+		return nil, 0, false, fmt.Errorf("%w: baseTag resource list required", ErrNoViableAction)
 	}
+	selectedTags := policy.FilterTags(m.Tags)
+	skippedTags := len(m.Tags) > len(selectedTags)
 	capHint := len(m.Files)
 	for _, p := range m.Packages {
 		capHint += len(p.Entries)
 	}
+	for _, tg := range selectedTags {
+		capHint += len(tg.Files)
+		for _, p := range tg.Packages {
+			capHint += len(p.Entries)
+		}
+	}
 	resources := make([]planResource, 0, capHint)
 	var total int64
 	seen := make(targetSet, capHint)
-	add := func(path string, id Object, source Source) error {
+	add := func(path, tag, section string, id Object, source Source) error {
 		original := path
 		path, err := NormalizePath(path)
 		if err != nil {
@@ -475,37 +494,48 @@ func plannedResources(m *ResList) ([]planResource, int64, error) {
 		if err != nil || dual {
 			return err
 		}
-		resources = append(resources, planResource{path, id, source})
+		resources = append(resources, planResource{path: path, tag: tag, section: section, id: id, full: source})
 		total += id.Size
 		if total > maxTargetBytes {
 			return ErrTooLarge
 		}
 		return nil
 	}
-	for _, f := range m.Files {
-		id := Object{f.MD5, f.Size}
-		if err := add(f.Path, id, Source{Kind: SourceCAS, Object: id, Size: id.Size}); err != nil {
-			return nil, 0, err
+	addGroup := func(tag, section string, files []File, packages []Package) error {
+		for _, f := range files {
+			id := Object{f.MD5, f.Size}
+			if err := add(f.Path, tag, section, id, Source{Kind: SourceCAS, Object: id, Size: id.Size}); err != nil {
+				return err
+			}
 		}
+		for _, p := range packages {
+			for _, e := range p.Entries {
+				if !validObject(p.Pak, maxPakBytes) || e.Pak != p.Pak || e.Size <= 0 || e.Offset < 0 || e.Offset > p.Pak.Size-e.Size {
+					return fmt.Errorf("%w: invalid package range", ErrMalformedManifest)
+				}
+				if err := add(e.Path, tag, section, Object{e.MD5, e.Size}, Source{SourcePakRange, p.Pak, e.Offset, e.Size}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	}
-	for _, p := range m.Packages {
-		for _, e := range p.Entries {
-			if !validObject(p.Pak, maxPakBytes) || e.Pak != p.Pak || e.Size <= 0 || e.Offset < 0 || e.Offset > p.Pak.Size-e.Size {
-				return nil, 0, fmt.Errorf("%w: invalid package range", ErrMalformedManifest)
-			}
-			if err := add(e.Path, Object{e.MD5, e.Size}, Source{SourcePakRange, p.Pak, e.Offset, e.Size}); err != nil {
-				return nil, 0, err
-			}
+	if err := addGroup("", "", m.Files, m.Packages); err != nil {
+		return nil, 0, false, err
+	}
+	for _, tg := range selectedTags {
+		if err := addGroup(tg.Tag, tg.Version, tg.Files, tg.Packages); err != nil {
+			return nil, 0, false, err
 		}
 	}
 	if len(resources) == 0 {
-		return nil, 0, ErrNoViableAction
+		return nil, 0, false, ErrNoViableAction
 	}
-	return resources, total, seen.validate()
+	return resources, total, skippedTags, seen.validate()
 }
 
 func chooseResource(r planResource, checkHash string, g *PatchGraph, local Local, caps Capabilities, avail AvailabilitySnapshot, b BudgetInput, space int64, remainingVisits *int) (actionChoice, error) {
-	t := Target{Path: r.path, MD5: r.id.MD5, Size: r.id.Size}
+	t := Target{Path: r.path, Tag: r.tag, MD5: r.id.MD5, Size: r.id.Size}
 	var current Object
 	var trusted bool
 	if local != nil {
@@ -531,15 +561,20 @@ func chooseResource(r planResource, checkHash string, g *PatchGraph, local Local
 	if !fullGone {
 		possible = append(possible, full)
 	}
-	if caps.PatchApply && trusted && checkHash != "" && g != nil {
+	if caps.PatchApply && trusted && g != nil && (r.section != "" || checkHash != "") {
 		limit := caps.MaxPatchBlob
 		if limit == 0 {
 			limit = defaultMaxPatchBlob
 		}
 		var routes []Route
 		routes, limited = g.routes(current, r.id, func(o Object) bool { return isCached(local, o) }, caps.MaxChainSteps, func(e PatchEntry) bool {
-			return e.Section == "" && (e.New != r.id || e.Version == checkHash) &&
-				(e.Blob.Size <= limit && (isCached(local, e.Blob) || avail.Objects[e.Blob] != StatusGone))
+			if e.Section != r.section {
+				return false
+			}
+			if r.section == "" && e.New == r.id && e.Version != checkHash {
+				return false
+			}
+			return e.Blob.Size <= limit && (isCached(local, e.Blob) || avail.Objects[e.Blob] != StatusGone)
 		}, remainingVisits)
 		for _, route := range routes {
 			var total int64

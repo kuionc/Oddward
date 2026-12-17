@@ -109,3 +109,43 @@ func TestParseConfigDecodesResConfigBranchMigration(t *testing.T) {
 		t.Fatalf("ParseConfig() = %#v", got)
 	}
 }
+
+func TestParseConfigCompressedEncryptAndBaseVersionTags(t *testing.T) {
+	data := `<config>
+  <ResVersion>1.6.6</ResVersion>
+  <BaseVerson appVersion="0.0">
+    <Res section="1.6" version="1.6.6" Tag="baseTag" ResSize="100"/>
+    <Res section="0.101" version="0.101.5" Tag="ManageResTag" ResSize="200"/>
+    <Res section="0.102" version="0.102.5" Tag="MoviesTag" ResSize="300"/>
+  </BaseVerson>
+  <Extra>
+    <listHash>` + configListHash + `</listHash>
+    <Compressed>1</Compressed>
+    <Encrypt>1</Encrypt>
+  </Extra>
+</config>`
+	got, err := ParseConfig([]byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Compressed || !got.Encrypt || got.UnknownFields != 0 {
+		t.Fatalf("Compressed=%v Encrypt=%v UnknownFields=%d; want true, true, 0", got.Compressed, got.Encrypt, got.UnknownFields)
+	}
+	wantTags := []ConfigTagVersion{
+		{Section: "1.6", Version: "1.6.6", Tag: "baseTag"},
+		{Section: "0.101", Version: "0.101.5", Tag: "ManageResTag"},
+		{Section: "0.102", Version: "0.102.5", Tag: "MoviesTag"},
+	}
+	if !reflect.DeepEqual(got.BaseVersionTags, wantTags) {
+		t.Fatalf("BaseVersionTags = %#v; want %#v", got.BaseVersionTags, wantTags)
+	}
+
+	plain := `<config><ResVersion>1.6.6</ResVersion><Extra><listHash>` + configListHash + `</listHash><Compressed>0</Compressed><Encrypt>0</Encrypt></Extra></config>`
+	gotPlain, err := ParseConfig([]byte(plain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPlain.Compressed || gotPlain.Encrypt || gotPlain.UnknownFields != 0 {
+		t.Fatalf("0 flags: Compressed=%v Encrypt=%v UnknownFields=%d", gotPlain.Compressed, gotPlain.Encrypt, gotPlain.UnknownFields)
+	}
+}

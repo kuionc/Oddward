@@ -194,3 +194,46 @@ func TestPreloadStoreRecoverInterruptedPlanningPreservesVerifiedBlobs(t *testing
 		t.Fatalf("completed interrupted recovery = %+v", recovered2)
 	}
 }
+
+func TestStartPreloadWithResourcePolicyIncludesSelectedTagsAndExcludesTagPatchPaks(t *testing.T) {
+	i := preloadFixture()
+	movieID := preloadID("movie-usm-payload")
+	manageID := preloadID("pakchunk6-payload")
+	ignoredID := preloadID("tagpatch-ignored")
+	m := *i.Snapshot.Manifest
+	m.Tags = []gameres.TagGroup{
+		{
+			Tag:     "MoviesTag",
+			Version: "0.102.5",
+			Files:   []gameres.File{{Path: "Client/WindowsNoEditor/HT/Content/Movies/FFMpeg_Mana/login.usm", MD5: movieID.MD5, Size: movieID.Size}},
+		},
+		{
+			Tag:     "ManageResTag",
+			Version: "0.101.5",
+			Files: []gameres.File{
+				{Path: "Client/WindowsNoEditor/HT/Content/Paks/pakchunk6-Windows.pak", MD5: manageID.MD5, Size: manageID.Size},
+				{Path: "Client/WindowsNoEditor/HT/Content/TagPatchPaks/pakchunk101-Windows.pak", MD5: ignoredID.MD5, Size: ignoredID.Size},
+			},
+		},
+	}
+	i.Snapshot.Manifest = &m
+	i.Availability.Objects[movieID] = gameres.StatusReachable
+	i.Availability.Objects[manageID] = gameres.StatusReachable
+	i.Availability.Objects[ignoredID] = gameres.StatusReachable
+	i.ResourcePolicy = gameres.DefaultResourcePolicy(nil)
+
+	plan, err := StartPreload(context.Background(), i)
+	if err != nil {
+		t.Fatalf("StartPreload with policy failed: %v", err)
+	}
+	paths := map[string]bool{}
+	for _, target := range plan.Record.Targets {
+		paths[target.Path] = true
+	}
+	if !paths["Client/game.bin"] || !paths["Client/WindowsNoEditor/HT/Content/Movies/FFMpeg_Mana/login.usm"] || !paths["Client/WindowsNoEditor/HT/Content/Paks/pakchunk6-Windows.pak"] {
+		t.Fatalf("missing expected base/tag preload targets: %+v", paths)
+	}
+	if paths["Client/WindowsNoEditor/HT/Content/TagPatchPaks/pakchunk101-Windows.pak"] {
+		t.Fatalf("excluded TagPatchPaks leaked into preload plan: %+v", paths)
+	}
+}

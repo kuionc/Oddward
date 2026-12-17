@@ -92,6 +92,12 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		Schema: 2, InstallKey: p.key, Root: p.root, Mode: "oddward", State: "ready", Branch: p.delivery.Branch, Version: p.delivery.Config.ResVersion, ListHash: p.delivery.Config.ListHash,
 		ManifestDigest: p.delivery.Config.ListHash, CreatedAt: time.Now().UTC(), VerifyCoverage: "none",
 	}
+	if len(p.syncedTags) > 0 {
+		candidate.TagVersions = make(map[string]string, len(p.syncedTags))
+		for _, tag := range p.syncedTags {
+			candidate.TagVersions[tag.Tag] = tag.Version
+		}
+	}
 	if p.kind == state.DownloadInstall {
 		candidate.Mode = "fresh"
 	}
@@ -118,7 +124,7 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		}
 	}
 	for _, t := range p.plan.Targets {
-		file := gameinstall.TxnFile{Path: t.Path, MD5: t.MD5, Size: t.Size, Origin: "installed"}
+		file := gameinstall.TxnFile{Path: t.Path, MD5: t.MD5, Size: t.Size, Origin: "installed", AllowExisting: t.Tag != ""}
 		object := gameres.Object{MD5: t.MD5, Size: t.Size}
 		if t.Action != gameres.ActionReuseInstalled {
 			path, err := engine.BlobPath(object)
@@ -145,6 +151,7 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 			}
 		}
 		input.Files = append(input.Files, file)
+		candidate.SetTargetTag(file.Path, t.Tag)
 		candidate.Targets = append(candidate.Targets, gameinstall.InstallTarget{Path: file.Path, MD5: file.MD5, Size: file.Size})
 	}
 	input.Candidate = candidate
@@ -216,13 +223,10 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 			return event, err
 		}
 	}
-	if p.kind != state.DownloadInstall {
-		// Sync coexisting official PatcherSDK metadata (config.xml + ResList.xml)
-		// best-effort after durable publication so opening NTELauncher later does
-		// not mistake newly updated files for corrupt old-version files.
-		_ = gameinstall.SyncOfficialMetadata(ctx, p.root, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch)
-	}
-	event.Kind, event.Message = state.DownloadCommitted, candidate.Version
+	// Best effort after publication. A fresh runtime may include a default
+	// PatcherConfig.json even when there is no PatcherSDK user data yet.
+	_ = gameinstall.SyncOfficialMetadata(ctx, p.root, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags)
+	event.Kind, event.Message, event.Branch = state.DownloadCommitted, candidate.Version, candidate.Branch
 	if p.kind == state.DownloadPreload {
 		event.Kind = state.PreloadApplied
 	}

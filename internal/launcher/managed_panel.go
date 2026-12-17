@@ -34,13 +34,23 @@ func (s *Shell) gameBasicInformation() {
 	})
 	if root := s.Model.Managed.Root; root != "" {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(16, 18), style.Radius(16), style.Background(style.RGBA(255, 255, 255, .04)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .09)), style.Gap(10)).Children(func() {
-			ui.Text("版本").Style(style.FontSize(gameSettingsHeadingSize), style.FontWeight(600))
+			ui.Row().Style(style.Width(style.Fill), style.Gap(downloadGap), style.Align(style.Center)).Children(func() {
+				ui.Text("版本").Style(style.FontSize(gameSettingsHeadingSize), style.FontWeight(600), style.Grow(1))
+				if p.BranchLabel != "" {
+					ui.Text(state.GameEditionTitle(p.Branch)).Style(style.FontSize(downloadBodySize), style.TextColor(s.toneText()))
+					s.quietButton("game-switch-edition", "下载并切换到"+p.SwitchBranchLabel, !p.CanSwitchBranch).Style(style.Height(downloadButtonHeight), style.Radius(editionButtonRadius)).OnClick(func() {
+						s.Dispatch(state.Event{Kind: state.DownloadSwitchBranchRequest, Branch: p.SwitchBranchTarget})
+					})
+				}
+			})
 			current := p.Current
 			if current == "" {
 				current = "尚未确认"
 			}
 			s.settingLine("当前版本", current)
-			if p.OfferVersion != "" {
+			if p.OfferTagUpdate && p.Current == p.OfferVersion {
+				s.settingLine("资源包", "有资源待补齐")
+			} else if p.OfferVersion != "" && p.Current != p.OfferVersion {
 				s.settingLine("可更新到", p.OfferVersion)
 			}
 			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .08)))

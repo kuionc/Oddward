@@ -46,7 +46,7 @@ func (b *GameDownloadBackend) pollDownloadOffer(ctx context.Context, root string
 			return event, err
 		}
 		branch = found.Branch
-		version, err = gameinstall.ReadOfficialVersion(found)
+		version, record.TagVersions, err = gameinstall.ReadOfficialVersions(found)
 		if err != nil {
 			return event, err
 		}
@@ -60,9 +60,9 @@ func (b *GameDownloadBackend) pollDownloadOffer(ctx context.Context, root string
 	if err != nil {
 		return event, err
 	}
-	// The formal offer needs only the two versions. A preload additionally
-	// needs trusted targets, space and a coherent pre-release manifest.
-	if ad.PreReleaseStatus == "start" && !event.NeedsAdoption && !event.NeedsVerification {
+	event.Branch = branch
+	event.HasTagUpdate = ad.ResVersion == version && hasTagUpdate(ad, gameinstall.ResourcePolicy(root), record.TagVersions)
+	if !event.HasTagUpdate && ad.PreReleaseStatus == "start" && !event.NeedsAdoption && !event.NeedsVerification {
 		_, base, local, err := b.preloadBase(ctx, root)
 		if err == nil {
 			input, _, _, err := b.preloadFromAdvertisement(ctx, root, base, local, ad)

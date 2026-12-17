@@ -10,17 +10,6 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
-const (
-	installDialogWidth     float32 = 524
-	installDialogHeight    float32 = 342
-	installDialogEmpty     float32 = 280
-	installDialogInset     float32 = 24
-	installDialogGap       float32 = 16
-	installPathHeight      float32 = 40
-	installCloseSize       float32 = 32
-	installDialogTitleSize float32 = 22
-)
-
 func (s *Shell) installPathDialog() {
 	c := ui.Current()
 	const title = "选择安装路径"
@@ -62,6 +51,17 @@ func (s *Shell) installPathDialog() {
 					ui.Row().Style(style.Height(installCloseSize), style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 						ui.Text(title).Style(style.FontSize(installDialogTitleSize), style.FontWeight(700), style.Grow(1))
 						iconButton("install-close", "关闭安装路径", "\uE8BB", installCloseSize, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+					})
+					ui.Row().Key("install-edition").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(downloadGap)).Children(func() {
+						ui.Text("画质包").Style(style.FontSize(downloadBodySize), style.Grow(1))
+						for _, branch := range []string{state.GameEditionFHD, state.GameEditionHD} {
+							label := state.GameEditionTitle(branch)
+							b := s.quietButton("install-"+branch, label, !state.CanSelectGameEdition(s.Model)).Style(style.Width(editionButtonWidth), style.Height(downloadButtonHeight), style.Radius(editionButtonRadius))
+							if branch == p.InstallBranch {
+								b.Label(label+"，已选择").Style(style.Background(s.tone()), style.TextColor(s.onTone()), style.BorderColor(s.tone()))
+							}
+							b.OnClick(func() { s.Dispatch(state.Event{Kind: state.DownloadBranchSelect, Branch: branch}) })
+						}
 					})
 					ui.Column().Style(style.Gap(6), style.Width(style.Fill)).Children(func() {
 						ui.Text("安装目录").Style(style.FontSize(downloadCaptionSize), style.TextColor(muted))

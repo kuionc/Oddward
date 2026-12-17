@@ -158,6 +158,8 @@ type Event struct {
 	Path                    string
 	Downloaded, Total       int64
 	CurrentVersion          string
+	Branch                  string
+	HasTagUpdate            bool
 	DownloadSettings        DownloadPreferences
 	Stage                   DownloadStage
 	FilesDone, FilesTotal   uint16

@@ -31,7 +31,7 @@ func sameInstallRecord(a, b InstallRecord) bool {
 		a.VerifiedTargets == b.VerifiedTargets && a.PublishedAt.Equal(b.PublishedAt) &&
 		a.CreatedAt.Equal(b.CreatedAt) && a.RootFileID == b.RootFileID &&
 		a.OfficialDigest == b.OfficialDigest && a.BaselineMismatch == b.BaselineMismatch &&
-		reflect.DeepEqual(a.Targets, b.Targets)
+		reflect.DeepEqual(a.Targets, b.Targets) && txnSameTags(a, b)
 }
 
 // samePreloadRecord compares two records field by field for the same reason.
@@ -148,6 +148,7 @@ func TestInstallRecordRoundTripMatchesLegacyDocument(t *testing.T) {
 		ManifestDigest: fmt.Sprintf("%x", md5.Sum([]byte("manifest"))),
 		TxnID:          "round-trip", BaseVersion: "1.2.2", VerifyCoverage: "full", VerifiedTargets: 2,
 		CreatedAt: at, Targets: []InstallTarget{txnTarget("zeta.pak", "zeta"), txnTarget("alpha.pak", "alpha")},
+		TagVersions: map[string]string{"ManageResTag": "0.101.5", "MoviesTag": "0.102.5"},
 	})
 	// An adopted record leaves every optional column empty and a zero timestamp behind.
 	detected := build(t, emptyRoot, "", InstallRecord{

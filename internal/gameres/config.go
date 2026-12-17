@@ -20,6 +20,11 @@ type ResConfig struct {
 	ResourceURLs []string `json:"gameResUrl"`
 }
 
+// ConfigTagVersion describes one <BaseVerson><Res> entry in config.xml.
+type ConfigTagVersion struct {
+	Section, Version, Tag string
+}
+
 // Config is the read-only projection of an official remote or local config.xml.
 // Optional fields are zero-valued when absent. Pre-release fields report the
 // advertisement verbatim, without inferring that a download is available.
@@ -28,7 +33,9 @@ type Config struct {
 	ResSize                                                           int64
 	CheckHash, Tag, BaseTag, ListHash, DiffHash                       string
 	MaxThreadCnt, TagTaskThreadCnt                                    int
+	Compressed, Encrypt                                               bool
 	BaseVersions                                                      []string
+	BaseVersionTags                                                   []ConfigTagVersion
 	PreReleaseStatus, PreReleaseBranch, PreReleaseVersion             string
 	PreReleaseTestStatus, PreReleaseTestBranch, PreReleaseTestVersion string
 	ResConfig                                                         *ResConfig
@@ -93,7 +100,9 @@ type configDocument struct {
 	ResConfig             configText
 	BaseVerson            []struct {
 		Refs []struct {
+			Section string `xml:"section,attr"`
 			Version string `xml:"version,attr"`
+			Tag     string `xml:"Tag,attr"`
 		} `xml:"Res"`
 		Other []struct{} `xml:",any"`
 	}
@@ -102,6 +111,8 @@ type configDocument struct {
 		DiffHash         configText `xml:"diffHash"`
 		MaxThreadCnt     configText `xml:"maxThreadCnt"`
 		TagTaskThreadCnt configText `xml:"tagTaskThreadCnt"`
+		Compressed       configText `xml:"Compressed"`
+		Encrypt          configText `xml:"Encrypt"`
 		ResSize          configText
 		BaseTag          []configBaseTag
 		Other            []unexpectedConfigField `xml:",any"`
@@ -170,6 +181,7 @@ func ParseConfig(data []byte) (Config, error) {
 		ResSize: resSize, CheckHash: doc.Hash.value, Tag: doc.Tag.value, BaseTag: baseTag,
 		ListHash: extra.ListHash.value, DiffHash: extra.DiffHash.value,
 		MaxThreadCnt: int(maxThreadCnt), TagTaskThreadCnt: int(tagTaskThreadCnt),
+		Compressed: extra.Compressed.value == "1", Encrypt: extra.Encrypt.value == "1",
 		PreReleaseStatus: doc.PreReleaseStatus.value, PreReleaseBranch: doc.PreReleaseBranch.value,
 		PreReleaseVersion: doc.PreReleaseVersion.value, PreReleaseTestStatus: doc.PreReleaseTestStatus.value,
 		PreReleaseTestBranch: doc.PreReleaseTestBranch.value, PreReleaseTestVersion: doc.PreReleaseTestVersion.value,
@@ -180,8 +192,16 @@ func ParseConfig(data []byte) (Config, error) {
 		base := doc.BaseVerson[0]
 		cfg.UnknownFields += len(base.Other)
 		for _, ref := range base.Refs {
-			if version := strings.TrimSpace(ref.Version); version != "" {
+			version := strings.TrimSpace(ref.Version)
+			if version != "" {
 				cfg.BaseVersions = append(cfg.BaseVersions, version)
+			}
+			if tag := strings.TrimSpace(ref.Tag); tag != "" {
+				cfg.BaseVersionTags = append(cfg.BaseVersionTags, ConfigTagVersion{
+					Section: strings.TrimSpace(ref.Section),
+					Version: version,
+					Tag:     tag,
+				})
 			}
 		}
 	}

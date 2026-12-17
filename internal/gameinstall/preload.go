@@ -114,6 +114,7 @@ type PreloadInput struct {
 	Capabilities                     gameres.Capabilities
 	Availability                     gameres.AvailabilitySnapshot
 	Budget                           gameres.BudgetInput
+	ResourcePolicy                   gameres.ResourcePolicy
 	Now                              time.Time
 }
 type PreloadVerdict struct {
@@ -218,7 +219,7 @@ func evaluatePreloadWithPlan(i PreloadInput) (PreloadVerdict, gameres.Plan, erro
 	var plan gameres.Plan
 	var planErr error
 	if v.State == PreloadAvailable {
-		plan, planErr = gameres.BuildPlan(i.Snapshot.Manifest, i.Snapshot.Graph, i.Local, i.Capabilities, preloadAvailability(i.Availability, i.Now), i.Budget)
+		plan, planErr = gameres.BuildPlanWithPolicy(i.Snapshot.Manifest, i.Snapshot.Graph, i.Local, i.Capabilities, preloadAvailability(i.Availability, i.Now), i.Budget, i.ResourcePolicy)
 		if planErr != nil {
 			v.State = PreloadUnavailable
 			if errors.Is(planErr, gameres.ErrInsufficientSpace) {

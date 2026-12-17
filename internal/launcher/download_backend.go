@@ -28,6 +28,7 @@ type DownloadRequest struct {
 	Effect    state.Effect
 	Kind      state.DownloadKind
 	Root      string
+	Branch    string
 	CacheRoot string
 	Settings  state.DownloadPreferences
 }
@@ -103,6 +104,12 @@ func (s *Shell) applyDownloadEffect(f state.Effect) bool {
 		s.download.workersMu.Unlock()
 	}
 	req := DownloadRequest{Effect: f, Kind: s.Model.Download.Kind, Root: f.Path, CacheRoot: state.DownloadCacheRoot(s.Model)}
+	switch s.Model.Download.Kind {
+	case state.DownloadInstall:
+		req.Branch = state.PresentDownload(s.Model).InstallBranch
+	case state.DownloadUpdate:
+		req.Branch = s.Model.Download.PendingBranch
+	}
 	if f.Kind == state.EffectInstallCacheLocate {
 		req.Root = s.Model.Managed.Root
 		req.CacheRoot = f.Path

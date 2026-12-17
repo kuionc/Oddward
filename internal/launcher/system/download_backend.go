@@ -55,6 +55,7 @@ type downloadPlan struct {
 	root, key, id      string
 	kind               state.DownloadKind
 	delivery           gameDelivery
+	syncedTags         []gameres.TagGroup
 	plan               gameres.Plan
 	base               gameinstall.InstallRecord
 	need, free, margin int64
@@ -266,7 +267,7 @@ func (b *GameDownloadBackend) handleDownloadOperation(ctx context.Context, req l
 				return event, err
 			}
 		}
-		event.Kind, event.Message = state.InstallAdopted, result.Record.Version
+		event.Kind, event.Message, event.Branch = state.InstallAdopted, result.Record.Version, result.Record.Branch
 		event.Enabled = result.Record.VerifyCoverage == "full"
 		return event, nil
 	case state.EffectInstallVerify:
@@ -305,7 +306,7 @@ func (b *GameDownloadBackend) handleDownloadOperation(ctx context.Context, req l
 		if len(result.Mismatches) > 0 {
 			return event, errors.New("校验发现不一致的游戏文件，可重新检查并修复")
 		}
-		event.Kind, event.Message = state.InstallVerified, result.Record.Version
+		event.Kind, event.Message, event.Branch = state.InstallVerified, result.Record.Version, result.Record.Branch
 		return event, nil
 	default:
 		event.Kind = state.DownloadFailed

@@ -113,7 +113,7 @@ func TestRealGameResourcesFirstInstall(t *testing.T) {
 		t.Fatalf("commit event=%d version=%q: %v", committed.Kind, committed.Message, err)
 	}
 	installation, err := game.Inspect(ctx, root)
-	if err != nil || installation.Branch != bootstrapBranch || installation.AppID != bootstrapAppID {
+	if err != nil || installation.Branch != plan.delivery.Branch || installation.AppID != bootstrapAppID {
 		t.Fatalf("installation was not recognized: %v", err)
 	}
 	store, err := backend.installStore()

@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	bootstrapBranch       = "PC_150"
 	bootstrapUpdateBranch = "publish_Updata"
 	bootstrapAppID        = "1289"
 )

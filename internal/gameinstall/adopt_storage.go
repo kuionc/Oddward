@@ -86,6 +86,16 @@ func stateValidateRecord(r InstallRecord) error {
 	if len(r.Branch) == 0 || len(r.Branch) > 64 || strings.ContainsAny(r.Branch, "/\\:") || strings.Contains(r.Branch, "..") || r.VerifiedTargets < 0 || r.VerifiedTargets > 65536 || len(r.Targets) > 65536 {
 		return ErrInvalidState
 	}
+	if len(r.TagVersions) > 64 {
+		return ErrInvalidState
+	}
+	for tag, ver := range r.TagVersions {
+		if len(tag) == 0 || len(tag) > 64 || len(ver) == 0 || len(ver) > 64 ||
+			strings.ContainsAny(tag, "/\\:\x00\r\n \t") || strings.Contains(tag, "..") ||
+			strings.ContainsAny(ver, "/\\:\x00\r\n \t") || strings.Contains(ver, "..") {
+			return ErrInvalidState
+		}
+	}
 	if r.ListHash != "" && !stateValidMD5(r.ListHash) || r.ManifestDigest != "" && !stateValidMD5(r.ManifestDigest) {
 		return ErrInvalidState
 	}
@@ -93,13 +103,23 @@ func stateValidateRecord(r InstallRecord) error {
 		return ErrInvalidState
 	}
 	seen := map[string]bool{}
+	tagCount := 0
 	for _, t := range r.Targets {
+		if tag, ok := r.TargetTags[t.Path]; ok {
+			if tag == "" || r.TagVersions[tag] == "" {
+				return ErrInvalidState
+			}
+			tagCount++
+		}
 		p, err := gameres.NormalizePath(t.Path)
 		key := strings.ToLower(p)
 		if err != nil || p != t.Path || !strings.HasPrefix(key, "client/windowsnoeditor/") || !stateValidMD5(t.MD5) || t.Size <= 0 || t.Size > 32<<30 || seen[key] {
 			return ErrInvalidState
 		}
 		seen[key] = true
+	}
+	if tagCount != len(r.TargetTags) {
+		return ErrInvalidState
 	}
 	return nil
 }

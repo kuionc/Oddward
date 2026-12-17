@@ -29,7 +29,7 @@ func ParseDelivery(cfg Config, data ManifestXML) (ResList, *PatchGraph, error) {
 		(cfg.BaseTag != "" && m.Tag != cfg.BaseTag) {
 		return ResList{}, nil, fmt.Errorf("%w: delivery version or tag differs from config", ErrMalformedManifest)
 	}
-	_, size, err := plannedResources(&m)
+	_, size, _, err := plannedResources(&m, ResourcePolicy{})
 	if err != nil {
 		return ResList{}, nil, err
 	}

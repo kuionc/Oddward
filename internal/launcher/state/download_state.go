@@ -114,6 +114,8 @@ type DownloadState struct {
 	OfferRequest                                     uint64
 	OfferPending                                     bool
 	OfferVersion, PreloadOfferVersion                string
+	OfferTagUpdate                                   bool
+	Branch, InstallBranch, PendingBranch             string
 	offerRoot                                        string
 	offerTaskRequest, offerManagedRequest            uint64
 	offerResultRoot                                  string
@@ -236,6 +238,8 @@ const (
 	DownloadCacheSelect
 	DownloadCacheLocated
 	DownloadCacheLocateFailed
+	DownloadBranchSelect
+	DownloadSwitchBranchRequest
 )
 const (
 	EffectDownloadPlan EffectKind = 260 + iota
@@ -363,7 +367,8 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		return next, fx, true
 	}
 	d := &m.Download
-	recognized := e.Kind >= DownloadRequest && e.Kind <= DownloadRestored
+	recognized := (e.Kind >= DownloadRequest && e.Kind <= DownloadRestored) ||
+		e.Kind == DownloadBranchSelect || e.Kind == DownloadSwitchBranchRequest
 	switch e.Kind {
 	case OpenOverlay:
 		if e.Overlay == ConfirmDownloadCancel {
@@ -395,6 +400,7 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 				m.Managed.Root, m.Managed.Phase = "", ManagedUnlocated
 			}
 			d.CacheRoot, d.cacheInstallRoot = "", ""
+			d.InstallBranch, d.PendingBranch = "", ""
 			d.Note, d.Error = "", ""
 			if e.Kind == RequestQuit {
 				next, fx := Reduce(m, e)
@@ -557,18 +563,57 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		return effect(EffectDownloadCommit)
 	}
 	switch e.Kind {
+	case DownloadBranchSelect:
+		if !CanSelectGameEdition(m) || !validGameEdition(e.Branch) {
+			break
+		}
+		if effectiveInstallBranch(d.InstallBranch) == e.Branch {
+			d.InstallBranch = e.Branch
+			break
+		}
+		d.InstallBranch = e.Branch
+		if m.Managed.Root != "" && DownloadNetworkBlocked(m) == "" {
+			return startPlan(DownloadInstall)
+		}
+	case DownloadSwitchBranchRequest:
+		target := e.Branch
+		if target == "" {
+			var ok bool
+			target, ok = GameEditionAlternate(d.Branch)
+			if !ok {
+				break
+			}
+		}
+		if !validGameEdition(target) || !validGameEdition(d.Branch) || target == d.Branch ||
+			!m.NormalMode || m.Managed.Root == "" || pendingGameInstall(*d) ||
+			downloadUnfinished(*d) || ManagedBusy(m.Managed.Phase) || ManagedActive(m.Managed.Phase) {
+			break
+		}
+		if reason := DownloadWriteBlocked(m); reason != "" {
+			d.Note = reason
+			break
+		}
+		d.PendingBranch = target
+		clearPreloadFlow()
+		if m.Overlay == GameSettings {
+			m.Overlay = NoOverlay
+		}
+		if d.offerNeedsAdoption || d.offerNeedsVerification {
+			return startBaselineCheck(d.offerNeedsAdoption, true)
+		}
+		return startPlan(DownloadUpdate)
 	case DownloadRequest:
 		if m.Overlay == OverlayInstallPath && !e.Enabled || downloadUnfinished(*d) && !downloadCanReplan(*d) || m.Managed.Root == "" || DownloadNetworkBlocked(m) != "" {
 			break
 		}
-		if !e.Enabled && hasFormalUpdateOffer(m) && (d.offerNeedsAdoption || d.offerNeedsVerification) {
+		if !e.Enabled && (hasFormalUpdateOffer(m) || d.PendingBranch != "") && (d.offerNeedsAdoption || d.offerNeedsVerification) {
 			if reason := DownloadWriteBlocked(m); reason != "" {
 				d.Note = reason
 				break
 			}
 			return startBaselineCheck(d.offerNeedsAdoption, true)
 		}
-		if !e.Enabled && (d.Preload == PreloadStateWaitingRelease || d.Preload == PreloadStateStaged || d.Preload == PreloadStateApplicable || d.Preload == PreloadStatePaused || downloadCanReplan(*d) && d.Kind == DownloadPreload && d.preloadAutoApply) {
+		if !e.Enabled && d.PendingBranch == "" && !d.OfferTagUpdate && (d.Preload == PreloadStateWaitingRelease || d.Preload == PreloadStateStaged || d.Preload == PreloadStateApplicable || d.Preload == PreloadStatePaused || downloadCanReplan(*d) && d.Kind == DownloadPreload && d.preloadAutoApply) {
 			d.preloadReconcileLoops = 0
 			return startPreloadReconcile(true, true)
 		}
@@ -817,6 +862,7 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		d.cancelPending = false
 		d.operation = downloadOperationNone
 		d.preparingUpdateBaseline = false
+		d.PendingBranch = ""
 		clearPreloadFlow()
 		d.Phase, d.Stage = DownloadIdle, StageIdle
 		d.Note = "cancelled"
@@ -891,6 +937,20 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 			break
 		}
 		d.Current, d.Verified, d.Phase, d.Stage = e.Message, true, DownloadDone, StageIdle
+		if d.PendingBranch != "" || e.Branch != "" && d.Branch != "" && e.Branch != d.Branch {
+			d.OfferVersion, d.PreloadOfferVersion, d.offerResultRoot = "", "", ""
+			d.offerNeedsAdoption, d.offerNeedsVerification = false, false
+			if e.Kind != PreloadApplied {
+				d.Preload, d.PreloadVersion = PreloadStateUnavailable, ""
+			}
+		}
+		if e.Branch != "" {
+			d.Branch = e.Branch
+		} else if d.PendingBranch != "" {
+			d.Branch = d.PendingBranch
+		}
+		d.PendingBranch = ""
+		d.OfferTagUpdate = false
 		d.operation = downloadOperationNone
 		clearPreloadFlow()
 		d.Note, d.Error = "", ""
@@ -914,6 +974,7 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		}
 		d.Phase, d.Stage = DownloadRecoveryRequired, StageIdle
 		d.operation = downloadOperationNone
+		d.PendingBranch = ""
 		clearPreloadFlow()
 		d.Note = "recovery-required"
 		d.Error = downloadErrorText(e.Message)
@@ -935,6 +996,9 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		d.operation = downloadOperationNone
 		d.Kind = DownloadKind(e.Index)
 		d.Version, d.Current, d.Verified = e.Message, e.CurrentVersion, e.Enabled
+		if e.Branch != "" {
+			d.Branch = e.Branch
+		}
 		d.Stage = e.Stage
 		d.Phase = DownloadIdle
 		d.Error, d.Note = "", ""
@@ -975,6 +1039,10 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		if e.CurrentVersion != "" {
 			d.Current, d.Verified = e.CurrentVersion, e.Enabled
 		}
+		if e.Branch != "" {
+			d.Branch = e.Branch
+		}
+		d.PendingBranch = ""
 		// Recovery clears the persisted preload record, so the UI must leave the
 		// recovery state the same way the backend record did.
 		if d.Preload == PreloadStateRecoveryRequired {
@@ -1021,14 +1089,16 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		}
 		if !SameManagedRoot(m.Managed.Root, root) {
 			m.Managed.RiskAccepted = false
-			d.Current, d.offerResultRoot = "", ""
+			d.Current, d.Branch, d.PendingBranch, d.offerResultRoot = "", "", "", ""
+			d.OfferTagUpdate = false
 		}
 		m.Managed.Root, m.Managed.Phase, m.Managed.Error = root, ManagedReady, ""
 		m.Managed.restoredConsentRoot = ""
 		d.Located, d.Verified = !fresh, e.Enabled && !fresh
 		if fresh {
 			d.Kind = DownloadInstall
-			d.Current = ""
+			d.Current, d.Branch, d.PendingBranch = "", "", ""
+			d.OfferTagUpdate = false
 			if m.Overlay == OverlayInstallPath {
 				d.AwaitingConfirmation = false
 				if reason := DownloadNetworkBlocked(m); reason != "" {
@@ -1050,6 +1120,9 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		}
 		d.operation = downloadOperationNone
 		d.Current = e.Message
+		if e.Branch != "" {
+			d.Branch = e.Branch
+		}
 		d.Located = true
 		d.Verified = e.Kind == InstallVerified || e.Enabled
 		d.Phase, d.Stage = DownloadIdle, StageIdle
@@ -1064,7 +1137,7 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		}
 		if d.preparingUpdateBaseline {
 			d.preparingUpdateBaseline = false
-			if hasFormalUpdateOffer(m) {
+			if hasFormalUpdateOffer(m) || d.PendingBranch != "" {
 				return reduceDownload(m, Event{Kind: DownloadRequest})
 			}
 		}
@@ -1194,6 +1267,7 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 		priorPreload := d.preloadBeforeReconcile
 		d.operation = downloadOperationNone
 		d.preparingUpdateBaseline = false
+		d.PendingBranch = ""
 		d.pausePending, d.cancelPending = false, false
 		d.AwaitingConfirmation = false
 		clearPreloadFlow()

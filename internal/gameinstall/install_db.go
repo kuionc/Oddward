@@ -84,21 +84,21 @@ type installEntry struct {
 
 const installSelect = `SELECT schema, root, mode, state, branch, version, list_hash,
 	manifest_digest, txn_id, base_version, verify_coverage, verified_targets,
-	published_at, created_at, root_file_id, official_digest, baseline_mismatch, updated_at
+	published_at, created_at, root_file_id, official_digest, baseline_mismatch, tag_versions, updated_at
 	FROM install_records WHERE install_key = ?`
 
 // installTargetsSelect relies on rowid order. install_targets has no ordering
 // column and the record's order is the manifest order the publication comparison
 // and the verification progress report rely on, so putInstallRecord rewrites the
 // rows in record order and they read back in that order.
-const installTargetsSelect = `SELECT path, md5, size FROM install_targets
+const installTargetsSelect = `SELECT path, md5, size, tag FROM install_targets
 	WHERE install_key = ? ORDER BY rowid`
 
 const installUpsert = `INSERT INTO install_records (
 	install_key, schema, root, mode, state, branch, version, list_hash,
 	manifest_digest, txn_id, base_version, verify_coverage, verified_targets,
-	published_at, created_at, root_file_id, official_digest, baseline_mismatch, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	published_at, created_at, root_file_id, official_digest, baseline_mismatch, tag_versions, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(install_key) DO UPDATE SET
 	schema = excluded.schema,
 	root = excluded.root,
@@ -117,6 +117,7 @@ ON CONFLICT(install_key) DO UPDATE SET
 	root_file_id = excluded.root_file_id,
 	official_digest = excluded.official_digest,
 	baseline_mismatch = excluded.baseline_mismatch,
+	tag_versions = excluded.tag_versions,
 	updated_at = excluded.updated_at`
 
 // readInstallEntry reads one record with its targets.
@@ -124,13 +125,14 @@ func readInstallEntry(ctx context.Context, q installQuerier, key string) (instal
 	entry := installEntry{}
 	var publishedAt, createdAt, updatedAt sql.NullInt64
 	var mismatch int64
+	var rawTags string
 	err := q.QueryRowContext(ctx, installSelect, key).Scan(
 		&entry.record.Schema, &entry.record.Root, &entry.record.Mode, &entry.record.State,
 		&entry.record.Branch, &entry.record.Version, &entry.record.ListHash,
 		&entry.record.ManifestDigest, &entry.record.TxnID, &entry.record.BaseVersion,
 		&entry.record.VerifyCoverage, &entry.record.VerifiedTargets, &publishedAt,
 		&createdAt, &entry.record.RootFileID, &entry.record.OfficialDigest, &mismatch,
-		&updatedAt,
+		&rawTags, &updatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return installEntry{}, false, nil
@@ -142,6 +144,10 @@ func readInstallEntry(ctx context.Context, q installQuerier, key string) (instal
 	entry.record.PublishedAt = database.StampTime(publishedAt)
 	entry.record.CreatedAt = database.StampTime(createdAt)
 	entry.record.BaselineMismatch = mismatch != 0
+	entry.record.TagVersions, err = decodeTagVersions(rawTags)
+	if err != nil {
+		return installEntry{}, false, fmt.Errorf("installation record %s tags: %w", key, err)
+	}
 	entry.updatedAt = database.StampTime(updatedAt)
 
 	rows, err := q.QueryContext(ctx, installTargetsSelect, key)
@@ -151,10 +157,12 @@ func readInstallEntry(ctx context.Context, q installQuerier, key string) (instal
 	defer rows.Close()
 	for rows.Next() {
 		var target InstallTarget
-		if err := rows.Scan(&target.Path, &target.MD5, &target.Size); err != nil {
+		var tag string
+		if err := rows.Scan(&target.Path, &target.MD5, &target.Size, &tag); err != nil {
 			return installEntry{}, false, fmt.Errorf("installation record %s: %w", key, err)
 		}
 		entry.record.Targets = append(entry.record.Targets, target)
+		entry.record.SetTargetTag(target.Path, tag)
 	}
 	if err := rows.Err(); err != nil {
 		return installEntry{}, false, fmt.Errorf("installation record %s: %w", key, err)
@@ -166,13 +174,17 @@ func readInstallEntry(ctx context.Context, q installQuerier, key string) (instal
 // transaction. The targets are replaced as a whole and reinserted in record order;
 // see installTargetsSelect for why the order is preserved.
 func putInstallRecord(ctx context.Context, tx *sql.Tx, record InstallRecord, now time.Time) error {
+	rawTags, err := encodeTagVersions(record.TagVersions)
+	if err != nil {
+		return fmt.Errorf("installation record %s tags: %w", record.InstallKey, err)
+	}
 	if _, err := tx.ExecContext(ctx, installUpsert,
 		record.InstallKey, record.Schema, record.Root, record.Mode, record.State,
 		record.Branch, record.Version, record.ListHash, record.ManifestDigest,
 		record.TxnID, record.BaseVersion, record.VerifyCoverage, record.VerifiedTargets,
 		database.Stamp(record.PublishedAt), database.Stamp(record.CreatedAt),
 		record.RootFileID, record.OfficialDigest, flagInt(record.BaselineMismatch),
-		database.Stamp(now),
+		rawTags, database.Stamp(now),
 	); err != nil {
 		return fmt.Errorf("installation record %s: %w", record.InstallKey, err)
 	}
@@ -185,27 +197,28 @@ func putInstallRecord(ctx context.Context, tx *sql.Tx, record InstallRecord, now
 	const batchRows = 128
 	if len(record.Targets) >= batchRows {
 		var sb strings.Builder
-		sb.WriteString(`INSERT INTO install_targets (install_key, path, md5, size) VALUES `)
+		sb.WriteString(`INSERT INTO install_targets (install_key, path, md5, size, tag) VALUES `)
 		for i := 0; i < batchRows; i++ {
 			if i > 0 {
 				sb.WriteByte(',')
 			}
-			sb.WriteString("(?,?,?,?)")
+			sb.WriteString("(?,?,?,?,?)")
 		}
 		batchStmt, err := tx.PrepareContext(ctx, sb.String())
 		if err != nil {
 			return fmt.Errorf("installation record %s: %w", record.InstallKey, err)
 		}
 		defer batchStmt.Close()
-		args := make([]any, batchRows*4)
+		args := make([]any, batchRows*5)
 		for i := 0; i+batchRows <= len(record.Targets); i += batchRows {
 			for j := 0; j < batchRows; j++ {
 				t := record.Targets[i+j]
-				base := j * 4
+				base := j * 5
 				args[base] = record.InstallKey
 				args[base+1] = t.Path
 				args[base+2] = t.MD5
 				args[base+3] = t.Size
+				args[base+4] = record.TargetTags[t.Path]
 			}
 			if _, err := batchStmt.ExecContext(ctx, args...); err != nil {
 				return fmt.Errorf("installation record %s: %w", record.InstallKey, err)
@@ -214,13 +227,13 @@ func putInstallRecord(ctx context.Context, tx *sql.Tx, record InstallRecord, now
 	}
 	rem := len(record.Targets) % batchRows
 	if rem > 0 {
-		stmt, err := tx.PrepareContext(ctx, `INSERT INTO install_targets (install_key, path, md5, size) VALUES (?, ?, ?, ?)`)
+		stmt, err := tx.PrepareContext(ctx, `INSERT INTO install_targets (install_key, path, md5, size, tag) VALUES (?, ?, ?, ?, ?)`)
 		if err != nil {
 			return fmt.Errorf("installation record %s: %w", record.InstallKey, err)
 		}
 		defer stmt.Close()
 		for _, target := range record.Targets[len(record.Targets)-rem:] {
-			if _, err := stmt.ExecContext(ctx, record.InstallKey, target.Path, target.MD5, target.Size); err != nil {
+			if _, err := stmt.ExecContext(ctx, record.InstallKey, target.Path, target.MD5, target.Size, record.TargetTags[target.Path]); err != nil {
 				return fmt.Errorf("installation record %s target %s: %w", record.InstallKey, target.Path, err)
 			}
 		}
@@ -483,4 +496,29 @@ func flagInt(v bool) int {
 		return 1
 	}
 	return 0
+}
+
+func encodeTagVersions(tags map[string]string) (string, error) {
+	if len(tags) == 0 {
+		return "", nil
+	}
+	raw, err := json.Marshal(tags)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func decodeTagVersions(raw string) (map[string]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var out map[string]string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidState, err)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }

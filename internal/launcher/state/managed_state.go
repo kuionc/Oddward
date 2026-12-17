@@ -190,7 +190,8 @@ func reduceManaged(m Model, e Event) (Model, []Effect, bool) {
 		}
 		p.restoredConsentRoot = ""
 		if !SameManagedRoot(p.Root, e.Path) {
-			m.Download.Current, m.Download.offerResultRoot = "", ""
+			m.Download.Current, m.Download.Branch, m.Download.PendingBranch, m.Download.offerResultRoot = "", "", "", ""
+			m.Download.OfferTagUpdate = false
 			m.Download.Located, m.Download.Verified = false, false
 		}
 		p.Root, p.Message, p.Error = e.Path, e.Message, ""

@@ -9,8 +9,12 @@ func homeDownloadPrimary(m Model) (Presentation, EventKind, bool) {
 		return Presentation{}, 0, false
 	}
 	d, p := m.Download, PresentDownload(m)
-	if p.OfferVersion != "" && p.OfferVersion != p.Current {
-		return Presentation{Primary: "更新游戏", Detail: "可用正式版本 " + p.OfferVersion, Enabled: true}, DownloadRequest, true
+	if p.OfferVersion != "" && (p.OfferVersion != p.Current || p.OfferTagUpdate) {
+		detail := "可用正式版本 " + p.OfferVersion
+		if p.OfferVersion == p.Current && p.OfferTagUpdate {
+			detail = "版本 " + p.OfferVersion + " 有可补齐的资源包"
+		}
+		return Presentation{Primary: "更新游戏", Detail: detail, Enabled: true}, DownloadRequest, true
 	}
 	// Preloading alone must leave the ordinary launch button reachable, unless
 	// the user started a formal update backed by a staged preload.

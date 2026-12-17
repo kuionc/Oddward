@@ -26,25 +26,27 @@ type InstallTarget struct {
 	Size int64  `json:"size"`
 }
 type InstallRecord struct {
-	Schema           int             `json:"schema"`
-	InstallKey       string          `json:"installKey"`
-	Root             string          `json:"root"`
-	Mode             string          `json:"mode"`
-	State            string          `json:"state"`
-	Branch           string          `json:"branch"`
-	Version          string          `json:"version"`
-	ListHash         string          `json:"listHash"`
-	ManifestDigest   string          `json:"manifestDigest"`
-	TxnID            string          `json:"txnID"`
-	BaseVersion      string          `json:"baseVersion"`
-	VerifyCoverage   string          `json:"verifyCoverage"`
-	VerifiedTargets  int             `json:"verifiedTargets"`
-	PublishedAt      time.Time       `json:"publishedAt"`
-	CreatedAt        time.Time       `json:"createdAt"`
-	Targets          []InstallTarget `json:"targets,omitempty"`
-	RootFileID       string          `json:"rootFileID,omitempty"`
-	OfficialDigest   string          `json:"officialDigest,omitempty"`
-	BaselineMismatch bool            `json:"baselineMismatch,omitempty"`
+	Schema           int               `json:"schema"`
+	InstallKey       string            `json:"installKey"`
+	Root             string            `json:"root"`
+	Mode             string            `json:"mode"`
+	State            string            `json:"state"`
+	Branch           string            `json:"branch"`
+	Version          string            `json:"version"`
+	ListHash         string            `json:"listHash"`
+	ManifestDigest   string            `json:"manifestDigest"`
+	TxnID            string            `json:"txnID"`
+	BaseVersion      string            `json:"baseVersion"`
+	VerifyCoverage   string            `json:"verifyCoverage"`
+	VerifiedTargets  int               `json:"verifiedTargets"`
+	PublishedAt      time.Time         `json:"publishedAt"`
+	CreatedAt        time.Time         `json:"createdAt"`
+	Targets          []InstallTarget   `json:"targets,omitempty"`
+	TargetTags       map[string]string `json:"targetTags,omitempty"`
+	TagVersions      map[string]string `json:"tagVersions,omitempty"`
+	RootFileID       string            `json:"rootFileID,omitempty"`
+	OfficialDigest   string            `json:"officialDigest,omitempty"`
+	BaselineMismatch bool              `json:"baselineMismatch,omitempty"`
 }
 
 // Store owns one installation's record. Records live in the database; stateRoot
