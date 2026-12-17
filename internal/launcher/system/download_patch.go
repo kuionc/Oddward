@@ -387,9 +387,9 @@ func retirePatchDownloads(ctx context.Context, p *downloadPlan, e *gamedl.Engine
 }
 
 func patchBlobAvailable(ctx context.Context, e *gamedl.Engine, id gameres.Object) (bool, error) {
-	f, err := e.OpenBlob(ctx, id)
+	_, _, err := e.VerifyBlobFast(ctx, id, nil)
 	if err == nil {
-		return true, f.Close()
+		return true, nil
 	}
 	if ctx.Err() != nil {
 		return false, ctx.Err()

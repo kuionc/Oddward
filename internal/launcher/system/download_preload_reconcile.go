@@ -77,30 +77,27 @@ func (b *GameDownloadBackend) preloadReconcileLocked(ctx context.Context, root s
 		return gameinstall.ReconcileResult{}, nil, err
 	}
 	verified := map[gameres.Object]bool{}
-	// Skip full-blob MD5 re-hashing when the formal version has not caught up
-	// to the preloaded version yet: gameinstall.Reconcile returns waiting-release
-	// without consulting VerifiedBlobs, and full verification still runs once
-	// formal reaches r.Version and again in preloadBeforeApply.
-	if !downloadVersionNewer(r.Version, formal.Config.ResVersion) {
+	// Skip blob checks when a staged preload is waiting for a formal version
+	// that has not caught up yet. Incomplete/paused records still run the
+	// stamp-accelerated check so Reconcile distinguishes paused vs complete.
+	checkBlobs := !downloadVersionNewer(r.Version, formal.Config.ResVersion) ||
+		(r.State != gameinstall.PreloadWaitingRelease && r.State != gameinstall.PreloadStaged && r.State != gameinstall.PreloadApplicable)
+	if checkBlobs {
 		engine, err := b.newDownloadEngine(ctx, p, nil)
 		if err != nil {
 			return gameinstall.ReconcileResult{}, nil, err
 		}
 		defer engine.Close()
+		objects := make([]gameres.Object, 0, len(r.Files))
 		for _, file := range r.Files {
-			if err = ctx.Err(); err != nil {
-				return gameinstall.ReconcileResult{}, nil, err
-			}
-			if verified[file.Object] {
-				continue
-			}
-			f, e := engine.OpenBlob(ctx, file.Object)
-			if e == nil {
-				verified[file.Object] = true
-				f.Close()
-			} else if ctx.Err() != nil {
-				return gameinstall.ReconcileResult{}, nil, ctx.Err()
-			}
+			objects = append(objects, file.Object)
+		}
+		stamps, err := engine.VerifyBlobsFast(ctx, objects)
+		if err != nil {
+			return gameinstall.ReconcileResult{}, nil, err
+		}
+		for obj := range stamps {
+			verified[obj] = true
 		}
 	}
 	free, err := b.space(root)
@@ -175,7 +172,7 @@ func (b *GameDownloadBackend) preloadReconcile(ctx context.Context, req launcher
 	event.Kind = state.PreloadChecked
 	event.Message, event.Body = r.Version, result.Reason
 	switch result.State {
-	case gameinstall.PreloadWaitingRelease:
+	case gameinstall.PreloadWaitingRelease, gameinstall.PreloadPaused:
 		if p != nil {
 			event.CurrentVersion = p.delivery.Config.ResVersion
 			event.Focused = downloadVersionNewer(p.delivery.Config.ResVersion, p.base.Version)

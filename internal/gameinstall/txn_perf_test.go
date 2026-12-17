@@ -447,3 +447,96 @@ func TestTxnExpiredArchiveCleanupWorksWithMetadataCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestTxnCommitTrustedBlobsSkipsCandidateRehashAndCatchesTamper(t *testing.T) {
+	ctx := context.Background()
+	t.Run("matching-stamps-skip-candidate-md5", func(t *testing.T) {
+		s, in, old := txnFixture(t)
+		old.Mode = "oddward"
+		if err := s.writeInstall(ctx, old); err != nil {
+			t.Fatal(err)
+		}
+		if vr, err := s.VerifyInstallation(ctx, in.Root, nil); err != nil || vr.Verified != 4 {
+			t.Fatalf("baseline verify: %+v %v", vr, err)
+		}
+		in.Candidate.Mode = "oddward"
+		newA := string(bytes.Repeat([]byte("T"), 64<<10))
+		newB := string(bytes.Repeat([]byte("U"), 48<<10))
+		newC := string(bytes.Repeat([]byte("V"), 32<<10))
+		txnPut(t, in.WorkRoot, "cache/blobs/a", newA)
+		txnPut(t, in.WorkRoot, "cache/blobs/b", newB)
+		txnPut(t, in.WorkRoot, "cache/blobs/c", newC)
+		in.Candidate.Targets[0] = txnTarget("a.bin", newA)
+		in.Candidate.Targets[1] = txnTarget("b.bin", newB)
+		in.Candidate.Targets[2] = txnTarget("c.bin", newC)
+		workRoot, err := os.OpenRoot(in.WorkRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer workRoot.Close()
+		for i := 0; i < 3; i++ {
+			in.Files[i].MD5 = in.Candidate.Targets[i].MD5
+			in.Files[i].Size = in.Candidate.Targets[i].Size
+			st, err := txnStatStamp(workRoot, in.Files[i].Source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.TrustedBlobs = append(in.TrustedBlobs, VerifiedBlobStamp{
+				Source:       in.Files[i].Source,
+				MD5:          in.Files[i].MD5,
+				Size:         st.Size,
+				VolumeSerial: st.VolumeSerial,
+				IndexHigh:    st.IndexHigh,
+				IndexLow:     st.IndexLow,
+				MtimeUnix:    st.MtimeUnix,
+			})
+		}
+		var hashedFiles atomic.Int64
+		prevHook := txnHashObserver
+		txnHashObserver = func(_ string, _ int64) { hashedFiles.Add(1) }
+		defer func() { txnHashObserver = prevHook }()
+
+		status, err := s.Commit(ctx, in)
+		if err != nil || !status.Published || status.LaunchBlocked {
+			t.Fatalf("trusted blob commit failed: %+v %v", status, err)
+		}
+		if hashedFiles.Load() != 0 {
+			t.Fatalf("trusted blob commit hashed %d files, want 0", hashedFiles.Load())
+		}
+		for i := 0; i < 3; i++ {
+			if !s.TargetFingerprintMatches(in.Root, in.Candidate.Targets[i]) {
+				t.Fatalf("missing verify.json fingerprint for trusted committed target %d", i)
+			}
+		}
+	})
+
+	t.Run("tampered-blob-misses-stamp-and-fails-before-start", func(t *testing.T) {
+		s, in, _ := txnFixture(t)
+		workRoot, err := os.OpenRoot(in.WorkRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := txnStatStamp(workRoot, in.Files[0].Source)
+		workRoot.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.TrustedBlobs = []VerifiedBlobStamp{{
+			Source:       in.Files[0].Source,
+			MD5:          in.Files[0].MD5,
+			Size:         st.Size,
+			VolumeSerial: st.VolumeSerial,
+			IndexHigh:    st.IndexHigh,
+			IndexLow:     st.IndexLow,
+			MtimeUnix:    st.MtimeUnix,
+		}}
+		// Replace blob 0 with corrupt content of different size -> stamp misses -> full MD5 rejects.
+		txnPut(t, in.WorkRoot, in.Files[0].Source, "tampered-payload")
+		started := false
+		in.OnCommitStart = func() error { started = true; return nil }
+		if _, err := s.Commit(ctx, in); err == nil || started {
+			t.Fatalf("tampered trusted blob escaped commit preflight: err=%v started=%t", err, started)
+		}
+		txnAssertOld(t, in.Root)
+	})
+}

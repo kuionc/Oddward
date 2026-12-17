@@ -30,6 +30,9 @@ type Engine struct {
 	hostMu       sync.Mutex
 	degraded     map[string]time.Time
 	hostFailures map[string]int
+	stampMu      sync.Mutex
+	stamps       map[string]BlobStamp
+	stampsDirty  bool
 }
 
 func New(o Options) (*Engine, error) {
@@ -91,8 +94,9 @@ func New(o Options) (*Engine, error) {
 	}
 	client := *o.Client
 	o.Client = &client
-	eng := &Engine{options: o, root: root, store: store, lease: lease, ownsLease: owned, connections: make(chan struct{}, 32), admission: concurrencyLimits{files: p.FilesInFlight, connections: p.ConnectionsPerFile}, degraded: map[string]time.Time{}, hostFailures: map[string]int{}}
+	eng := &Engine{options: o, root: root, store: store, lease: lease, ownsLease: owned, connections: make(chan struct{}, 32), admission: concurrencyLimits{files: p.FilesInFlight, connections: p.ConnectionsPerFile}, degraded: map[string]time.Time{}, hostFailures: map[string]int{}, stamps: map[string]BlobStamp{}}
 	eng.limiter.init(p.RateLimitKiB * 1024)
+	eng.loadStamps()
 	return eng, nil
 }
 func (e *Engine) Retire(ctx context.Context, id string) error {
@@ -121,6 +125,7 @@ func (e *Engine) Close() error {
 	if e.closed {
 		return nil
 	}
+	e.flushStampsBestEffort()
 	e.closed = true
 	err := errors.Join(e.store.Close(), e.root.Close())
 	e.lease.release()
@@ -158,6 +163,7 @@ func (e *Engine) Run(ctx context.Context, task Task, report func(Progress)) erro
 	if err := validateTask(task); err != nil {
 		return err
 	}
+	defer e.flushStampsLocked()
 	existing, err := e.store.Load(ctx, task.ID)
 	switch {
 	case err == nil:
@@ -200,21 +206,97 @@ func (e *Engine) Run(ctx context.Context, task Task, report func(Progress)) erro
 		return e.store.UpdateTransfer(context.Background(), task.ID, i, tr.BytesDone, tr.State)
 	}
 	pending := make([]int, 0, len(task.Transfers))
+	// Fast-path: check NTFS handle + sample stamps first, then verify any
+	// unstamped blobs on disk in parallel (largest-first) before downloading.
+	type transferCheck struct {
+		err  error
+		done bool
+	}
+	checks := make([]transferCheck, len(task.Transfers))
+	var toHash []int
 	for i, tr := range task.Transfers {
-		f, openErr := e.openBlob(ctx, tr.Object)
-		if openErr == nil {
-			f.Close()
+		if err := ctx.Err(); err != nil {
+			return e.finishTask(&task, classify("check cache", tr.Object.String(), err))
+		}
+		f, openErr := openSafe(e.root, blobPath(tr.Object), os.O_RDONLY)
+		if openErr != nil {
+			checks[i].err = openErr
+			continue
+		}
+		live, serr := computeBlobStamp(f, tr.Object)
+		_ = f.Close()
+		if serr != nil {
+			checks[i].err = serr
+			continue
+		}
+		if recorded, ok := e.lookupStamp(tr.Object); ok && recorded == live {
+			checks[i].done = true
+			continue
+		}
+		toHash = append(toHash, i)
+	}
+	if len(toHash) > 0 {
+		if len(toHash) > 2 {
+			slices.SortStableFunc(toHash, func(a, b int) int {
+				return cmp.Compare(task.Transfers[b].Object.Size, task.Transfers[a].Object.Size)
+			})
+		}
+		workers := blobVerifyWorkerCount(len(toHash))
+		hctx, hcancel := context.WithCancel(ctx)
+		defer hcancel()
+		jobs := make(chan int)
+		var hwg sync.WaitGroup
+		for range workers {
+			hwg.Add(1)
+			go func() {
+				defer hwg.Done()
+				for idx := range jobs {
+					if hctx.Err() != nil {
+						return
+					}
+					_, _, herr := e.verifyBlobFastUnlocked(hctx, task.Transfers[idx].Object, nil)
+					if herr == nil {
+						checks[idx].done = true
+					} else {
+						checks[idx].err = herr
+						var te *TaskError
+						if !errors.Is(herr, os.ErrNotExist) && (!errors.As(herr, &te) || te.Kind != ErrChecksum) {
+							hcancel()
+							return
+						}
+					}
+				}
+			}()
+		}
+	sendChecks:
+		for _, idx := range toHash {
+			select {
+			case <-hctx.Done():
+				break sendChecks
+			case jobs <- idx:
+			}
+		}
+		close(jobs)
+		hwg.Wait()
+		if err := ctx.Err(); err != nil {
+			return e.finishTask(&task, classify("check cache", task.ID, err))
+		}
+	}
+	for i, tr := range task.Transfers {
+		if checks[i].done {
 			tr.State = TransferVerified
 			tr.BytesDone = tr.Object.Size
 			task.Transfers[i] = tr
 			progress.addCache(tr.Object.Size)
 			continue
 		}
+		openErr := checks[i].err
 		if !errors.Is(openErr, os.ErrNotExist) {
 			var te *TaskError
 			if !errors.As(openErr, &te) || te.Kind != ErrChecksum {
 				return e.finishTask(&task, openErr)
 			}
+			e.deleteStamp(tr.Object)
 			if err = removeSafe(e.root, blobPath(tr.Object)); err != nil {
 				return e.finishTask(&task, err)
 			}
@@ -334,6 +416,7 @@ func (e *Engine) Recover(ctx context.Context, currentListHash string) ([]Task, e
 	if currentListHash != "" && !validMD5(currentListHash) {
 		return nil, failure(ErrStaleTask, "current manifest", "", nil)
 	}
+	defer e.flushStampsLocked()
 	tasks, err := e.store.List(ctx)
 	if err != nil {
 		return nil, err
@@ -352,14 +435,11 @@ func (e *Engine) Recover(ctx context.Context, currentListHash string) ([]Task, e
 		}
 		for i := range task.Transfers {
 			tr := &task.Transfers[i]
-			f, openErr := e.openBlob(ctx, tr.Object)
-			if openErr == nil {
-				f.Close()
+			if _, _, openErr := e.verifyBlobFastUnlocked(ctx, tr.Object, nil); openErr == nil {
 				tr.State = TransferVerified
 				tr.BytesDone = tr.Object.Size
 				continue
-			}
-			if !errors.Is(openErr, os.ErrNotExist) {
+			} else if !errors.Is(openErr, os.ErrNotExist) {
 				var te *TaskError
 				if !errors.As(openErr, &te) || te.Kind != ErrChecksum {
 					return nil, openErr
@@ -375,7 +455,7 @@ func (e *Engine) Recover(ctx context.Context, currentListHash string) ([]Task, e
 			if err = mkdirSafe(e.root, objectDir(tr.Object)); err != nil {
 				return nil, err
 			}
-			f, err = openSafe(e.root, part, os.O_CREATE|os.O_RDWR)
+			f, err := openSafe(e.root, part, os.O_CREATE|os.O_RDWR)
 			if err != nil {
 				return nil, err
 			}

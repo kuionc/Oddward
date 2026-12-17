@@ -65,6 +65,8 @@ func PresentPreload(m Model) PreloadPresentation {
 		return chip(label, p.StageText, 0, false)
 	case d.Kind == DownloadPreload && d.Phase == DownloadError && d.Preload == PreloadStateFailed:
 		return chip("预下载失败", p.Error, PreloadRequest, networkOK && !downloadUnfinished(d) && downloadCanDiscoverPreload(d))
+	case d.Preload == PreloadStatePaused:
+		return chip("继续预下载", "已有部分预下载内容，点击继续下载剩余文件", PreloadRequest, p.CanCheckPreload)
 	case d.Preload == PreloadStateWaitingRelease || d.Preload == PreloadStateStaged:
 		detail := "预下载已完成，正式版更新时自动使用"
 		if p.Error != "" {

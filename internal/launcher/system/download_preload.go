@@ -3,7 +3,10 @@ package system
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,9 +119,21 @@ func (b *GameDownloadBackend) planPreload(ctx context.Context, req launcher.Down
 		}
 		return event, err
 	}
-	p, err := b.buildDownloadPlan(ctx, req.Root, state.DownloadPreload, delivery, base, "")
+	root, err := downloadDirectory(req.Root, false)
 	if err != nil {
 		return event, err
+	}
+	key, err := gameinstall.InstallKey(root)
+	if err != nil {
+		return event, err
+	}
+	var nonce [16]byte
+	if _, err = rand.Read(nonce[:]); err != nil {
+		return event, err
+	}
+	p := &downloadPlan{
+		root: root, key: key, id: hex.EncodeToString(nonce[:]), kind: state.DownloadPreload,
+		delivery: delivery, base: base, free: input.Budget.VolumeFreeBytes, margin: input.Budget.ReserveBytes,
 	}
 	lease, err := preloadSystemRootLease(p.root)
 	if err != nil {
@@ -141,19 +156,19 @@ func (b *GameDownloadBackend) planPreload(ctx context.Context, req launcher.Down
 		return event, err
 	}
 	defer engine.Close()
-	cachedHits := 0
+	candidates := make([]gameres.Object, 0, len(draft.Record.Files))
 	for _, file := range draft.Record.Files {
-		f, e := engine.OpenBlob(ctx, file.Object)
-		if e == nil {
-			local.cached[file.Object] = true
-			cachedHits++
-			f.Close()
-		} else if ctx.Err() != nil {
-			return event, ctx.Err()
-		}
+		candidates = append(candidates, file.Object)
+	}
+	verified, err := engine.VerifyBlobsFast(ctx, candidates)
+	if err != nil {
+		return event, err
+	}
+	for obj := range verified {
+		local.cached[obj] = true
 	}
 	planned := draft
-	if cachedHits > 0 {
+	if len(verified) > 0 {
 		input.Local = local
 		planned, err = gameinstall.StartPreload(ctx, input)
 		if err != nil {
@@ -204,13 +219,19 @@ func (b *GameDownloadBackend) preloadStaged(ctx context.Context, p *downloadPlan
 	r := *p.preload
 	r.TaskID = p.id
 	r.Files = append([]gameinstall.PreloadFile(nil), r.Files...)
+	objects := make([]gameres.Object, 0, len(r.Files))
+	for _, file := range r.Files {
+		objects = append(objects, file.Object)
+	}
+	verified, err := engine.VerifyBlobsFast(ctx, objects)
+	if err != nil {
+		return err
+	}
 	for i, file := range r.Files {
-		f, err := engine.OpenBlob(ctx, file.Object)
-		if err != nil {
-			return err
-		}
-		if err = f.Close(); err != nil {
-			return err
+		if _, ok := verified[file.Object]; !ok {
+			if _, _, err = engine.VerifyBlobFast(ctx, file.Object, nil); err != nil {
+				return err
+			}
 		}
 		r.Files[i].State = gameinstall.PreloadFileStaged
 	}
@@ -295,18 +316,53 @@ func (b *GameDownloadBackend) preloadRestore(ctx context.Context, root string) (
 		}
 		return r.Version, "stale", err
 	}
-	stage, err := gamedl.Acquire(preloadSystemWork(root, r))
+	workDir := preloadSystemWork(root, r)
+	stage, err := gamedl.Acquire(workDir)
 	if err != nil {
 		return "", "", err
 	}
 	defer stage.Close()
-	r, err = store.Recover(ctx, r, time.Now().UTC())
+	key, err := gameinstall.InstallKey(root)
+	if err != nil {
+		return "", "", err
+	}
+	r, err = store.RecoverWith(ctx, r, time.Now().UTC(), func(vctx context.Context, objects []gameres.Object) (map[gameres.Object]bool, error) {
+		if err := b.ensureDownloadTaskRoot(key); err != nil {
+			return nil, err
+		}
+		engine, err := gamedl.New(gamedl.Options{
+			DB:        b.DB,
+			WorkRoot:  workDir,
+			StateRoot: b.taskRoot(key),
+			Client:    http.DefaultClient,
+			Resolve: func(context.Context, gameres.Source) ([]string, error) {
+				return nil, errors.New("network disabled during restore")
+			},
+			Lease:     stage,
+			UserAgent: "Oddward/" + b.Version,
+		})
+		if err != nil {
+			return nil, err
+		}
+		defer engine.Close()
+		stamps, err := engine.VerifyBlobsFast(vctx, objects)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[gameres.Object]bool, len(stamps))
+		for obj := range stamps {
+			out[obj] = true
+		}
+		return out, nil
+	})
 	if err != nil {
 		return "", "", err
 	}
 	switch r.State {
 	case gameinstall.PreloadStaged, gameinstall.PreloadWaitingRelease, gameinstall.PreloadReconcile, gameinstall.PreloadApplicable:
 		return r.Version, "waiting-release", nil
+	case gameinstall.PreloadPaused, gameinstall.PreloadDownloading, gameinstall.PreloadPlanning, gameinstall.PreloadVerifying:
+		return r.Version, "paused", nil
 	default:
 		return r.Version, "stale", nil
 	}

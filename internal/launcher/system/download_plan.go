@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/gamedl"
@@ -252,8 +251,9 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 			return nil, err
 		}
 		defer engine.Close()
+		candidates := downloadCacheCandidates(manifest, cacheGraph)
 		var present []gameres.Object
-		for object := range downloadCacheCandidates(manifest, cacheGraph) {
+		for object := range candidates {
 			if err = ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -262,39 +262,16 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 			}
 		}
 		if len(present) > 0 {
-			workers := verifyBlobWorkers(len(present))
-			jobs := make(chan gameres.Object)
-			var mu sync.Mutex
-			var wg sync.WaitGroup
-			for range workers {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					for object := range jobs {
-						if ctx.Err() != nil {
-							return
-						}
-						if engine.VerifyBlob(ctx, object, nil) == nil {
-							mu.Lock()
-							local.cached[object] = true
-							mu.Unlock()
-						}
-					}
-				}()
-			}
-		sendLoop:
-			for _, object := range present {
-				select {
-				case <-ctx.Done():
-					break sendLoop
-				case jobs <- object:
-				}
-			}
-			close(jobs)
-			wg.Wait()
-			if err = ctx.Err(); err != nil {
+			verified, err := engine.VerifyBlobsFast(ctx, present)
+			if err != nil {
 				return nil, err
 			}
+			for object := range verified {
+				local.cached[object] = true
+			}
+		}
+		if kind == state.DownloadUpdate && p.externalCache == "" {
+			b.adoptStalePreloadBlobs(ctx, p, engine, manifest, cacheGraph, local)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -382,4 +359,122 @@ func checkFreshDownloadTree(root string) error {
 		return err
 	}
 	return errors.New("首次安装要求空目录")
+}
+
+// adoptStalePreloadBlobs salvages matching verified blobs from stale or
+// unowned .oddward/preload/<branch>/<version> subtrees into the installation's
+// main cache via same-volume atomic rename, preserving stamps and leaving
+// active preload records untouched.
+func (b *GameDownloadBackend) adoptStalePreloadBlobs(ctx context.Context, p *downloadPlan, engine *gamedl.Engine, manifest gameres.ResList, graph *gameres.PatchGraph, local downloadLocal) {
+	preloadRoot := filepath.Join(downloadWork(p.root), "preload")
+	info, err := os.Lstat(preloadRoot)
+	if err != nil || !info.IsDir() || downloadReparse(info) {
+		return
+	}
+	needed := map[gameres.Object]bool{}
+	needTarget := func(path string, obj gameres.Object) bool {
+		return !local.Trusted(path, obj) && !local.Cached(obj)
+	}
+	for _, f := range manifest.Files {
+		obj := gameres.Object{MD5: f.MD5, Size: f.Size}
+		if needTarget(f.Path, obj) {
+			needed[obj] = true
+		}
+	}
+	for _, pak := range manifest.Packages {
+		for _, e := range pak.Entries {
+			obj := gameres.Object{MD5: e.MD5, Size: e.Size}
+			if needTarget(e.Path, obj) {
+				needed[obj] = true
+			}
+		}
+	}
+	if graph != nil {
+		for _, edge := range relevantPatchEdges(manifest, graph, local, needTarget) {
+			if !local.Cached(edge.Blob) {
+				needed[edge.Blob] = true
+			}
+		}
+	}
+	if len(needed) == 0 {
+		return
+	}
+	active := map[string]bool{}
+	if records, err := b.preloadRecords(ctx, p.root); err == nil {
+		for _, r := range records {
+			if r.State != gameinstall.PreloadStale {
+				active[strings.ToUpper(r.Branch+"/"+r.Version)] = true
+			}
+		}
+	} else {
+		// If we cannot verify which preload directories are active, fail closed.
+		return
+	}
+	branches, err := os.ReadDir(preloadRoot)
+	if err != nil {
+		return
+	}
+	for _, br := range branches {
+		if ctx.Err() != nil || !br.IsDir() {
+			continue
+		}
+		brInfo, err := br.Info()
+		if err != nil || downloadReparse(brInfo) {
+			continue
+		}
+		brDir := filepath.Join(preloadRoot, br.Name())
+		versions, err := os.ReadDir(brDir)
+		if err != nil {
+			continue
+		}
+		for _, ver := range versions {
+			if ctx.Err() != nil || !ver.IsDir() {
+				continue
+			}
+			verInfo, err := ver.Info()
+			if err != nil || downloadReparse(verInfo) {
+				continue
+			}
+			if active[strings.ToUpper(br.Name()+"/"+ver.Name())] {
+				continue
+			}
+			workDir := filepath.Join(brDir, ver.Name())
+			blobsDir := filepath.Join(workDir, "cache", "blobs")
+			if fi, err := os.Lstat(blobsDir); err != nil || !fi.IsDir() || downloadReparse(fi) {
+				continue
+			}
+			var matching []gameres.Object
+			for obj := range needed {
+				if local.Cached(obj) {
+					continue
+				}
+				if fi, err := os.Lstat(filepath.Join(blobsDir, obj.String())); err == nil && fi.Mode().IsRegular() && !downloadReparse(fi) && fi.Size() == obj.Size {
+					matching = append(matching, obj)
+				}
+			}
+			if len(matching) == 0 {
+				continue
+			}
+			subPlan := &downloadPlan{root: p.root, key: p.key, delivery: p.delivery, workRoot: workDir}
+			preEngine, err := b.newDownloadEngine(ctx, subPlan, nil)
+			if err != nil {
+				continue
+			}
+			verified, verr := preEngine.VerifyBlobsFast(ctx, matching)
+			if verr == nil {
+				for _, obj := range matching {
+					if ctx.Err() != nil {
+						break
+					}
+					if _, ok := verified[obj]; !ok {
+						continue
+					}
+					if err := engine.AdoptBlob(ctx, preEngine, obj, true); err == nil {
+						local.cached[obj] = true
+					}
+				}
+			}
+			_ = preEngine.Close()
+		}
+	}
 }

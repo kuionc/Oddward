@@ -142,3 +142,55 @@ func TestPreloadStoreRecoveryAndDiscardReferences(t *testing.T) {
 		t.Fatal("unreferenced blob retained")
 	}
 }
+
+func TestPreloadStoreRecoverInterruptedPlanningPreservesVerifiedBlobs(t *testing.T) {
+	ctx := context.Background()
+	i := preloadFixture()
+	other := preloadID("second file contents")
+	m := *i.Snapshot.Manifest
+	m.Files = append(append([]gameres.File(nil), m.Files...), gameres.File{Path: "Client/second.bin", MD5: other.MD5, Size: other.Size})
+	i.Snapshot.Manifest = &m
+	i.Availability.Objects[other] = gameres.StatusReachable
+	p, err := StartPreload(ctx, i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := preloadStateStore(t, true)
+	r := p.Record
+	if r.State != PreloadPlanning || len(r.Files) != 2 {
+		t.Fatalf("expected 2-file planning record, got %+v", r)
+	}
+	// Only the first blob finished before exit.
+	path0, err := s.BlobPath(r, r.Files[0].Object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path0, []byte("new file contents"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := s.RecoverWith(ctx, r, i.Now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.State != PreloadPaused || recovered.Files[0].State != PreloadFileStaged || recovered.Files[1].State != PreloadFileDownloading {
+		t.Fatalf("interrupted planning recovery = %+v", recovered)
+	}
+	// Once the second blob is also on disk, recovery promotes to WaitingRelease.
+	path1, err := s.BlobPath(r, r.Files[1].Object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path1, []byte("second file contents"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	recovered2, err := s.RecoverWith(ctx, recovered, i.Now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered2.State != PreloadWaitingRelease || recovered2.Files[0].State != PreloadFileStaged || recovered2.Files[1].State != PreloadFileStaged {
+		t.Fatalf("completed interrupted recovery = %+v", recovered2)
+	}
+}

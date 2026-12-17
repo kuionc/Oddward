@@ -57,7 +57,7 @@ func (s PreloadStore) Transition(ctx context.Context, r PreloadRecord, next Prel
 	case PreloadDownloading:
 		allowed = next == PreloadPaused || next == PreloadVerifying || next == PreloadFailed || next == PreloadStale
 	case PreloadPaused:
-		allowed = next == PreloadDownloading || next == PreloadStale
+		allowed = next == PreloadDownloading || next == PreloadPlanning || next == PreloadReconcile || next == PreloadWaitingRelease || next == PreloadStale
 	case PreloadVerifying:
 		allowed = next == PreloadStaged || next == PreloadDownloading || next == PreloadPaused || next == PreloadFailed
 	case PreloadStaged:
@@ -272,6 +272,16 @@ func (s PreloadStore) BlobPath(r PreloadRecord, o gameres.Object) (string, error
 	return filepath.Join(blobDir, o.String()), nil
 }
 func (s PreloadStore) Recover(ctx context.Context, r PreloadRecord, now time.Time) (PreloadRecord, error) {
+	return s.RecoverWith(ctx, r, now, nil)
+}
+
+// RecoverWith reconciles a persisted preload record against on-disk blobs.
+// When verifyBlobs is provided, it supplies the verified object set (for
+// example via gamedl's stamp-accelerated cache check); otherwise RecoverWith
+// hashes candidate files in bounded parallel. Interrupted planning/download
+// records keep every verified blob and recover to PreloadPaused (or
+// PreloadWaitingRelease when every file is already complete on disk).
+func (s PreloadStore) RecoverWith(ctx context.Context, r PreloadRecord, now time.Time, verifyBlobs func(context.Context, []gameres.Object) (map[gameres.Object]bool, error)) (PreloadRecord, error) {
 	if e := ctx.Err(); e != nil {
 		return r, e
 	}
@@ -281,29 +291,84 @@ func (s PreloadStore) Recover(ctx context.Context, r PreloadRecord, now time.Tim
 	if r.State == PreloadApplying {
 		return r, nil
 	}
+	interrupted := false
 	switch r.State {
 	case PreloadStaged, PreloadWaitingRelease, PreloadReconcile, PreloadApplicable:
+	case PreloadPlanning, PreloadDownloading, PreloadPaused, PreloadVerifying:
+		interrupted = true
 	default:
 		return r, nil
 	}
 	// Copy slices before changing state: callers may retain their input snapshot.
 	r.Files = append([]PreloadFile(nil), r.Files...)
+	objects := make([]gameres.Object, 0, len(r.Files))
+	seen := make(map[gameres.Object]bool, len(r.Files))
+	for _, f := range r.Files {
+		if !interrupted && f.State != PreloadFileStaged {
+			continue
+		}
+		if !seen[f.Object] {
+			seen[f.Object] = true
+			objects = append(objects, f.Object)
+		}
+	}
+	var verified map[gameres.Object]bool
+	if len(objects) > 0 {
+		if verifyBlobs != nil {
+			var err error
+			verified, err = verifyBlobs(ctx, objects)
+			if err != nil {
+				return r, err
+			}
+		} else {
+			verified = make(map[gameres.Object]bool, len(objects))
+			okFlags := make([]bool, len(objects))
+			if err := txnRunParallel(ctx, len(objects), func(pctx context.Context, idx int) error {
+				obj := objects[idx]
+				path, perr := s.BlobPath(r, obj)
+				if perr != nil {
+					return nil
+				}
+				valid, verr := preloadVerifyBlob(pctx, path, obj)
+				if errors.Is(verr, context.Canceled) || errors.Is(verr, context.DeadlineExceeded) {
+					return verr
+				}
+				okFlags[idx] = valid
+				return nil
+			}); err != nil {
+				return r, err
+			}
+			for i, obj := range objects {
+				if okFlags[i] {
+					verified[obj] = true
+				}
+			}
+		}
+	}
+	allStaged := true
 	for n, f := range r.Files {
+		if interrupted {
+			if verified[f.Object] {
+				r.Files[n].State = PreloadFileStaged
+				continue
+			}
+			allStaged = false
+			if f.State == PreloadFileStaged {
+				r.Files[n].State = PreloadFileDownloading
+				r.Files[n].VerificationFailures++
+				if r.Files[n].VerificationFailures > 2 {
+					r.State = PreloadFailed
+				}
+			}
+			continue
+		}
 		if f.State != PreloadFileStaged {
 			if r.State != PreloadFailed {
 				r.State = PreloadDownloading
 			}
 			continue
 		}
-		path, e := s.BlobPath(r, f.Object)
-		valid := false
-		if e == nil {
-			valid, e = preloadVerifyBlob(ctx, path, f.Object)
-		}
-		if errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded) {
-			return r, e
-		}
-		if !valid {
+		if !verified[f.Object] {
 			r.Files[n].State = PreloadFileDownloading
 			r.Files[n].VerificationFailures++
 			if r.Files[n].VerificationFailures > 2 {
@@ -311,6 +376,13 @@ func (s PreloadStore) Recover(ctx context.Context, r PreloadRecord, now time.Tim
 			} else if r.State != PreloadFailed {
 				r.State = PreloadDownloading
 			}
+		}
+	}
+	if interrupted && r.State != PreloadFailed {
+		if allStaged {
+			r.State = PreloadWaitingRelease
+		} else {
+			r.State = PreloadPaused
 		}
 	}
 	r.UpdatedAt = now
@@ -333,7 +405,9 @@ func preloadVerifyBlob(ctx context.Context, path string, o gameres.Object) (bool
 	}
 	defer f.Close()
 	h := md5.New()
-	buf := make([]byte, 128<<10)
+	ptr := txnBufPool.Get().(*[]byte)
+	buf := *ptr
+	defer txnBufPool.Put(ptr)
 	var total int64
 	for {
 		if e = ctx.Err(); e != nil {
