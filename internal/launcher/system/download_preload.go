@@ -103,7 +103,83 @@ func (b *GameDownloadBackend) preloadFromAdvertisement(ctx context.Context, root
 	if d.Branch != ad.PreReleaseBranch || d.Config.ResVersion != ad.PreReleaseVersion {
 		return input, gameDelivery{}, base, errDownloadMetadata
 	}
+	b.probePreloadCached(ctx, root, d, local)
+	if freshFree, ferr := b.space(root); ferr == nil {
+		input.Budget.VolumeFreeBytes = freshFree
+		input.Budget.CacheFreeBytes = freshFree
+	}
+	input.Local = local
 	return input, d, base, nil
+}
+
+// preloadRecordExpired reports whether a persisted preload record is already
+// stale or past its retention window (14 days or 2+ newer formal releases).
+// Applying and recovery-required records are protected by an active transaction
+// and are never treated as adoptable expired caches.
+func preloadRecordExpired(r gameinstall.PreloadRecord, now time.Time) bool {
+	if r.State == gameinstall.PreloadApplying || r.State == gameinstall.PreloadRecoveryRequired {
+		return false
+	}
+	return r.State == gameinstall.PreloadStale ||
+		(!r.SavedAt.IsZero() && now.Sub(r.SavedAt) > 14*24*time.Hour) ||
+		len(r.ObservedFormalVersions) >= 2
+}
+
+// probePreloadCached checks an already-existing preload work directory for
+// verified cached blobs without creating directories. When matching files exist,
+// it acquires the installation lease and subordinate stage lease briefly to
+// verify them via cache/stamps.json so EvaluatePreload and StartPreload budget
+// only the remaining uncached bytes.
+func (b *GameDownloadBackend) probePreloadCached(ctx context.Context, root string, d gameDelivery, local downloadLocal) {
+	for _, part := range []string{d.Branch, d.Config.ResVersion} {
+		if part == "" || strings.ContainsAny(part, `/\`) || part == "." || part == ".." {
+			return
+		}
+		if _, err := gameres.NormalizePath("X/" + part); err != nil {
+			return
+		}
+	}
+	if _, err := downloadDirectory(downloadWork(root), false); err != nil {
+		return
+	}
+	workDir := preloadSystemWork(root, gameinstall.PreloadRecord{Branch: d.Branch, Version: d.Config.ResVersion})
+	if _, err := downloadDirectory(workDir, false); err != nil {
+		return
+	}
+	blobsDir := filepath.Join(workDir, "cache", "blobs")
+	if fi, err := os.Lstat(blobsDir); err != nil || !fi.IsDir() || downloadReparse(fi) {
+		return
+	}
+	var cacheGraph *gameres.PatchGraph
+	if patchApplyAdmitted && len(local.installed) > 0 {
+		cacheGraph = d.Graph
+	}
+	matching := preloadMatchingBlobs(d.Manifest, cacheGraph, local, blobsDir)
+	if len(matching) == 0 {
+		return
+	}
+	key, err := gameinstall.InstallKey(root)
+	if err != nil {
+		return
+	}
+	rootLease, err := gamedl.Acquire(downloadWork(root))
+	if err != nil {
+		return
+	}
+	defer rootLease.Close()
+	subPlan := &downloadPlan{root: root, key: key, delivery: d, workRoot: workDir}
+	engine, err := b.newDownloadEngine(ctx, subPlan, nil)
+	if err != nil {
+		return
+	}
+	defer engine.Close()
+	verified, err := engine.VerifyBlobsFast(ctx, matching)
+	if err != nil {
+		return
+	}
+	for obj := range verified {
+		local.cached[obj] = true
+	}
 }
 
 func (b *GameDownloadBackend) planPreload(ctx context.Context, req launcher.DownloadRequest, event state.Event, report func(state.Event)) (state.Event, error) {
@@ -156,24 +232,34 @@ func (b *GameDownloadBackend) planPreload(ctx context.Context, req launcher.Down
 		return event, err
 	}
 	defer engine.Close()
-	candidates := make([]gameres.Object, 0, len(draft.Record.Files))
-	for _, file := range draft.Record.Files {
-		candidates = append(candidates, file.Object)
+	var cacheGraph *gameres.PatchGraph
+	if patchApplyAdmitted && len(local.installed) > 0 {
+		cacheGraph = delivery.Graph
 	}
-	verified, err := engine.VerifyBlobsFast(ctx, candidates)
-	if err != nil {
-		return event, err
-	}
-	for obj := range verified {
-		local.cached[obj] = true
-	}
-	planned := draft
-	if len(verified) > 0 {
-		input.Local = local
-		planned, err = gameinstall.StartPreload(ctx, input)
+	candidates := preloadMatchingBlobs(delivery.Manifest, cacheGraph, local, filepath.Join(p.workRoot, "cache", "blobs"))
+	if len(candidates) > 0 {
+		verified, err := engine.VerifyBlobsFast(ctx, candidates)
 		if err != nil {
 			return event, err
 		}
+		for obj := range verified {
+			local.cached[obj] = true
+		}
+	}
+	free, err := b.space(p.root)
+	if err != nil {
+		return event, err
+	}
+	p.free = free
+	input.Budget.VolumeFreeBytes = free
+	input.Budget.CacheFreeBytes = free
+	input.Local = local
+	planned, err := gameinstall.StartPreload(ctx, input)
+	if err != nil {
+		if planned.Verdict.State != gameinstall.PreloadAvailable && planned.Verdict.Reason != "" {
+			return event, errors.New(planned.Verdict.Reason)
+		}
+		return event, err
 	}
 	store, err := b.preloadStore(p.root)
 	if err != nil {
@@ -303,7 +389,7 @@ func (b *GameDownloadBackend) preloadRestore(ctx context.Context, root string) (
 	if r.State == gameinstall.PreloadApplying || r.State == gameinstall.PreloadRecoveryRequired {
 		return r.Version, "recovery-required", gameinstall.ErrRecoveryRequired
 	}
-	if r.State == gameinstall.PreloadStale || time.Since(r.SavedAt) > 14*24*time.Hour {
+	if preloadRecordExpired(r, time.Now().UTC()) {
 		return r.Version, "stale", nil
 	}
 	if _, err = downloadDirectory(preloadSystemWork(root, r), false); err != nil {

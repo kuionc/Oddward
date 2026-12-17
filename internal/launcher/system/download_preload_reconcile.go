@@ -59,10 +59,15 @@ func (b *GameDownloadBackend) preloadReconcileLocked(ctx context.Context, root s
 			return gameinstall.ReconcileResult{State: gameinstall.PreloadStale, Reason: "expired"}, nil, nil
 		}
 		// A pre-release endpoint outage must not withhold an already confirmed
-		// intermediate formal update. The existing staged preload is kept and
-		// the caller falls back to the ordinary update path.
+		// intermediate formal update. Keep the existing preload state (paused vs
+		// waiting-release) and let the caller fall back to the ordinary update path.
 		if downloadVersionNewer(formal.Config.ResVersion, base.Version) && (formal.Branch != r.Branch || downloadVersionNewer(r.Version, formal.Config.ResVersion)) {
-			return gameinstall.ReconcileResult{State: gameinstall.PreloadWaitingRelease, Reason: "waiting-release"}, p, nil
+			switch r.State {
+			case gameinstall.PreloadPlanning, gameinstall.PreloadDownloading, gameinstall.PreloadPaused, gameinstall.PreloadVerifying:
+				return gameinstall.ReconcileResult{State: gameinstall.PreloadPaused, Reason: "paused"}, p, nil
+			default:
+				return gameinstall.ReconcileResult{State: gameinstall.PreloadWaitingRelease, Reason: "waiting-release"}, p, nil
+			}
 		}
 		return gameinstall.ReconcileResult{}, nil, err
 	}

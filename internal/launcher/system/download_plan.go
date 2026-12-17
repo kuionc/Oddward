@@ -361,16 +361,9 @@ func checkFreshDownloadTree(root string) error {
 	return errors.New("首次安装要求空目录")
 }
 
-// adoptStalePreloadBlobs salvages matching verified blobs from stale or
-// unowned .oddward/preload/<branch>/<version> subtrees into the installation's
-// main cache via same-volume atomic rename, preserving stamps and leaving
-// active preload records untouched.
-func (b *GameDownloadBackend) adoptStalePreloadBlobs(ctx context.Context, p *downloadPlan, engine *gamedl.Engine, manifest gameres.ResList, graph *gameres.PatchGraph, local downloadLocal) {
-	preloadRoot := filepath.Join(downloadWork(p.root), "preload")
-	info, err := os.Lstat(preloadRoot)
-	if err != nil || !info.IsDir() || downloadReparse(info) {
-		return
-	}
+// preloadMatchingBlobs returns the uncached manifest/patch objects that already
+// exist as regular non-reparse files of exact expected size inside blobsDir.
+func preloadMatchingBlobs(manifest gameres.ResList, graph *gameres.PatchGraph, local downloadLocal, blobsDir string) []gameres.Object {
 	needed := map[gameres.Object]bool{}
 	needTarget := func(path string, obj gameres.Object) bool {
 		return !local.Trusted(path, obj) && !local.Cached(obj)
@@ -397,12 +390,32 @@ func (b *GameDownloadBackend) adoptStalePreloadBlobs(ctx context.Context, p *dow
 		}
 	}
 	if len(needed) == 0 {
+		return nil
+	}
+	var matching []gameres.Object
+	for obj := range needed {
+		if fi, err := os.Lstat(filepath.Join(blobsDir, obj.String())); err == nil && fi.Mode().IsRegular() && !downloadReparse(fi) && fi.Size() == obj.Size {
+			matching = append(matching, obj)
+		}
+	}
+	return matching
+}
+
+// adoptStalePreloadBlobs salvages matching verified blobs from stale, expired,
+// or unowned .oddward/preload/<branch>/<version> subtrees into the
+// installation's main cache via same-volume atomic rename, preserving stamps
+// and leaving active or transaction-protected preload records untouched.
+func (b *GameDownloadBackend) adoptStalePreloadBlobs(ctx context.Context, p *downloadPlan, engine *gamedl.Engine, manifest gameres.ResList, graph *gameres.PatchGraph, local downloadLocal) {
+	preloadRoot := filepath.Join(downloadWork(p.root), "preload")
+	info, err := os.Lstat(preloadRoot)
+	if err != nil || !info.IsDir() || downloadReparse(info) {
 		return
 	}
+	now := time.Now().UTC()
 	active := map[string]bool{}
 	if records, err := b.preloadRecords(ctx, p.root); err == nil {
 		for _, r := range records {
-			if r.State != gameinstall.PreloadStale {
+			if !preloadRecordExpired(r, now) {
 				active[strings.ToUpper(r.Branch+"/"+r.Version)] = true
 			}
 		}
@@ -443,15 +456,7 @@ func (b *GameDownloadBackend) adoptStalePreloadBlobs(ctx context.Context, p *dow
 			if fi, err := os.Lstat(blobsDir); err != nil || !fi.IsDir() || downloadReparse(fi) {
 				continue
 			}
-			var matching []gameres.Object
-			for obj := range needed {
-				if local.Cached(obj) {
-					continue
-				}
-				if fi, err := os.Lstat(filepath.Join(blobsDir, obj.String())); err == nil && fi.Mode().IsRegular() && !downloadReparse(fi) && fi.Size() == obj.Size {
-					matching = append(matching, obj)
-				}
-			}
+			matching := preloadMatchingBlobs(manifest, graph, local, blobsDir)
 			if len(matching) == 0 {
 				continue
 			}

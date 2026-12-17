@@ -992,3 +992,196 @@ func TestSystemOrdinaryUpdateAdoptsBlobsFromStalePreload(t *testing.T) {
 		t.Fatalf("a.pak mismatch after stale preload adoption: len=%d err=%v", len(got), err)
 	}
 }
+
+// When a partial preload already staged some blobs on disk and free space fits
+// only the remaining uncached bytes plus reserve (not the full preload), both
+// EffectPreloadCheck ("继续预下载") and EffectDownloadPlan must reuse the staged
+// blobs and succeed instead of failing with disk-short.
+func TestSystemPreloadResumeAllowedWhenFreeSpaceFitsRemainingOnly(t *testing.T) {
+	ctx := context.Background()
+	cachedBytes := bytes.Repeat([]byte("C"), 64<<10)
+	remBytes := bytes.Repeat([]byte("R"), 16<<10)
+	cachedObj := adapterObject(cachedBytes)
+	remObj := adapterObject(remBytes)
+
+	preManifest := []byte(fmt.Sprintf(`<ResList version="1.5.0" tag="baseTag"><Res filename="HT/Content/Paks/a.pak" md5="%s" filesize="%d"/><Res filename="HT/Content/Paks/b.pak" md5="%s" filesize="%d"/></ResList>`,
+		cachedObj.MD5, cachedObj.Size, remObj.MD5, remObj.Size))
+	preHash := fmt.Sprintf("%x", md5.Sum(preManifest))
+	preZip := preloadSyntheticArchive(t, preManifest)
+	preCfg := []byte(fmt.Sprintf(`<config><ResVersion>1.5.0</ResVersion><Extra><listHash>%s</listHash></Extra></config>`, preHash))
+
+	cachedGets, remGets := 0, 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/clientRes/PC_150/Version/Windows/config.xml":
+			fmt.Fprintf(w, `<config><ResVersion>1.4.18</ResVersion><PreReleaseStatus>start</PreReleaseStatus><PreReleaseBranch>PC_150</PreReleaseBranch><PreReleaseVersion>1.5.0</PreReleaseVersion><Extra><listHash>%s</listHash></Extra></config>`, preHash)
+		case "/clientRes/PC_150/Version/Windows/version/1.5.0/config.xml":
+			_, _ = w.Write(preCfg)
+		case "/clientRes/PC_150/Version/Windows/version/1.5.0/ResList.bin.zip":
+			_, _ = w.Write(preZip)
+		case fmt.Sprintf("/clientRes/PC_150/Res/%c/%s", cachedObj.MD5[0], cachedObj):
+			if r.Method == http.MethodGet {
+				cachedGets++
+			}
+			http.ServeContent(w, r, "a.pak", time.Time{}, bytes.NewReader(cachedBytes))
+		case fmt.Sprintf("/clientRes/PC_150/Res/%c/%s", remObj.MD5[0], remObj):
+			if r.Method == http.MethodGet {
+				remGets++
+			}
+			http.ServeContent(w, r, "b.pak", time.Time{}, bytes.NewReader(remBytes))
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// Free space = 2 GiB reserve + 32 KiB: enough for remaining 16 KiB, less than full 80 KiB.
+	tightFree := int64(2<<30) + int64(32<<10)
+	b := NewGameDownloadBackend(dbtest.Open(t), t.TempDir(), nil, srv.Client(), "test")
+	b.roots = []string{srv.URL + "/clientRes"}
+	b.free = func(string) (int64, error) { return tightFree, nil }
+	b.processes = func(context.Context) (downloadProcesses, error) { return downloadProcesses{}, nil }
+	root, _ := preloadSystemVersionedBase(t, b, "PC_150", "1.4.18", []byte("old-1418"))
+
+	// Seed a.pak (64 KiB) in the preload cache directory to simulate an interrupted preload.
+	preWork := filepath.Join(downloadWork(root), "preload", "PC_150", "1.5.0")
+	if err := os.MkdirAll(filepath.Join(preWork, "cache", "blobs"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(preWork, "cache", "blobs", cachedObj.String()), cachedBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. EffectPreloadCheck must evaluate against remaining bytes and succeed.
+	checkReq := launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectPreloadCheck}}
+	checkEv := b.HandleDownload(ctx, checkReq, nil)
+	if checkEv.Kind != state.PreloadChecked || !checkEv.Enabled {
+		t.Fatalf("preload check rejected resumable partial preload: %+v", checkEv)
+	}
+
+	// 2. EffectDownloadPlan must budget only the remaining 16 KiB and refresh free space.
+	planReq := launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectDownloadPlan}}
+	planEv := b.HandleDownload(ctx, planReq, nil)
+	if planEv.Kind != state.DownloadPlanned || planEv.Enabled || planEv.Total != remObj.Size || planEv.Free != tightFree {
+		t.Fatalf("preload plan = %+v, want DownloadPlanned total=%d free=%d", planEv, remObj.Size, tightFree)
+	}
+
+	// 3. Running the resumed preload must download only b.pak and reuse a.pak.
+	runReq := launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectPreloadRun}}
+	if runEv := b.HandleDownload(ctx, runReq, nil); runEv.Kind != state.PreloadStaged {
+		t.Fatalf("resumed preload stage = %+v", runEv)
+	}
+	if cachedGets != 0 || remGets != 1 {
+		t.Fatalf("resumed preload failed to reuse staged blob: cachedGets=%d remGets=%d", cachedGets, remGets)
+	}
+}
+
+// When a preload record naturally exceeds the 14-day retention window while its
+// DB row still holds PreloadWaitingRelease, startup scan reports stale and a
+// subsequent ordinary formal update must still adopt its verified blobs.
+func TestSystemOrdinaryUpdateAdoptsBlobsFromNaturallyExpiredPreload(t *testing.T) {
+	ctx := context.Background()
+	sharedBytes := bytes.Repeat([]byte("naturally-expired-preload-"), 1024)
+	extraBytes := []byte("ordinary-update-extra-v2")
+	sharedObj := adapterObject(sharedBytes)
+	extraObj := adapterObject(extraBytes)
+
+	preManifest := []byte(fmt.Sprintf(`<ResList version="1.5.0" tag="baseTag"><Res filename="HT/Content/Paks/a.pak" md5="%s" filesize="%d"/></ResList>`,
+		sharedObj.MD5, sharedObj.Size))
+	formalManifest := []byte(fmt.Sprintf(`<ResList version="1.5.3" tag="baseTag"><Res filename="HT/Content/Paks/a.pak" md5="%s" filesize="%d"/><Res filename="HT/Content/Paks/b.pak" md5="%s" filesize="%d"/></ResList>`,
+		sharedObj.MD5, sharedObj.Size, extraObj.MD5, extraObj.Size))
+	preHash := fmt.Sprintf("%x", md5.Sum(preManifest))
+	formalHash := fmt.Sprintf("%x", md5.Sum(formalManifest))
+	preZip := preloadSyntheticArchive(t, preManifest)
+	formalZip := preloadSyntheticArchive(t, formalManifest)
+	preCfg := []byte(fmt.Sprintf(`<config><ResVersion>1.5.0</ResVersion><Extra><listHash>%s</listHash></Extra></config>`, preHash))
+	formalCfg := []byte(fmt.Sprintf(`<config><ResVersion>1.5.3</ResVersion><Extra><listHash>%s</listHash></Extra></config>`, formalHash))
+
+	released := false
+	sharedGets, extraGets := 0, 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/clientRes/PC_150/Version/Windows/config.xml":
+			if released {
+				_, _ = w.Write(formalCfg)
+			} else {
+				fmt.Fprintf(w, `<config><ResVersion>1.4.18</ResVersion><PreReleaseStatus>start</PreReleaseStatus><PreReleaseBranch>PC_150</PreReleaseBranch><PreReleaseVersion>1.5.0</PreReleaseVersion><Extra><listHash>%s</listHash></Extra></config>`, preHash)
+			}
+		case "/clientRes/PC_150/Version/Windows/version/1.5.0/config.xml":
+			_, _ = w.Write(preCfg)
+		case "/clientRes/PC_150/Version/Windows/version/1.5.0/ResList.bin.zip":
+			_, _ = w.Write(preZip)
+		case "/clientRes/PC_150/Version/Windows/version/1.5.3/ResList.bin.zip":
+			_, _ = w.Write(formalZip)
+		case fmt.Sprintf("/clientRes/PC_150/Res/%c/%s", sharedObj.MD5[0], sharedObj):
+			if r.Method == http.MethodGet {
+				sharedGets++
+			}
+			http.ServeContent(w, r, "shared", time.Time{}, bytes.NewReader(sharedBytes))
+		case fmt.Sprintf("/clientRes/PC_150/Res/%c/%s", extraObj.MD5[0], extraObj):
+			if r.Method == http.MethodGet {
+				extraGets++
+			}
+			http.ServeContent(w, r, "extra", time.Time{}, bytes.NewReader(extraBytes))
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	b := NewGameDownloadBackend(dbtest.Open(t), t.TempDir(), nil, srv.Client(), "test")
+	b.roots = []string{srv.URL + "/clientRes"}
+	b.free = func(string) (int64, error) { return 8 << 30, nil }
+	b.processes = func(context.Context) (downloadProcesses, error) { return downloadProcesses{}, nil }
+	root, _ := preloadSystemVersionedBase(t, b, "PC_150", "1.4.18", []byte("old-1418"))
+
+	// Stage preload 1.5.0, then age SavedAt past 14 days while leaving State as PreloadWaitingRelease.
+	preReq := launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectDownloadPlan}}
+	if ev := b.HandleDownload(ctx, preReq, nil); ev.Kind != state.DownloadPlanned {
+		t.Fatalf("preload plan = %+v", ev)
+	}
+	preReq.Effect.Kind = state.EffectPreloadRun
+	if ev := b.HandleDownload(ctx, preReq, nil); ev.Kind != state.PreloadStaged {
+		t.Fatalf("preload stage = %+v", ev)
+	}
+	store, err := b.preloadStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := store.Load(ctx, "PC_150", "1.5.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.SavedAt = time.Now().UTC().Add(-15 * 24 * time.Hour)
+	if err := store.Save(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	// Startup scan reports stale without mutating the DB row.
+	scan := launcher.DownloadRequest{Root: root, Kind: state.DownloadNone, Effect: state.Effect{Kind: state.EffectRecoverScan, Token: 1}}
+	restored := b.HandleDownload(ctx, scan, nil)
+	if restored.Kind != state.DownloadRestored || restored.Body != "stale" {
+		t.Fatalf("startup scan = %+v, want restored/stale", restored)
+	}
+
+	// Ordinary DownloadUpdate for 1.5.3 must adopt shared a.pak from the naturally expired preload.
+	released = true
+	updReq := launcher.DownloadRequest{Root: root, Kind: state.DownloadUpdate, Effect: state.Effect{Kind: state.EffectDownloadPlan}}
+	planned := b.HandleDownload(ctx, updReq, nil)
+	if planned.Kind != state.DownloadPlanned || planned.Total != extraObj.Size {
+		t.Fatalf("ordinary update plan = %+v, want DownloadPlanned total=%d (adopted expired preload blob)", planned, extraObj.Size)
+	}
+	updReq.Effect.Kind = state.EffectDownloadRun
+	if ev := b.HandleDownload(ctx, updReq, nil); ev.Kind != state.DownloadVerified {
+		t.Fatalf("ordinary update run = %+v", ev)
+	}
+	updReq.Effect.Kind = state.EffectDownloadCommit
+	if ev := b.HandleDownload(ctx, updReq, nil); ev.Kind != state.DownloadCommitted || ev.Message != "1.5.3" {
+		t.Fatalf("ordinary update commit = %+v", ev)
+	}
+	if sharedGets != 1 || extraGets != 1 {
+		t.Fatalf("naturally expired preload blob was re-downloaded: shared=%d extra=%d", sharedGets, extraGets)
+	}
+}

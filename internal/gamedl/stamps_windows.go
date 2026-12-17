@@ -22,6 +22,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var blobVerifyTestHook func(gameres.Object) error
+
 const (
 	blobStampSchema   = 1
 	blobStampFile     = "cache/stamps.json"
@@ -301,6 +303,11 @@ func (e *Engine) verifyBlobFastUnlocked(ctx context.Context, obj gameres.Object,
 	if recorded, ok := e.lookupStamp(obj); ok && recorded == live {
 		return live, true, nil
 	}
+	if blobVerifyTestHook != nil {
+		if herr := blobVerifyTestHook(obj); herr != nil {
+			return BlobStamp{}, false, herr
+		}
+	}
 	if err := verifyProgress(ctx, f, obj, onRead); err != nil {
 		var te *TaskError
 		if errors.As(err, &te) && te.Kind == ErrChecksum {
@@ -435,7 +442,9 @@ func volumeSerialOfRoot(workRoot string) (uint32, error) {
 // AdoptBlob transfers or copies one verified blob from src's cache into e's
 // cache without hardlinks. When move is true and both caches live on the same
 // NTFS volume, the blob is moved by atomic rename while preserving its verified
-// stamp; otherwise it is stream-copied with full MD5 verification.
+// stamp; otherwise it is stream-copied with full MD5 verification. Stamp
+// mutations stay in memory until Close (or Run/Recover/Publish) flushes the
+// ledger once per batch, avoiding O(N^2) serialization during bulk adoption.
 func (e *Engine) AdoptBlob(ctx context.Context, src *Engine, obj gameres.Object, move bool) error {
 	if src == nil || src == e {
 		return failure(ErrPathUnsafe, "adopt source", obj.String(), nil)
@@ -457,7 +466,6 @@ func (e *Engine) AdoptBlob(ctx context.Context, src *Engine, obj gameres.Object,
 	}
 	// If destination already holds a valid copy of obj, nothing to do.
 	if _, _, err := e.verifyBlobFastUnlocked(ctx, obj, nil); err == nil {
-		e.flushStampsLocked()
 		return nil
 	}
 	stamp, _, err := src.VerifyBlobFast(ctx, obj, nil)
@@ -528,9 +536,7 @@ func (e *Engine) adoptMoveSameVolume(src *Engine, obj gameres.Object, stamp Blob
 		return false, failure(ErrChecksum, "adopt verify after rename", obj.String(), err)
 	}
 	e.recordStamp(obj, after)
-	e.flushStampsLocked()
 	src.deleteStamp(obj)
-	src.flushStampsLocked()
 	return true, nil
 }
 
@@ -605,6 +611,5 @@ func (e *Engine) adoptCopyVerified(ctx context.Context, src *Engine, obj gameres
 	if err := e.publish(ctx, obj, tmpRel, false, true); err != nil {
 		return err
 	}
-	e.flushStampsLocked()
 	return nil
 }

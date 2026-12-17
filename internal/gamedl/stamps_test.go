@@ -206,3 +206,126 @@ func TestAdoptBlobMovesOrCopiesVerifiedBlobWithStamp(t *testing.T) {
 		})
 	}
 }
+
+func TestAdoptBlobBatchFlushesStampsOnceOnClose(t *testing.T) {
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	srcWork := filepath.Join(baseDir, "src")
+	dstWork := filepath.Join(baseDir, "dst")
+	stateDir := t.TempDir()
+	for _, dir := range []string{srcWork, dstWork} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payloads := make([][]byte, 6)
+	objs := make([]gameres.Object, 6)
+	transfers := make([]gamedl.Transfer, 6)
+	byPath := map[string][]byte{}
+	for i := range payloads {
+		payloads[i] = bytes.Repeat([]byte{byte('A' + i)}, 16<<10+i*13)
+		objs[i] = identity(payloads[i])
+		transfers[i] = gamedl.Transfer{Object: objs[i], Source: gameres.Source{Kind: gameres.SourceCAS, Object: objs[i]}}
+		byPath["/"+objs[i].String()] = payloads[i]
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, ok := byPath[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeContent(w, r, "fixture", zeroTime, bytes.NewReader(data))
+	}))
+	defer server.Close()
+	db := testDB(t)
+	resolve := func(_ context.Context, s gameres.Source) ([]string, error) {
+		return []string{server.URL + "/" + s.Object.String()}, nil
+	}
+
+	src, err := gamedl.New(gamedl.Options{DB: db, WorkRoot: srcWork, StateRoot: stateDir, Client: server.Client(), Resolve: resolve})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if err := src.Run(ctx, gamedl.Task{
+		ID: "batch-src", Kind: gamedl.TaskPreloadFiles,
+		ListHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Transfers: transfers,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	dst, err := gamedl.New(gamedl.Options{DB: db, WorkRoot: dstWork, StateRoot: stateDir, Client: server.Client(), Resolve: resolve})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	dstStampFile := filepath.Join(dstWork, "cache", "stamps.json")
+	for _, obj := range objs {
+		if err := dst.AdoptBlob(ctx, src, obj, true); err != nil {
+			t.Fatalf("AdoptBlob(%s): %v", obj, err)
+		}
+	}
+	// Batch adoption must keep stamp updates in memory and flush once on Close.
+	if _, err := os.Stat(dstStampFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("AdoptBlob flushed stamps.json per blob instead of batching on Close: err=%v", err)
+	}
+	if err := src.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dstStampFile); err != nil {
+		t.Fatalf("Close did not persist stamps.json: %v", err)
+	}
+
+	// Reopening destination engine must hit persisted stamps for all adopted blobs with zero full MD5.
+	dst2, err := gamedl.New(gamedl.Options{DB: db, WorkRoot: dstWork, StateRoot: stateDir, Client: server.Client(), Resolve: resolve})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst2.Close()
+	for _, obj := range objs {
+		var hashed int64
+		if _, hit, err := dst2.VerifyBlobFast(ctx, obj, func(n int64) { hashed += n }); err != nil || !hit || hashed != 0 {
+			t.Fatalf("reopened engine missed persisted stamp for %s: hit=%t hashed=%d err=%v", obj, hit, hashed, err)
+		}
+	}
+}
+
+func TestHardlinkedBlobFailsClosedInRunAndRemaining(t *testing.T) {
+	ctx := context.Background()
+	data := bytes.Repeat([]byte("hardlink-blob-"), 1024)
+	obj := identity(data)
+	work, state := t.TempDir(), t.TempDir()
+	blobsDir := filepath.Join(work, "cache", "blobs")
+	if err := os.MkdirAll(blobsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	blobFile := filepath.Join(blobsDir, obj.String())
+	if err := os.WriteFile(blobFile, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(blobFile, filepath.Join(t.TempDir(), "external-link")); err != nil {
+		t.Fatal(err)
+	}
+	e, err := gamedl.New(gamedl.Options{
+		DB: testDB(t), WorkRoot: work, StateRoot: state, Client: http.DefaultClient,
+		Resolve: func(context.Context, gameres.Source) ([]string, error) { return nil, errors.New("unexpected network") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	transfers := []gamedl.Transfer{{Object: obj, Source: gameres.Source{Kind: gameres.SourceCAS, Object: obj}}}
+	if _, err := e.Remaining(ctx, transfers); err == nil {
+		t.Fatal("Remaining 未拒绝硬链接 blob")
+	} else {
+		requireKind(t, err, gamedl.ErrPathUnsafe)
+	}
+	err = e.Run(ctx, gamedl.Task{
+		ID: "hardlink-1", Kind: gamedl.TaskPreloadFiles,
+		ListHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Transfers: transfers,
+	}, nil)
+	requireKind(t, err, gamedl.ErrPathUnsafe)
+}

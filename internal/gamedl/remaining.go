@@ -35,12 +35,22 @@ func (e *Engine) Remaining(ctx context.Context, transfers []Transfer) (int64, er
 		}
 		f, err := openSafe(e.root, blobPath(tr.Object), os.O_RDONLY)
 		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				var te *TaskError
+				if !errors.As(err, &te) || te.Kind != ErrChecksum {
+					return 0, err
+				}
+			}
 			checks[i].err = err
 			continue
 		}
 		live, serr := computeBlobStamp(f, tr.Object)
 		_ = f.Close()
 		if serr != nil {
+			var te *TaskError
+			if !errors.As(serr, &te) || te.Kind != ErrChecksum {
+				return 0, serr
+			}
 			checks[i].err = serr
 			continue
 		}
@@ -61,6 +71,8 @@ func (e *Engine) Remaining(ctx context.Context, transfers []Transfer) (int64, er
 		defer hcancel()
 		jobs := make(chan int)
 		var wg sync.WaitGroup
+		var firstFatal error
+		var fatalOnce sync.Once
 		for range workers {
 			wg.Add(1)
 			go func() {
@@ -76,7 +88,10 @@ func (e *Engine) Remaining(ctx context.Context, transfers []Transfer) (int64, er
 						checks[idx].err = herr
 						var te *TaskError
 						if !errors.Is(herr, os.ErrNotExist) && (!errors.As(herr, &te) || te.Kind != ErrChecksum) {
-							hcancel()
+							fatalOnce.Do(func() {
+								firstFatal = herr
+								hcancel()
+							})
 							return
 						}
 					}
@@ -95,6 +110,9 @@ func (e *Engine) Remaining(ctx context.Context, transfers []Transfer) (int64, er
 		wg.Wait()
 		if err := ctx.Err(); err != nil {
 			return 0, classify("remaining", "", err)
+		}
+		if firstFatal != nil {
+			return 0, firstFatal
 		}
 	}
 	var remaining int64

@@ -220,12 +220,22 @@ func (e *Engine) Run(ctx context.Context, task Task, report func(Progress)) erro
 		}
 		f, openErr := openSafe(e.root, blobPath(tr.Object), os.O_RDONLY)
 		if openErr != nil {
+			if !errors.Is(openErr, os.ErrNotExist) {
+				var te *TaskError
+				if !errors.As(openErr, &te) || te.Kind != ErrChecksum {
+					return e.finishTask(&task, openErr)
+				}
+			}
 			checks[i].err = openErr
 			continue
 		}
 		live, serr := computeBlobStamp(f, tr.Object)
 		_ = f.Close()
 		if serr != nil {
+			var te *TaskError
+			if !errors.As(serr, &te) || te.Kind != ErrChecksum {
+				return e.finishTask(&task, serr)
+			}
 			checks[i].err = serr
 			continue
 		}
@@ -246,6 +256,8 @@ func (e *Engine) Run(ctx context.Context, task Task, report func(Progress)) erro
 		defer hcancel()
 		jobs := make(chan int)
 		var hwg sync.WaitGroup
+		var firstFatal error
+		var fatalOnce sync.Once
 		for range workers {
 			hwg.Add(1)
 			go func() {
@@ -261,7 +273,10 @@ func (e *Engine) Run(ctx context.Context, task Task, report func(Progress)) erro
 						checks[idx].err = herr
 						var te *TaskError
 						if !errors.Is(herr, os.ErrNotExist) && (!errors.As(herr, &te) || te.Kind != ErrChecksum) {
-							hcancel()
+							fatalOnce.Do(func() {
+								firstFatal = herr
+								hcancel()
+							})
 							return
 						}
 					}
@@ -280,6 +295,9 @@ func (e *Engine) Run(ctx context.Context, task Task, report func(Progress)) erro
 		hwg.Wait()
 		if err := ctx.Err(); err != nil {
 			return e.finishTask(&task, classify("check cache", task.ID, err))
+		}
+		if firstFatal != nil {
+			return e.finishTask(&task, firstFatal)
 		}
 	}
 	for i, tr := range task.Transfers {

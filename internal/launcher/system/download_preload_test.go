@@ -406,6 +406,84 @@ func TestSystemPreloadReconcileKeepsConfirmedFormalWhenPreloadQueryFails(t *test
 	}
 }
 
+// A pre-release endpoint outage during an intermediate formal hotfix must keep
+// an incomplete PreloadPaused record in paused state instead of flipping it to
+// waiting-release.
+func TestSystemPreloadReconcileKeepsPausedStateWhenPreloadQueryFailsDuringHotfix(t *testing.T) {
+	ctx := context.Background()
+	oldPak, newPak := []byte("old-1417"), []byte("new-150")
+	formalManifest := []byte(fmt.Sprintf(`<ResList version="1.4.18" tag="baseTag"><Res filename="HT/Content/Paks/a.pak" md5="%x" filesize="%d"/></ResList>`, md5.Sum(oldPak), len(oldPak)))
+	formalZip := preloadSyntheticArchive(t, formalManifest)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/clientRes/PC_150/Version/Windows/config.xml":
+			fmt.Fprintf(w, `<config><ResVersion>1.4.18</ResVersion><Extra><listHash>%x</listHash></Extra></config>`, md5.Sum(formalManifest))
+		case "/clientRes/PC_150/Version/Windows/version/1.4.18/ResList.bin.zip":
+			w.Write(formalZip)
+		default:
+			http.Error(w, "upstream unavailable", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	b := NewGameDownloadBackend(dbtest.Open(t), t.TempDir(), nil, srv.Client(), "test")
+	b.roots = []string{srv.URL + "/clientRes"}
+	b.free = func(string) (int64, error) { return 8 << 30, nil }
+	b.processes = func(context.Context) (downloadProcesses, error) { return downloadProcesses{}, nil }
+	root, _ := preloadSystemVersionedBase(t, b, "PC_150", "1.4.17", oldPak)
+	staged := preloadSystemVersionedDelivery(t, srv.URL+"/clientRes", "1.5.0", newPak)
+	_, snapshot, err := downloadPreloadEvidence(staged, b.roots, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned, err := gameinstall.StartPreload(ctx, gameinstall.PreloadInput{
+		Advertisement: gameres.Config{PreReleaseStatus: "start", PreReleaseBranch: staged.Branch, PreReleaseVersion: staged.Config.ResVersion},
+		Snapshot:      snapshot, CurrentBranch: "PC_150", CurrentVersion: "1.4.17", BaselineTrusted: true,
+		Budget: gameres.BudgetInput{VolumeFreeBytes: 8 << 30, CacheFreeBytes: 8 << 30}, Now: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := b.preloadStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pausedRecord := planned.Record
+	pausedRecord.State = gameinstall.PreloadPaused
+	if err = store.Save(ctx, pausedRecord); err != nil {
+		t.Fatal(err)
+	}
+
+	req := launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectPreloadCheck, Enabled: true}}
+	event := b.HandleDownload(ctx, req, nil)
+	if event.Kind != state.PreloadChecked || event.Body != "paused" || event.CurrentVersion != "1.4.18" || !event.Focused {
+		t.Fatalf("预发布接口异常时未完成预下载被误翻为其他状态: %+v, want body=paused focused=true", event)
+	}
+	kept, err := store.Load(ctx, pausedRecord.Branch, pausedRecord.Version)
+	if err != nil || kept.State != gameinstall.PreloadPaused {
+		t.Fatalf("paused preload record state changed: %+v %v", kept, err)
+	}
+}
+
+func TestPreloadRecordExpiredProtectsApplyingAndRecovery(t *testing.T) {
+	now := time.Now().UTC()
+	old := now.Add(-15 * 24 * time.Hour)
+	for _, protected := range []gameinstall.PreloadState{gameinstall.PreloadApplying, gameinstall.PreloadRecoveryRequired} {
+		r := gameinstall.PreloadRecord{State: protected, SavedAt: old, ObservedFormalVersions: []string{"1.5.1", "1.5.2"}}
+		if preloadRecordExpired(r, now) {
+			t.Fatalf("protected state %s must never be treated as expired", protected)
+		}
+	}
+	if !preloadRecordExpired(gameinstall.PreloadRecord{State: gameinstall.PreloadWaitingRelease, SavedAt: old}, now) {
+		t.Fatal("15-day-old waiting-release record must be treated as expired")
+	}
+	if !preloadRecordExpired(gameinstall.PreloadRecord{State: gameinstall.PreloadPaused, SavedAt: now, ObservedFormalVersions: []string{"1.5.1", "1.5.2"}}, now) {
+		t.Fatal("record with 2 newer formal versions must be treated as expired")
+	}
+	if preloadRecordExpired(gameinstall.PreloadRecord{State: gameinstall.PreloadPaused, SavedAt: now, ObservedFormalVersions: []string{"1.5.1"}}, now) {
+		t.Fatal("fresh paused record must not be treated as expired")
+	}
+}
+
 // Reconciling a staged preload while the formal release is still behind must
 // return waiting-release immediately without re-hashing every staged blob on
 // disk, and cancelling afterwards must leave both the record and blobs intact.
