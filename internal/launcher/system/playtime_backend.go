@@ -25,6 +25,7 @@ type PlayTimeBackend struct {
 	now       func() time.Time
 	loc       *time.Location
 	heartbeat time.Duration
+	newTicker func(time.Duration) (<-chan time.Time, func())
 	changes   chan struct{}
 
 	mu     sync.Mutex
@@ -262,13 +263,20 @@ type trackedNativeSession struct {
 
 func (t *trackedNativeSession) heartbeatLoop(ctx context.Context) {
 	defer close(t.hbDone)
-	ticker := time.NewTicker(t.backend.heartbeat)
-	defer ticker.Stop()
+	var ticks <-chan time.Time
+	var stop func()
+	if t.backend.newTicker != nil {
+		ticks, stop = t.backend.newTicker(t.backend.heartbeat)
+	} else {
+		ticker := time.NewTicker(t.backend.heartbeat)
+		ticks, stop = ticker.C, ticker.Stop
+	}
+	defer stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-ticks:
 			writeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			_ = t.backend.store.TouchSession(writeCtx, t.sessionID, t.backend.now())
 			cancel()

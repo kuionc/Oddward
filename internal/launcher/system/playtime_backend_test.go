@@ -60,9 +60,30 @@ func TestPlayTimeBackendTracksCleanCrashAndInterruptedSessions(t *testing.T) {
 		clockMu.Unlock()
 	}
 
-	backend, err := newPlayTimeBackend(ctx, db, now, loc, 15*time.Millisecond)
+	backend, err := newPlayTimeBackend(ctx, db, now, loc, time.Minute)
 	if err != nil {
 		t.Fatalf("newPlayTimeBackend: %v", err)
+	}
+	hbTicks := make(chan time.Time)
+	backend.newTicker = func(time.Duration) (<-chan time.Time, func()) {
+		return hbTicks, func() {}
+	}
+	sendHeartbeat := func(wantLastSeen time.Time) {
+		t.Helper()
+		select {
+		case hbTicks <- wantLastSeen:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out sending heartbeat tick")
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			sessions, err := backend.store.ListSessions(ctx)
+			if err == nil && len(sessions) > 0 && sessions[0].LastSeenAt.Equal(wantLastSeen) {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for heartbeat persistence at %v", wantLastSeen)
 	}
 
 	// 1) Clean exit session with heartbeat and verified identity.
@@ -81,8 +102,7 @@ func TestPlayTimeBackendTracksCleanCrashAndInterruptedSessions(t *testing.T) {
 	}
 
 	advance(40 * time.Minute)
-	// Allow at least one heartbeat tick to run while game is active.
-	time.Sleep(35 * time.Millisecond)
+	sendHeartbeat(now())
 
 	snap, err := backend.Load(ctx, launcher.PlayTimeQuery{Year: 2026, Month: 12})
 	if err != nil {
@@ -126,7 +146,7 @@ func TestPlayTimeBackendTracksCleanCrashAndInterruptedSessions(t *testing.T) {
 	}
 	sess3 := nativeSession{session: backend.trackSession(ctx, fake3)}
 	advance(5 * time.Minute)
-	time.Sleep(35 * time.Millisecond) // heartbeat confirms +5m
+	sendHeartbeat(now()) // heartbeat confirms +5m
 	// Now jump 3 hours and fail with ErrUnobserved: must NOT add the unobserved 3 hours!
 	advance(3 * time.Hour)
 	close(fake3.release)
