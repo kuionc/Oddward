@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/cnproto"
+	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"golang.org/x/sys/windows"
 )
 
@@ -121,8 +122,7 @@ func newHost(ctx context.Context, opts Options, readyName, instanceName string) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	p, err := cnproto.ResolveProfile(opts.Profile.LauncherSHA256, opts.Profile.BridgeSHA256)
-	if err != nil || p.SDKVersion != opts.Profile.SDKVersion {
+	if !launch.VerifiedProfile(opts.Profile) {
 		return nil, cnproto.ErrUnsupportedSDK
 	}
 	if !filepath.IsAbs(opts.HostExecutable) {

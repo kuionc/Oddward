@@ -39,12 +39,14 @@ type Info struct {
 	Patcher                                                                         PatcherPaths
 }
 
-// Inspect only reads the install and always uses the compiled compatibility table.
+type profileResolver func(context.Context, Info, string, string) (cnproto.Profile, error)
+
+// Inspect never modifies the install. Unknown builds require online verification.
 // Prepare additionally checks running processes and acquires the instance gate.
 func Inspect(ctx context.Context, root string) (Info, error) {
-	return inspect(ctx, root, cnproto.ResolveProfile)
+	return inspect(ctx, root, officialSDK.resolve)
 }
-func inspect(ctx context.Context, root string, resolve func(string, string) (cnproto.Profile, error)) (Info, error) {
+func inspect(ctx context.Context, root string, resolve profileResolver) (Info, error) {
 	if err := ctx.Err(); err != nil {
 		return Info{}, err
 	}
@@ -83,7 +85,7 @@ func inspect(ctx context.Context, root string, resolve func(string, string) (cnp
 	if err != nil {
 		return Info{}, err
 	}
-	info.Profile, err = resolve(launcherHash, bridgeHash)
+	info.Profile, err = resolve(ctx, info, launcherHash, bridgeHash)
 	if err != nil {
 		return Info{}, err
 	}

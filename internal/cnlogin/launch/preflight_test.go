@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func syntheticProfile(launcher, bridge string) (cnproto.Profile, error) {
+func syntheticProfile(_ context.Context, _ Info, launcher, bridge string) (cnproto.Profile, error) {
 	if launcher != sha256Upper("launcher-placeholder") || bridge != sha256Upper("bridge-placeholder") {
 		return cnproto.Profile{}, cnproto.ErrUnsupportedSDK
 	}

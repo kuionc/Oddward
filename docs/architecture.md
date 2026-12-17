@@ -72,7 +72,13 @@ cmd/launcher
 - `loginui/state` 与 `loginui/native`：纯 Go + MyGo Native UI 登录窗口与欢迎横幅状态机、DirectComposition 渲染及 Win32 窗口生命周期控制。
 - `weboverlay` 与 `weboverlay/native`：基于 MyGo 内置 Windows Edge WebView2 的隔离普通权限游戏内网页活动叠加层助手（`oddward.exe --cnweb-ui`），不引入任何新增第三方依赖。
 
-[登录兼容表](../internal/cnlogin/cnproto/profile.go) 按官方启动器程序和桥接 DLL 的 SHA-256 组合匹配构建，不按版本号单独放行。官启 `1.0.7.1216_2` 的桥接构建 `2.0.9.0.1870f4a` 与上一版使用相同的注册版本 `2.0.9.0`，但文件指纹不同，不能交叉配对。宿主仍逐次核对游戏进程和实际注册帧；HTTP 登录服务的 SDK 版本与桥接版本独立。
+登录预检先按官启程序和桥接 DLL 的完整 SHA-256 配对查[内置表](../internal/cnlogin/cnproto/profile.go)，命中时不请求版本清单。官启 `1.0.7.1216_2` 的桥接构建 `2.0.9.0.1870f4a` 与上一版使用相同的注册版本 `2.0.9.0`，不能只按版本号放行。
+
+未命中时，[自动发现](../internal/cnlogin/launch/sdk_windows.go) 只接受官启目录下的标准桥接路径。对两个文件分别用禁止写入和删除共享的只读句柄执行 [Windows Authenticode 验签](../internal/cnlogin/launch/publisher_windows.go)，检查撤销状态并固定已验证签名链叶证书的公钥指纹，再以同一文件句柄重算 SHA-256。只读解析 AMD64 DLL 的 `.rdata`，要求唯一构建标记、独立完整构建串、独立注册版本相符，且注册版本已有内置协议支持；不加载 DLL。签名密钥轮换或协议变化须重新审查。
+
+[清单核对](../internal/launcherfiles/sdk.go) 限定官方 HTTPS 源、版本目录和清单文件名，拒绝重定向，两个请求合计限时 10 秒。版本信息须一致，两个文件必须分别唯一命中同一清单的大小与 MD5。清单没有独立签名，MD5 仅用于确认配对，不代替发行方验签。任何一步失败均不新增兼容项。
+
+仅在进程内按双 SHA-256 缓存成功结果，不落盘、不从 IPC 导入。受限宿主独立预检，`sdkhost` 只认内置配置或本进程验证过的完整配置。启动前重新核对桥接路径与文件指纹，绑定后仍逐次检查游戏进程身份和实际注册帧。HTTP 登录服务的 SDK 版本与桥接版本独立。可设置 `ODDWARD_SDK_CHECK_ROOT` 后运行 `pwsh -File scripts/go.ps1 test -count=1 ./internal/cnlogin/launch -run TestOfficialSDKDiscoveryReadOnly`，直接测试当前清单与本机组件的自动发现，不启动游戏或登录。
 
 主 UI、登录 UI 助手（`--cnlogin-ui`）、游戏内活动叠加层助手（`--cnweb-ui`）、账号库和 HTTP 登录均为普通权限。`--cnlogin-ui` 与 `--cnweb-ui` 均在 `cmd/launcher` 最早阶段分流，拒绝多余参数及非管道标准流，不打开数据库、账号库或主界面。受限宿主只持有游戏与 SDK 会话，不接受任意命令、账号文件或任意进程操作。窗口嵌入仅作用于本次会话的登录窗口、欢迎横幅与活动叠加层，核对进程身份、窗口、隐藏状态与 DPI 后才完成绑定，并将 MyGo 无边框顶层装饰位（`WS_CAPTION|WS_SYSMENU|...`）随 `WS_POPUP` 一并清除；助手等待精确 `window_bound` 确认及原生关系检查后才显示。
 

@@ -25,6 +25,16 @@ func testOptions(t *testing.T) Options {
 	return Options{Profile: cnproto.KnownProfiles()[0], HostExecutable: exe}
 }
 
+func TestHostRejectsUnverifiedAutoProfile(t *testing.T) {
+	opts := testOptions(t)
+	opts.Profile.Name = "Auto-1.0.7.9999_1"
+	opts.Profile.BridgeSHA256 = cnproto.KnownProfiles()[1].BridgeSHA256
+	opts.HostExecutable = "" // The profile must fail before any object creation.
+	if _, err := New(context.Background(), opts); !errors.Is(err, cnproto.ErrUnsupportedSDK) {
+		t.Fatalf("unverified auto profile: %v", err)
+	}
+}
+
 func testHost(t *testing.T) *Host {
 	t.Helper()
 	id := t.Name() + "." + time.Now().Format("150405.000000000")

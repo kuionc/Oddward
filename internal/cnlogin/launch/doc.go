@@ -9,6 +9,6 @@
 //
 // Behaviour follows the MIT-licensed Hi3Helper.Plugin.NTE reference (see docs/architecture.md).
 // The package never modifies game files, never injects into, writes memory of,
-// or terminates the game, and never performs network requests. Compatibility
-// profile matching on the returned digests is done by the caller.
+// or terminates the game. Discovery checks the official HTTPS manifest for
+// signed builds that are not already known in this process.
 package launch

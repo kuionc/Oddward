@@ -7,9 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nerv-base/Oddward/internal/cnlogin/cnproto"
-	"github.com/nerv-base/Oddward/internal/process"
-	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +14,9 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/nerv-base/Oddward/internal/process"
+	"golang.org/x/sys/windows"
 )
 
 // Options configures the native SDK pipe and optional game arguments. A nil
@@ -43,16 +43,16 @@ type Prepared struct {
 	info      Info
 	gate      *instanceGate
 	logParent string
-	resolve   func(string, string) (cnproto.Profile, error)
+	resolve   profileResolver
 	check     func(context.Context) error
 	closed    bool
 	closeErr  error
 }
 
 func Prepare(ctx context.Context, root string) (*Prepared, error) {
-	return prepare(ctx, root, cnproto.ResolveProfile, CheckProcesses, instanceName)
+	return prepare(ctx, root, officialSDK.resolve, CheckProcesses, instanceName)
 }
-func prepare(ctx context.Context, root string, resolve func(string, string) (cnproto.Profile, error), check func(context.Context) error, name string) (*Prepared, error) {
+func prepare(ctx context.Context, root string, resolve profileResolver, check func(context.Context) error, name string) (*Prepared, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -112,6 +112,9 @@ func (p *Prepared) Start(ctx context.Context, o Options) (*Game, error) {
 	info, err := inspect(ctx, p.info.Root, p.resolve)
 	if err != nil {
 		return nil, err
+	}
+	if info.Profile != p.info.Profile || info.Bridge != p.info.Bridge {
+		return nil, ErrUnsupportedSDK
 	}
 	env := o.ParentEnvironment
 	if env == nil {

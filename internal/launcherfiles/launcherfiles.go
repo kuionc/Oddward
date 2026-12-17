@@ -69,10 +69,11 @@ var Required = []string{
 }
 
 type manifestXML struct {
-	Product struct {
+	XMLName xml.Name `xml:"All_Files"`
+	Product []struct {
 		Version string `xml:"Version,attr"`
 	} `xml:"ProductVersion"`
-	URL struct {
+	URL []struct {
 		Base string `xml:"BaseUrl,attr"`
 	} `xml:"Url"`
 	Files []struct {
@@ -105,10 +106,10 @@ func Fetch(ctx context.Context, client *http.Client, versionURL string) (Manifes
 	if err := xml.Unmarshal(list, &doc); err != nil {
 		return Manifest{}, fmt.Errorf("launcher components: parse manifest: %w", err)
 	}
-	if doc.URL.Base == "" || doc.Product.Version == "" {
+	if len(doc.Product) != 1 || len(doc.URL) != 1 || doc.URL[0].Base == "" || doc.Product[0].Version == "" {
 		return Manifest{}, errors.New("launcher components: manifest has no base URL or version")
 	}
-	m := Manifest{Version: doc.Product.Version, BaseURL: strings.TrimRight(doc.URL.Base, "/")}
+	m := Manifest{Version: doc.Product[0].Version, BaseURL: strings.TrimRight(doc.URL[0].Base, "/")}
 	for _, f := range doc.Files {
 		size, err := strconv.ParseInt(f.Size, 10, 64)
 		if err != nil || size < 0 {
@@ -447,7 +448,11 @@ func get(ctx context.Context, client *http.Client, address string, limit int64) 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("launcher components: GET %s: %s", address, resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, limit))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if int64(len(body)) > limit {
+		return nil, errors.New("launcher components: metadata too large")
+	}
+	return body, err
 }
 
 func iniValue(body []byte, key string) string {
