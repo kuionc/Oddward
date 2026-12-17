@@ -402,9 +402,10 @@ func preloadMatchingBlobs(manifest gameres.ResList, graph *gameres.PatchGraph, l
 }
 
 // adoptStalePreloadBlobs salvages matching verified blobs from stale, expired,
-// or unowned .oddward/preload/<branch>/<version> subtrees into the
-// installation's main cache via same-volume atomic rename, preserving stamps
-// and leaving active or transaction-protected preload records untouched.
+// unowned, or overtaken (version <= formal update version) preload subtrees
+// into the installation's main cache via same-volume atomic rename, preserving
+// stamps while leaving active future preloads and transaction-protected records
+// untouched.
 func (b *GameDownloadBackend) adoptStalePreloadBlobs(ctx context.Context, p *downloadPlan, engine *gamedl.Engine, manifest gameres.ResList, graph *gameres.PatchGraph, local downloadLocal) {
 	preloadRoot := filepath.Join(downloadWork(p.root), "preload")
 	info, err := os.Lstat(preloadRoot)
@@ -412,15 +413,18 @@ func (b *GameDownloadBackend) adoptStalePreloadBlobs(ctx context.Context, p *dow
 		return
 	}
 	now := time.Now().UTC()
-	active := map[string]bool{}
+	protected := map[string]bool{}
+	recordsByKey := map[string]gameinstall.PreloadRecord{}
 	if records, err := b.preloadRecords(ctx, p.root); err == nil {
 		for _, r := range records {
-			if !preloadRecordExpired(r, now) {
-				active[strings.ToUpper(r.Branch+"/"+r.Version)] = true
+			dirKey := strings.ToUpper(r.Branch + "/" + r.Version)
+			recordsByKey[dirKey] = r
+			if preloadProtectedFromAdoption(r, p.delivery.Config.ResVersion, now) {
+				protected[dirKey] = true
 			}
 		}
 	} else {
-		// If we cannot verify which preload directories are active, fail closed.
+		// If we cannot verify which preload directories are protected, fail closed.
 		return
 	}
 	branches, err := os.ReadDir(preloadRoot)
@@ -448,7 +452,8 @@ func (b *GameDownloadBackend) adoptStalePreloadBlobs(ctx context.Context, p *dow
 			if err != nil || downloadReparse(verInfo) {
 				continue
 			}
-			if active[strings.ToUpper(br.Name()+"/"+ver.Name())] {
+			dirKey := strings.ToUpper(br.Name() + "/" + ver.Name())
+			if protected[dirKey] {
 				continue
 			}
 			workDir := filepath.Join(brDir, ver.Name())
@@ -465,6 +470,7 @@ func (b *GameDownloadBackend) adoptStalePreloadBlobs(ctx context.Context, p *dow
 			if err != nil {
 				continue
 			}
+			adopted := 0
 			verified, verr := preEngine.VerifyBlobsFast(ctx, matching)
 			if verr == nil {
 				for _, obj := range matching {
@@ -476,10 +482,20 @@ func (b *GameDownloadBackend) adoptStalePreloadBlobs(ctx context.Context, p *dow
 					}
 					if err := engine.AdoptBlob(ctx, preEngine, obj, true); err == nil {
 						local.cached[obj] = true
+						adopted++
 					}
 				}
 			}
 			_ = preEngine.Close()
+			if adopted > 0 {
+				if rec, ok := recordsByKey[dirKey]; ok && rec.State != gameinstall.PreloadStale {
+					if store, serr := b.preloadStore(p.root); serr == nil {
+						rec.State = gameinstall.PreloadStale
+						rec.UpdatedAt = time.Now().UTC()
+						_ = store.Save(ctx, rec)
+					}
+				}
+			}
 		}
 	}
 }

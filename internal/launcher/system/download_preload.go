@@ -125,6 +125,28 @@ func preloadRecordExpired(r gameinstall.PreloadRecord, now time.Time) bool {
 		len(r.ObservedFormalVersions) >= 2
 }
 
+// preloadProtectedFromAdoption reports whether an ordinary update to
+// formalVersion must leave r's preload directory untouched:
+//   - Applying and recovery-required records are owned by an active transaction.
+//   - Unexpired preloads targeting a strictly newer version than formalVersion
+//     (e.g. a staged future release while installing an intermediate hotfix)
+//     must remain intact.
+//
+// Stale, expired, or overtaken (r.Version <= formalVersion) preloads can have
+// their verified blobs moved into the formal update cache.
+func preloadProtectedFromAdoption(r gameinstall.PreloadRecord, formalVersion string, now time.Time) bool {
+	if r.State == gameinstall.PreloadApplying || r.State == gameinstall.PreloadRecoveryRequired {
+		return true
+	}
+	if preloadRecordExpired(r, now) {
+		return false
+	}
+	if !downloadVersion.MatchString(r.Version) || !downloadVersion.MatchString(formalVersion) {
+		return true
+	}
+	return downloadVersionNewer(r.Version, formalVersion)
+}
+
 // probePreloadCached checks an already-existing preload work directory for
 // verified cached blobs without creating directories. When matching files exist,
 // it acquires the installation lease and subordinate stage lease briefly to

@@ -329,3 +329,61 @@ func TestHardlinkedBlobFailsClosedInRunAndRemaining(t *testing.T) {
 	}, nil)
 	requireKind(t, err, gamedl.ErrPathUnsafe)
 }
+
+func TestAdoptBlobCleansStalePartialTemp(t *testing.T) {
+	ctx := context.Background()
+	data := bytes.Repeat([]byte("adopt-clean-partial-"), 1024)
+	obj := identity(data)
+	baseDir := t.TempDir()
+	srcWork := filepath.Join(baseDir, "src")
+	dstWork := filepath.Join(baseDir, "dst")
+	stateDir := t.TempDir()
+	for _, dir := range []string{srcWork, dstWork} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "fixture", zeroTime, bytes.NewReader(data))
+	}))
+	defer server.Close()
+	db := testDB(t)
+	resolve := func(context.Context, gameres.Source) ([]string, error) { return []string{server.URL}, nil }
+
+	src, err := gamedl.New(gamedl.Options{DB: db, WorkRoot: srcWork, StateRoot: stateDir, Client: server.Client(), Resolve: resolve})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	if err := src.Run(ctx, gamedl.Task{
+		ID: "clean-src", Kind: gamedl.TaskPreloadFiles, ListHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Transfers: []gamedl.Transfer{{Object: obj, Source: gameres.Source{Kind: gameres.SourceCAS, Object: obj}}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	dst, err := gamedl.New(gamedl.Options{DB: db, WorkRoot: dstWork, StateRoot: stateDir, Client: server.Client(), Resolve: resolve})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+
+	// Seed a redundant preallocated partial download in destination cache/tmp/obj-<obj>.
+	objTmpDir := filepath.Join(dstWork, "cache", "tmp", "obj-"+obj.String())
+	if err := os.MkdirAll(objTmpDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(objTmpDir, "part"), make([]byte, len(data)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(objTmpDir, "rank.bm"), []byte("stale-bm"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := dst.AdoptBlob(ctx, src, obj, true); err != nil {
+		t.Fatalf("AdoptBlob: %v", err)
+	}
+	if _, err := os.Stat(objTmpDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("AdoptBlob left stale partial temp dir behind: err=%v", err)
+	}
+}
