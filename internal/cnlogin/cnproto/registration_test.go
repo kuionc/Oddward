@@ -22,10 +22,11 @@ func profileFor(t *testing.T, version string) Profile {
 }
 
 func TestParseRegistrationDerivesKeys(t *testing.T) {
-	for _, version := range []string{"2.0.8.0", "2.0.9.0"} {
+	for _, p := range KnownProfiles() {
+		version := p.SDKVersion
 		frame := registrationFrame(testGamePID, validReg(version))
 		original := append([]byte(nil), frame...)
-		reg, err := ParseRegistration(frame, testGamePID, profileFor(t, version))
+		reg, err := ParseRegistration(frame, testGamePID, p)
 		if err != nil {
 			t.Fatalf("%s: %v", version, err)
 		}
@@ -50,6 +51,19 @@ func TestParseRegistrationDerivesKeys(t *testing.T) {
 		}
 		if _, err := reg.PreLoginKey(); !errors.Is(err, ErrZeroed) {
 			t.Fatalf("%s: preLogin after Zero: %v", version, err)
+		}
+	}
+}
+
+func TestRegistrationRejectsDifferentVersionForDecemberBuild(t *testing.T) {
+	p, err := ResolveProfile(cn209DecLauncher, cn209DecBridge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"2.0.8.0", "2.0.9.0.1870f4a", "2.0.10.0"} {
+		reg, err := ParseRegistration(registrationFrame(testGamePID, validReg(version)), testGamePID, p)
+		if reg != nil || !errors.Is(err, ErrRegistration) {
+			t.Errorf("accepted mismatched version %q: %v", version, err)
 		}
 	}
 }

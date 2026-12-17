@@ -72,6 +72,8 @@ cmd/launcher
 - `loginui/state` 与 `loginui/native`：纯 Go + MyGo Native UI 登录窗口与欢迎横幅状态机、DirectComposition 渲染及 Win32 窗口生命周期控制。
 - `weboverlay` 与 `weboverlay/native`：基于 MyGo 内置 Windows Edge WebView2 的隔离普通权限游戏内网页活动叠加层助手（`oddward.exe --cnweb-ui`），不引入任何新增第三方依赖。
 
+[登录兼容表](../internal/cnlogin/cnproto/profile.go) 按官方启动器程序和桥接 DLL 的 SHA-256 组合匹配构建，不按版本号单独放行。官启 `1.0.7.1216_2` 的桥接构建 `2.0.9.0.1870f4a` 与上一版使用相同的注册版本 `2.0.9.0`，但文件指纹不同，不能交叉配对。宿主仍逐次核对游戏进程和实际注册帧；HTTP 登录服务的 SDK 版本与桥接版本独立。
+
 主 UI、登录 UI 助手（`--cnlogin-ui`）、游戏内活动叠加层助手（`--cnweb-ui`）、账号库和 HTTP 登录均为普通权限。`--cnlogin-ui` 与 `--cnweb-ui` 均在 `cmd/launcher` 最早阶段分流，拒绝多余参数及非管道标准流，不打开数据库、账号库或主界面。受限宿主只持有游戏与 SDK 会话，不接受任意命令、账号文件或任意进程操作。窗口嵌入仅作用于本次会话的登录窗口、欢迎横幅与活动叠加层，核对进程身份、窗口、隐藏状态与 DPI 后才完成绑定，并将 MyGo 无边框顶层装饰位（`WS_CAPTION|WS_SYSMENU|...`）随 `WS_POPUP` 一并清除；助手等待精确 `window_bound` 确认及原生关系检查后才显示。
 
 登录层优先使用原生子窗口（MyGo `v1.0.0-beta.13` 已包含 PR #2248 上游 uncloak 修复，无需应用侧 uncloak workaround），移动由 Windows 随父窗口处理，缩放由 WinEvent 钩子与低频兜底同步。DPI 不匹配时由受限宿主自动回退为从属窗口。游戏主 HWND 销毁或切换时，助手记录已销毁父窗口避免竞态回绑，仅在内存中保留未提交表单、光标选区与滚动位置并在新游戏窗口出现后重建。

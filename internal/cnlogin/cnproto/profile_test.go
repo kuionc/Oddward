@@ -8,18 +8,22 @@ import (
 	"testing"
 )
 
-// Public profile hashes from spec §5.1 (hashes of vendor binaries, not secrets).
+// Public SHA-256 pairs for the supported vendor builds.
 const (
-	cn208Launcher = "3CF58ECBE4CD33A83E741C12437CA9BB67678D166548C5972579C1266F250D9F"
-	cn208Bridge   = "4101B035406BECDA3EACBF0B2DABD7F43D9DF3F9294906706FC504623E7CD13B"
-	cn209Launcher = "AF1C6D0DFF6B466E9ED0E1E1565DC26F72C4A1149151A53E749832226AB4FB1F"
-	cn209Bridge   = "AC9D9551810264594082BBD1704BCA588220DA087F4F8FB8600C41F0135E38C4"
+	cn208Launcher    = "3CF58ECBE4CD33A83E741C12437CA9BB67678D166548C5972579C1266F250D9F"
+	cn208Bridge      = "4101B035406BECDA3EACBF0B2DABD7F43D9DF3F9294906706FC504623E7CD13B"
+	cn209Launcher    = "AF1C6D0DFF6B466E9ED0E1E1565DC26F72C4A1149151A53E749832226AB4FB1F"
+	cn209Bridge      = "AC9D9551810264594082BBD1704BCA588220DA087F4F8FB8600C41F0135E38C4"
+	cn209DecLauncher = "19160814B9C544C884A162BE4D6D8F9887A93C4D6CAE08140070FA22FAC50939"
+	cn209DecBridge   = "9231743B73291749A7DB951771074F72B18CF73DC1422037064772415A89280D"
 )
 
 func TestResolveProfile(t *testing.T) {
 	cases := []struct{ launcher, bridge, name, version string }{
 		{cn208Launcher, cn208Bridge, "Cn208", "2.0.8.0"},
 		{cn209Launcher, cn209Bridge, "Cn209", "2.0.9.0"},
+		{cn209DecLauncher, cn209DecBridge, "Cn209-1216_2", "2.0.9.0"},
+		{strings.ToLower(cn209DecLauncher), strings.ToLower(cn209DecBridge), "Cn209-1216_2", "2.0.9.0"},
 		{strings.ToLower(cn209Launcher), strings.ToLower(cn209Bridge), "Cn209", "2.0.9.0"},
 	}
 	for _, c := range cases {
@@ -32,11 +36,13 @@ func TestResolveProfile(t *testing.T) {
 
 func TestResolveProfileFailsClosed(t *testing.T) {
 	cases := map[string][2]string{
-		"mixed-pair": {cn208Launcher, cn209Bridge},
-		"swapped":    {cn208Bridge, cn208Launcher},
-		"unknown":    {strings.Repeat("0", 64), strings.Repeat("0", 64)},
-		"empty":      {"", ""},
-		"prefix":     {cn208Launcher[:63], cn208Bridge},
+		"old-launcher-new-bridge": {cn209Launcher, cn209DecBridge},
+		"new-launcher-old-bridge": {cn209DecLauncher, cn209Bridge},
+		"mixed-pair":              {cn208Launcher, cn209Bridge},
+		"swapped":                 {cn208Bridge, cn208Launcher},
+		"unknown":                 {strings.Repeat("0", 64), strings.Repeat("0", 64)},
+		"empty":                   {"", ""},
+		"prefix":                  {cn208Launcher[:63], cn208Bridge},
 	}
 	for name, c := range cases {
 		if _, err := ResolveProfile(c[0], c[1]); !errors.Is(err, ErrUnsupportedSDK) {
@@ -47,7 +53,7 @@ func TestResolveProfileFailsClosed(t *testing.T) {
 
 func TestKnownProfilesIsACopy(t *testing.T) {
 	ps := KnownProfiles()
-	if len(ps) != 2 {
+	if len(ps) != 3 {
 		t.Fatalf("profiles = %d", len(ps))
 	}
 	ps[0].SDKVersion = "tampered"

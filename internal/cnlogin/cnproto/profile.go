@@ -27,8 +27,8 @@ type Profile struct {
 	BridgeSHA256 string
 }
 
-// knownProfiles is the fixed compatibility table from spec §5.1. Adding a
-// profile is a data change, not a code change.
+// A registration version can span several vendor builds. Keep each launcher
+// paired with its own bridge even when the protocol version is unchanged.
 var knownProfiles = []Profile{
 	{
 		Name:           "Cn208",
@@ -41,6 +41,13 @@ var knownProfiles = []Profile{
 		SDKVersion:     "2.0.9.0",
 		LauncherSHA256: "AF1C6D0DFF6B466E9ED0E1E1565DC26F72C4A1149151A53E749832226AB4FB1F",
 		BridgeSHA256:   "AC9D9551810264594082BBD1704BCA588220DA087F4F8FB8600C41F0135E38C4",
+	},
+	{
+		// Launcher 1.0.7.1216_2, bridge build 2.0.9.0.1870f4a.
+		Name:           "Cn209-1216_2",
+		SDKVersion:     "2.0.9.0",
+		LauncherSHA256: "19160814B9C544C884A162BE4D6D8F9887A93C4D6CAE08140070FA22FAC50939",
+		BridgeSHA256:   "9231743B73291749A7DB951771074F72B18CF73DC1422037064772415A89280D",
 	},
 }
 
