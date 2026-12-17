@@ -59,8 +59,8 @@
     {
       "file": "golang-x-net/LICENSE.txt",
       "component": "golang.org/x/net",
-      "version": "v0.59.0",
-      "source": "https://raw.githubusercontent.com/golang/net/v0.59.0/LICENSE",
+      "version": "v0.65.0",
+      "source": "https://raw.githubusercontent.com/golang/net/v0.65.0/LICENSE",
       "upstreamPath": "LICENSE",
       "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
       "sha256Lf": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
@@ -68,8 +68,8 @@
     {
       "file": "golang-x-net/PATENTS.txt",
       "component": "golang.org/x/net",
-      "version": "v0.59.0",
-      "source": "https://raw.githubusercontent.com/golang/net/v0.59.0/PATENTS",
+      "version": "v0.65.0",
+      "source": "https://raw.githubusercontent.com/golang/net/v0.65.0/PATENTS",
       "upstreamPath": "PATENTS",
       "sha256": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc",
       "sha256Lf": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
@@ -113,8 +113,8 @@
     {
       "file": "modernc-sqlite/LICENSE.txt",
       "component": "modernc.org/sqlite",
-      "version": "v1.62.0",
-      "source": "https://gitlab.com/cznic/sqlite/-/raw/v1.62.0/LICENSE",
+      "version": "v1.64.0",
+      "source": "https://gitlab.com/cznic/sqlite/-/raw/v1.64.0/LICENSE",
       "upstreamPath": "LICENSE",
       "sha256": "c6fe05491a60ae13bcd223088d2705e36dede24e5587226231d2459ada5c4822",
       "sha256Lf": "c6fe05491a60ae13bcd223088d2705e36dede24e5587226231d2459ada5c4822"
@@ -123,7 +123,7 @@
       "file": "modernc-sqlite/SQLITE.txt",
       "component": "SQLite amalgamation embedded in modernc.org/sqlite",
       "version": "3.54.1",
-      "source": "https://gitlab.com/cznic/sqlite/-/raw/v1.62.0/LICENSE-SQLITE",
+      "source": "https://gitlab.com/cznic/sqlite/-/raw/v1.64.0/LICENSE-SQLITE",
       "upstreamPath": "LICENSE-SQLITE",
       "sha256": "8438c9c89b849131ead81d5435cb97fcf052df5b0b286dda8a2d4c29e6cb3fd0",
       "sha256Lf": "8438c9c89b849131ead81d5435cb97fcf052df5b0b286dda8a2d4c29e6cb3fd0"
@@ -131,8 +131,8 @@
     {
       "file": "modernc-sqlite/THIRD-PARTY.md",
       "component": "modernc.org/sqlite",
-      "version": "v1.62.0",
-      "source": "https://gitlab.com/cznic/sqlite/-/raw/v1.62.0/LICENSE-3RD-PARTY.md",
+      "version": "v1.64.0",
+      "source": "https://gitlab.com/cznic/sqlite/-/raw/v1.64.0/LICENSE-3RD-PARTY.md",
       "upstreamPath": "LICENSE-3RD-PARTY.md",
       "sha256": "f4a00ade8f4057ab0ea49097d9c459df8559fcf10ca78da0c950343fb7428d37",
       "sha256Lf": "f4a00ade8f4057ab0ea49097d9c459df8559fcf10ca78da0c950343fb7428d37"
