@@ -168,4 +168,27 @@ func TestReconcileExpiryAndPartialReuse(t *testing.T) {
 	if e != nil || len(r.Reusable) != 0 || r.State != PreloadPlanning {
 		t.Fatalf("cross-path reuse accepted: %+v %v", r, e)
 	}
+	// Interrupted preload/supplemental download: a file already verified on disk
+	// must be reused even if its record entry still had State=PreloadFileDownloading.
+	i = preloadReconcileFixture(t)
+	i.Record.State = PreloadPaused
+	i.Record.Files = append([]PreloadFile(nil), i.Record.Files...)
+	i.Record.Files[0].State = PreloadFileDownloading
+	r, e = Reconcile(context.Background(), i)
+	if e != nil || !r.CanApply || len(r.Reusable) != 1 {
+		t.Fatalf("verified blob from interrupted download was not reused: %+v %v", r, e)
+	}
+	// Before release, an incomplete preload must remain PreloadPaused instead of
+	// being promoted to PreloadWaitingRelease.
+	i = preloadReconcileFixture(t)
+	i.Record.State = PreloadPaused
+	i.Record.Files = append([]PreloadFile(nil), i.Record.Files...)
+	i.Record.Files[0].State = PreloadFileDownloading
+	i.VerifiedBlobs = map[gameres.Object]bool{}
+	i.Formal.Config.ResVersion = "1.0"
+	i.Formal.Manifest = nil
+	r, e = Reconcile(context.Background(), i)
+	if e != nil || r.State != PreloadPaused || r.Reason != "paused" {
+		t.Fatalf("incomplete unreleased preload = %+v %v, want PreloadPaused/paused", r, e)
+	}
 }

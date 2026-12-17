@@ -109,8 +109,15 @@ func (e *Engine) openBlobProgress(ctx context.Context, obj gameres.Object, onRea
 		return nil, err
 	}
 	if err = verifyProgress(ctx, f, obj, onRead); err != nil {
+		var te *TaskError
+		if errors.As(err, &te) && te.Kind == ErrChecksum {
+			e.deleteStamp(obj)
+		}
 		f.Close()
 		return nil, err
+	}
+	if st, serr := computeBlobStamp(f, obj); serr == nil {
+		e.recordStamp(obj, st)
 	}
 	return f, nil
 }
@@ -127,7 +134,11 @@ func (e *Engine) Publish(ctx context.Context, obj gameres.Object, relativePart s
 	if e.closed {
 		return failure(ErrLocked, "closed engine", "", nil)
 	}
-	return e.publish(ctx, obj, relativePart, true, false)
+	err := e.publish(ctx, obj, relativePart, true, false)
+	if err == nil {
+		e.flushStampsLocked()
+	}
+	return err
 }
 
 // PublishVerified publishes a root-relative temporary file whose exact full MD5
@@ -144,7 +155,11 @@ func (e *Engine) PublishVerified(ctx context.Context, obj gameres.Object, relati
 	if e.closed {
 		return failure(ErrLocked, "closed engine", "", nil)
 	}
-	return e.publish(ctx, obj, relativePart, false, false)
+	err := e.publish(ctx, obj, relativePart, false, false)
+	if err == nil {
+		e.flushStampsLocked()
+	}
+	return err
 }
 func (e *Engine) publish(ctx context.Context, obj gameres.Object, part string, verifyHash, alreadySynced bool) error {
 	if !validObject(obj) || !safeRelative(part) || !strings.HasPrefix(part, "cache/tmp/") {
@@ -179,16 +194,14 @@ func (e *Engine) publish(ctx context.Context, obj gameres.Object, part string, v
 	if err != nil {
 		return classify("publish verify", part, err)
 	}
-	existing, err := e.openBlob(ctx, obj)
-	if err == nil {
-		existing.Close()
+	if _, _, err := e.verifyBlobFastUnlocked(ctx, obj, nil); err == nil {
 		return removeSafe(e.root, part)
-	}
-	if !errors.Is(err, os.ErrNotExist) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		var te *TaskError
 		if !errors.As(err, &te) || te.Kind != ErrChecksum {
 			return err
 		}
+		e.deleteStamp(obj)
 		if err = removeSafe(e.root, blobPath(obj)); err != nil {
 			return err
 		}
@@ -199,7 +212,11 @@ func (e *Engine) publish(ctx context.Context, obj gameres.Object, part string, v
 	if err = checkPath(e.root, blobPath(obj)); err != nil {
 		return err
 	}
-	return classify("publish rename", blobPath(obj), e.root.Rename(part, blobPath(obj)))
+	if err = classify("publish rename", blobPath(obj), e.root.Rename(part, blobPath(obj))); err != nil {
+		return err
+	}
+	e.stampPublishedBlob(obj)
+	return nil
 }
 func verifySize(f *os.File, obj gameres.Object) error {
 	info, err := f.Stat()

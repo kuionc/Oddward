@@ -127,6 +127,17 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 			}
 			file.Source = filepath.ToSlash(filepath.Join(prefix, filepath.FromSlash(path)))
 			file.Origin = "blob"
+			if st, ok := engine.CheckBlobStamp(object); ok {
+				input.TrustedBlobs = append(input.TrustedBlobs, gameinstall.VerifiedBlobStamp{
+					Source:       file.Source,
+					MD5:          st.MD5,
+					Size:         st.Size,
+					VolumeSerial: st.VolumeSerial,
+					IndexHigh:    st.IndexHigh,
+					IndexLow:     st.IndexLow,
+					MtimeUnix:    st.MtimeUnix,
+				})
+			}
 			remaining[object]--
 			file.Retain = input.SourceRoot == "" && remaining[object] > 0
 			if file.Retain {

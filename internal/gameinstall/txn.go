@@ -44,6 +44,20 @@ type TxnProgress struct {
 	FilesDone, FilesTotal int
 }
 
+// VerifiedBlobStamp carries a caller-verified NTFS handle identity for a
+// staged source blob (produced by gamedl's stamp-checked cache). Commit checks
+// the live handle identity under the installation lease before trusting MD5;
+// any mismatch falls back to full MD5 verification.
+type VerifiedBlobStamp struct {
+	Source       string
+	MD5          string
+	Size         int64
+	VolumeSerial uint32
+	IndexHigh    uint32
+	IndexLow     uint32
+	MtimeUnix    int64
+}
+
 // TxnInput requires the caller to hold the same gamedl.Acquire(WorkRoot) lease
 // used for downloads until Commit returns. Guard must verify no game or official
 // patcher process is running. WorkRoot must be inside Root/.oddward on the same
@@ -80,6 +94,11 @@ type TxnInput struct {
 	// candidates and pruned files still undergo full MD5 verification, and
 	// verify.json records only genuinely MD5-verified targets.
 	AllowMetadataBaseline bool
+	// TrustedBlobs seeds the per-commit ledger with caller-verified blob handle
+	// stamps (from gamedl's verified cache). Commit still re-stats every source
+	// handle under the installation lease and falls back to full MD5 on any
+	// volume/FileID/size/mtime/link-count mismatch.
+	TrustedBlobs []VerifiedBlobStamp
 	// OnCommitStart runs after all baseline and candidate source verifications
 	// pass and before any source blob is moved or journal/install state mutates.
 	OnCommitStart func() error
@@ -430,6 +449,27 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 	// need only a fresh handle/link/mtime/FileID check instead of full rehashing.
 	if j.Kind != "install" {
 		s.txnSeedVerifyInto(r.install, j.Base, ledger)
+	}
+	// Seed candidate source stamps from caller-verified cache blobs. Each stamp
+	// is re-checked against the live handle (volume, FileID, size, mtime, nlink=1)
+	// under the installation lease before entering the ledger.
+	if len(in.TrustedBlobs) > 0 {
+		sourceRoot := r.work
+		if in.SourceRoot != "" && r.source != nil {
+			sourceRoot = r.source
+		}
+		for _, tb := range in.TrustedBlobs {
+			if tb.Source == "" || !stateValidMD5(tb.MD5) || tb.Size <= 0 || tb.MtimeUnix == 0 || txnSourceValid(tb.Source) != nil {
+				continue
+			}
+			st, serr := txnStatStampLedger(sourceRoot, tb.Source, ledger)
+			if serr != nil || !st.valid() {
+				continue
+			}
+			if st.VolumeSerial == tb.VolumeSerial && st.IndexHigh == tb.IndexHigh && st.IndexLow == tb.IndexLow && st.Size == tb.Size && st.MtimeUnix == tb.MtimeUnix {
+				ledger.put(st, tb.MD5)
+			}
+		}
 	}
 	all := append(append([]TxnFile{}, in.Files...), in.Bootstrap...)
 	// Inspect installed paths in parallel (using ledger hits for verified files,

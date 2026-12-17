@@ -71,6 +71,18 @@ func Reconcile(ctx context.Context, i ReconcileInput) (ReconcileResult, error) {
 		return stop(PreloadStale, "invalid-version")
 	}
 	if release > 0 {
+		if i.Record.State == PreloadPlanning || i.Record.State == PreloadDownloading || i.Record.State == PreloadPaused || i.Record.State == PreloadVerifying {
+			allVerified := true
+			for _, f := range i.Record.Files {
+				if !i.VerifiedBlobs[f.Object] {
+					allVerified = false
+					break
+				}
+			}
+			if !allVerified {
+				return stop(PreloadPaused, "paused")
+			}
+		}
 		return stop(PreloadWaitingRelease, "waiting-release")
 	}
 	newer, ok := preloadCompareVersion(i.Formal.Config.ResVersion, i.CurrentVersion)
@@ -105,7 +117,10 @@ func Reconcile(ctx context.Context, i ReconcileInput) (ReconcileResult, error) {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		keep := f.State == PreloadFileStaged && i.VerifiedBlobs[f.Object] && (f.Kind == PreloadBlobFull && formalTargets[f.Path] == f.Object || f.Kind == PreloadBlobPatch && patches[f.Object])
+		// Reuse any blob verified on disk for the same target path or active patch
+		// edge, even when a prior preload or supplemental download exited before
+		// transitioning every file entry to PreloadFileStaged.
+		keep := i.VerifiedBlobs[f.Object] && (f.Kind == PreloadBlobFull && formalTargets[f.Path] == f.Object || f.Kind == PreloadBlobPatch && patches[f.Object])
 		if keep {
 			allowed[f.Object] = true
 			out.Reusable = append(out.Reusable, f)

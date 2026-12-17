@@ -85,6 +85,54 @@ func TestDownloadStartupRestoresPreloadWaitingForReconcile(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadStartupRestoresInterruptedPreloadAsPausedAndReusable(t *testing.T) {
+	m := downloadModel()
+	m.Download.Current = "1.4.18"
+	m.Download.Settings = DefaultDownloadPreferences()
+	m, _ = Reduce(m, Event{Kind: DownloadRecoveryScanRequest})
+	m, fx := Reduce(m, Event{Kind: DownloadRestored, Token: m.Download.Request, Path: m.Managed.Root, Index: uint8(DownloadPreload), Stage: StageIdle, Message: "1.5.0", CurrentVersion: "1.4.18", Body: "paused"})
+	if len(fx) != 0 || m.Download.Phase != DownloadIdle || m.Download.Preload != PreloadStatePaused || m.Download.PreloadVersion != "1.5.0" {
+		t.Fatalf("paused preload restore = %+v %+v", m.Download, fx)
+	}
+	// Offer polling must stay enabled so formal release is discovered.
+	if !CanPollDownloadOffer(m) {
+		t.Fatal("paused preload blocked idle offer polling")
+	}
+	// Before formal release, chip lets the user resume preloading.
+	chip := PresentPreload(m)
+	if !chip.Visible || chip.Label != "继续预下载" || chip.Action != PreloadRequest || !chip.Enabled {
+		t.Fatalf("paused preload chip before release = %+v", chip)
+	}
+	// If reconcile fails with network error, preload stays Paused (never promoted to WaitingRelease).
+	failM, fx := Reduce(m, Event{Kind: PreloadReconcileRequest})
+	requireDownloadEffect(t, failM, fx, EffectPreloadCheck)
+	failM, _ = Reduce(failM, Event{Kind: PreloadFailed, Token: failM.Download.Request, Message: "网络超时，请重试"})
+	if failM.Download.Preload != PreloadStatePaused {
+		t.Fatalf("reconcile failure promoted paused preload: %+v", failM.Download)
+	}
+	// Intermediate formal hotfix falls back to ordinary update without discarding the paused preload.
+	hotfixM, fx := Reduce(m, Event{Kind: DownloadRequest})
+	requireDownloadEffect(t, hotfixM, fx, EffectPreloadCheck)
+	hotfixM, fx = Reduce(hotfixM, Event{Kind: PreloadChecked, Token: hotfixM.Download.Request, Message: "1.5.0", CurrentVersion: "1.4.19", Body: "paused", Focused: true})
+	requireDownloadEffect(t, hotfixM, fx, EffectDownloadPlan)
+	if hotfixM.Download.Kind != DownloadUpdate || hotfixM.Download.Preload != PreloadStatePaused {
+		t.Fatalf("hotfix fallback broke paused preload: %+v", hotfixM.Download)
+	}
+	// After formal release is polled, primary "更新游戏" takes over (hiding the
+	// preload chip) and reconciles the paused preload.
+	m, _ = Reduce(m, Event{Kind: DownloadOfferPollRequest})
+	m, _ = Reduce(m, Event{Kind: DownloadOfferPolled, Token: m.Download.OfferRequest, Path: m.Managed.Root, Message: "1.5.3"})
+	chip = PresentPreload(m)
+	if chip.Visible {
+		t.Fatalf("paused preload chip must hide once formal update takes primary: %+v", chip)
+	}
+	m, fx = Reduce(m, Event{Kind: Primary})
+	requireDownloadEffect(t, m, fx, EffectPreloadCheck)
+	if !fx[0].Enabled || m.Download.Preload != PreloadStateReconcile {
+		t.Fatalf("formal update bypassed paused preload: %+v %+v", m.Download, fx)
+	}
+}
 func TestDownloadRecoveryAcceptsExplicitVerifiedRetryCompletionOnly(t *testing.T) {
 	m := downloadModel()
 	m, _ = Reduce(m, Event{Kind: DownloadRecoveryScanRequest})

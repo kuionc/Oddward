@@ -12,7 +12,7 @@ func downloadOfferIdle(m Model) bool {
 	phaseOK := d.Phase == DownloadIdle || d.Phase == DownloadDone ||
 		d.Kind == DownloadPreload && (d.Phase == DownloadStale || d.Phase == DownloadError)
 	preloadOK := d.Preload == PreloadStateUnavailable || d.Preload == PreloadStateAvailable ||
-		d.Preload == PreloadStateStaged || d.Preload == PreloadStateWaitingRelease ||
+		d.Preload == PreloadStatePaused || d.Preload == PreloadStateStaged || d.Preload == PreloadStateWaitingRelease ||
 		d.Preload == PreloadStateApplicable || d.Preload == PreloadStateCompleted ||
 		d.Preload == PreloadStateStale || d.Preload == PreloadStateFailed
 	existingRoot := (m.Managed.Phase == ManagedReady || d.Located || d.Verified) && !pendingGameInstall(d)

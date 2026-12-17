@@ -109,7 +109,7 @@ func PresentDownload(m Model) DownloadPresentation {
 	p.CanCancel = downloadUnfinished(d) && !downloadMutation(d) && d.Phase != DownloadRecoveryRequired && !d.cancelPending
 	p.CanVerify = m.Managed.Root != "" && !downloadUnfinished(d) && (!m.NormalMode || !ManagedBusy(m.Managed.Phase) && !ManagedActive(m.Managed.Phase))
 	p.CanCheckPreload = m.Managed.Root != "" && !downloadUnfinished(d) && networkOK && downloadCanDiscoverPreload(d)
-	p.CanReconcile = m.Managed.Root != "" && !downloadUnfinished(d) && (d.Preload == PreloadStateWaitingRelease || d.Preload == PreloadStateStaged || d.Preload == PreloadStateStale)
+	p.CanReconcile = m.Managed.Root != "" && !downloadUnfinished(d) && (d.Preload == PreloadStateWaitingRelease || d.Preload == PreloadStateStaged || d.Preload == PreloadStatePaused || d.Preload == PreloadStateStale)
 	// Discarding only removes the staged preload, but an unfinished ordinary task
 	// still owns the plan and work tree it would clear.
 	p.CanDiscard = !downloadUnfinished(d) && d.Preload != PreloadStateUnavailable && d.Preload != PreloadStateApplying && d.Preload != PreloadStateRecoveryRequired
@@ -130,6 +130,9 @@ func PresentDownload(m Model) DownloadPresentation {
 	}
 	if d.Preload == PreloadStateReconcile {
 		p.StageText = "正在核对正式版本"
+	}
+	if d.Preload == PreloadStatePaused && d.Phase == DownloadIdle {
+		p.StageText = "预下载未完成，更新时将自动复用已下载内容"
 	}
 	if d.Preload == PreloadStateWaitingRelease {
 		p.StageText = "预下载已完成，更新时自动使用"

@@ -86,6 +86,8 @@ func preloadStateNote(note string) PreloadState {
 		return PreloadStateWaitingRelease
 	case "applicable":
 		return PreloadStateApplicable
+	case "paused":
+		return PreloadStatePaused
 	case "stale":
 		return PreloadStateStale
 	}
@@ -330,7 +332,7 @@ func downloadCanReplan(d DownloadState) bool {
 	return d.Phase == DownloadPreparing && d.AwaitingConfirmation && d.SpaceShort && !downloadBusy(d)
 }
 func downloadCanDiscoverPreload(d DownloadState) bool {
-	return d.Preload == PreloadStateUnavailable || d.Preload == PreloadStateAvailable || d.Preload == PreloadStateStale || d.Preload == PreloadStateFailed || d.Preload == PreloadStateCompleted
+	return d.Preload == PreloadStateUnavailable || d.Preload == PreloadStateAvailable || d.Preload == PreloadStatePaused || d.Preload == PreloadStateStale || d.Preload == PreloadStateFailed || d.Preload == PreloadStateCompleted
 }
 func pendingGameInstall(d DownloadState) bool {
 	return d.Kind == DownloadInstall && !d.Located && !d.Verified
@@ -517,6 +519,8 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 			switch d.Preload {
 			case PreloadStateWaitingRelease, PreloadStateStaged, PreloadStateApplicable:
 				d.preloadBeforeReconcile = PreloadStateWaitingRelease
+			case PreloadStatePaused:
+				d.preloadBeforeReconcile = PreloadStatePaused
 			case PreloadStateStale:
 				d.preloadBeforeReconcile = PreloadStateStale
 			}
@@ -564,7 +568,7 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 			}
 			return startBaselineCheck(d.offerNeedsAdoption, true)
 		}
-		if !e.Enabled && (d.Preload == PreloadStateWaitingRelease || d.Preload == PreloadStateStaged || d.Preload == PreloadStateApplicable || downloadCanReplan(*d) && d.Kind == DownloadPreload && d.preloadAutoApply) {
+		if !e.Enabled && (d.Preload == PreloadStateWaitingRelease || d.Preload == PreloadStateStaged || d.Preload == PreloadStateApplicable || d.Preload == PreloadStatePaused || downloadCanReplan(*d) && d.Kind == DownloadPreload && d.preloadAutoApply) {
 			d.preloadReconcileLoops = 0
 			return startPreloadReconcile(true, true)
 		}
@@ -595,13 +599,28 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 			// Focused already carries the backend's numeric comparison between the
 			// trusted formal version and the installed one; a mirror that lags must
 			// not be read as evidence that an intermediate hotfix was skipped.
-			if e.Body == "waiting-release" && d.preloadFallbackUpdate && e.Focused {
+			if (e.Body == "waiting-release" || e.Body == "paused") && d.preloadFallbackUpdate && e.Focused {
 				d.operation = downloadOperationNone
-				d.Preload = PreloadStateWaitingRelease
+				if e.Body == "paused" {
+					d.Preload = PreloadStatePaused
+				} else {
+					d.Preload = PreloadStateWaitingRelease
+				}
 				clearPreloadFlow()
 				return startPlan(DownloadUpdate)
 			}
 			switch e.Body {
+			case "paused":
+				d.operation = downloadOperationNone
+				d.Preload = PreloadStatePaused
+				clearPreloadFlow()
+				if e.Message != "" {
+					d.PreloadVersion = e.Message
+					d.Version = e.Message
+				}
+				d.Phase, d.Stage = DownloadIdle, StageIdle
+				d.Note = ""
+				d.Error = ""
 			case "waiting-release", "disk-short", "game-running", "official-running", "locked":
 				d.operation = downloadOperationNone
 				d.Preload = PreloadStateWaitingRelease
@@ -1066,7 +1085,7 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 			clearPreloadFlow()
 		}
 	case PreloadReconcileRequest:
-		if downloadUnfinished(*d) || d.Preload != PreloadStateWaitingRelease && d.Preload != PreloadStateStaged && d.Preload != PreloadStateStale || m.Managed.Root == "" {
+		if downloadUnfinished(*d) || d.Preload != PreloadStateWaitingRelease && d.Preload != PreloadStateStaged && d.Preload != PreloadStateStale && d.Preload != PreloadStatePaused || m.Managed.Root == "" {
 			break
 		}
 		d.preloadReconcileLoops = 0

@@ -406,7 +406,7 @@ func (b *GameDownloadBackend) verifyWithEngine(ctx context.Context, p *downloadP
 						return
 					}
 					obj := toVerify[idx]
-					err := e.VerifyBlob(wctx, obj, func(n int64) {
+					_, hit, err := e.VerifyBlobFast(wctx, obj, func(n int64) {
 						progMu.Lock()
 						checked += n
 						hashed += n
@@ -424,6 +424,9 @@ func (b *GameDownloadBackend) verifyWithEngine(ctx context.Context, p *downloadP
 						return
 					}
 					progMu.Lock()
+					if hit {
+						checked += obj.Size
+					}
 					filesDone++
 					lastReport = time.Now()
 					progressLocked()
