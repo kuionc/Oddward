@@ -466,6 +466,7 @@ func (e *Engine) AdoptBlob(ctx context.Context, src *Engine, obj gameres.Object,
 	}
 	// If destination already holds a valid copy of obj, nothing to do.
 	if _, _, err := e.verifyBlobFastUnlocked(ctx, obj, nil); err == nil {
+		e.removePartialTempBestEffort(obj)
 		return nil
 	}
 	stamp, _, err := src.VerifyBlobFast(ctx, obj, nil)
@@ -478,10 +479,21 @@ func (e *Engine) AdoptBlob(ctx context.Context, src *Engine, obj gameres.Object,
 			return merr
 		}
 		if moved {
+			e.removePartialTempBestEffort(obj)
 			return nil
 		}
 	}
-	return e.adoptCopyVerified(ctx, src, obj, stamp)
+	if err := e.adoptCopyVerified(ctx, src, obj, stamp); err != nil {
+		return err
+	}
+	e.removePartialTempBestEffort(obj)
+	return nil
+}
+
+func (e *Engine) removePartialTempBestEffort(obj gameres.Object) {
+	_ = removeSafe(e.root, partPath(obj))
+	_ = removeSafe(e.root, bitmapPath(obj))
+	_ = removeSafe(e.root, objectDir(obj))
 }
 
 func (e *Engine) adoptMoveSameVolume(src *Engine, obj gameres.Object, stamp BlobStamp) (bool, error) {

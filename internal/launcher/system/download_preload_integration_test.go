@@ -1185,3 +1185,230 @@ func TestSystemOrdinaryUpdateAdoptsBlobsFromNaturallyExpiredPreload(t *testing.T
 		t.Fatalf("naturally expired preload blob was re-downloaded: shared=%d extra=%d", sharedGets, extraGets)
 	}
 }
+
+// When a paused ordinary update task for formal 1.5.3 coexists with an unexpired
+// PreloadPaused record for overtaken preload 1.5.0 (1.5.0 <= 1.5.3), resuming the
+// ordinary update must adopt all verified blobs from preload/PC_150/1.5.0, remove
+// any redundant preallocated cache/tmp partial for them, and avoid re-downloading.
+func TestSystemResumedOrdinaryUpdateAdoptsBlobsFromPausedOvertakenPreload(t *testing.T) {
+	ctx := context.Background()
+	sharedBytes := bytes.Repeat([]byte("overtaken-paused-preload-"), 1024)
+	extraBytes := []byte("formal-153-extra-delta")
+	sharedObj := adapterObject(sharedBytes)
+	extraObj := adapterObject(extraBytes)
+
+	preManifest := []byte(fmt.Sprintf(`<ResList version="1.5.0" tag="baseTag"><Res filename="HT/Content/Paks/a.pak" md5="%s" filesize="%d"/></ResList>`,
+		sharedObj.MD5, sharedObj.Size))
+	formalManifest := []byte(fmt.Sprintf(`<ResList version="1.5.3" tag="baseTag"><Res filename="HT/Content/Paks/a.pak" md5="%s" filesize="%d"/><Res filename="HT/Content/Paks/b.pak" md5="%s" filesize="%d"/></ResList>`,
+		sharedObj.MD5, sharedObj.Size, extraObj.MD5, extraObj.Size))
+	preHash := fmt.Sprintf("%x", md5.Sum(preManifest))
+	formalHash := fmt.Sprintf("%x", md5.Sum(formalManifest))
+	preZip := preloadSyntheticArchive(t, preManifest)
+	formalZip := preloadSyntheticArchive(t, formalManifest)
+	preCfg := []byte(fmt.Sprintf(`<config><ResVersion>1.5.0</ResVersion><Extra><listHash>%s</listHash></Extra></config>`, preHash))
+	formalCfg := []byte(fmt.Sprintf(`<config><ResVersion>1.5.3</ResVersion><Extra><listHash>%s</listHash></Extra></config>`, formalHash))
+
+	released := false
+	sharedGets, extraGets := 0, 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/clientRes/PC_150/Version/Windows/config.xml":
+			if released {
+				_, _ = w.Write(formalCfg)
+			} else {
+				fmt.Fprintf(w, `<config><ResVersion>1.4.18</ResVersion><PreReleaseStatus>start</PreReleaseStatus><PreReleaseBranch>PC_150</PreReleaseBranch><PreReleaseVersion>1.5.0</PreReleaseVersion><Extra><listHash>%s</listHash></Extra></config>`, preHash)
+			}
+		case "/clientRes/PC_150/Version/Windows/version/1.5.0/config.xml":
+			_, _ = w.Write(preCfg)
+		case "/clientRes/PC_150/Version/Windows/version/1.5.0/ResList.bin.zip":
+			_, _ = w.Write(preZip)
+		case "/clientRes/PC_150/Version/Windows/version/1.5.3/ResList.bin.zip":
+			_, _ = w.Write(formalZip)
+		case fmt.Sprintf("/clientRes/PC_150/Res/%c/%s", sharedObj.MD5[0], sharedObj):
+			if r.Method == http.MethodGet {
+				sharedGets++
+			}
+			http.ServeContent(w, r, "shared", time.Time{}, bytes.NewReader(sharedBytes))
+		case fmt.Sprintf("/clientRes/PC_150/Res/%c/%s", extraObj.MD5[0], extraObj):
+			if r.Method == http.MethodGet {
+				extraGets++
+			}
+			http.ServeContent(w, r, "extra", time.Time{}, bytes.NewReader(extraBytes))
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	db := dbtest.Open(t)
+	stateRoot := t.TempDir()
+	newBackend := func() *GameDownloadBackend {
+		b := NewGameDownloadBackend(db, stateRoot, nil, srv.Client(), "test")
+		b.roots = []string{srv.URL + "/clientRes"}
+		b.free = func(string) (int64, error) { return 8 << 30, nil }
+		b.processes = func(context.Context) (downloadProcesses, error) { return downloadProcesses{}, nil }
+		return b
+	}
+
+	b := newBackend()
+	root, _ := preloadSystemVersionedBase(t, b, "PC_150", "1.4.18", []byte("old-1418"))
+	key, err := gameinstall.InstallKey(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Stage preload 1.5.0, then leave its DB record as unexpired PreloadPaused.
+	preReq := launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectDownloadPlan}}
+	if ev := b.HandleDownload(ctx, preReq, nil); ev.Kind != state.DownloadPlanned {
+		t.Fatalf("preload plan = %+v", ev)
+	}
+	preReq.Effect.Kind = state.EffectPreloadRun
+	if ev := b.HandleDownload(ctx, preReq, nil); ev.Kind != state.PreloadStaged {
+		t.Fatalf("preload stage = %+v", ev)
+	}
+	store, err := b.preloadStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := store.Load(ctx, "PC_150", "1.5.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.State = gameinstall.PreloadPaused
+	if err := store.Save(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Seed a coexisting paused ordinary TaskUpdateFiles for formal 1.5.3 plus a
+	// stale partial temp dir in main .oddward/cache/tmp/obj-<sharedObj>.
+	released = true
+	tasks, err := gamedl.NewStore(db, b.taskRoot(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pausedTask := gamedl.Task{
+		ID: "paused-formal-153", InstallKey: key, Purpose: "game-resources",
+		Branch: "PC_150", TargetVersion: "1.5.3", ListHash: formalHash,
+		Kind: gamedl.TaskUpdateFiles, State: gamedl.StatePaused,
+	}
+	if err := tasks.Save(ctx, pausedTask); err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stalePartialDir := filepath.Join(downloadWork(root), "cache", "tmp", "obj-"+sharedObj.String())
+	if err := os.MkdirAll(stalePartialDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stalePartialDir, "part"), make([]byte, len(sharedBytes)), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Restart: startup scan restores the paused ordinary update task for 1.5.3.
+	restarted := newBackend()
+	scan := launcher.DownloadRequest{Root: root, Kind: state.DownloadNone, Effect: state.Effect{Kind: state.EffectRecoverScan, Token: 1}}
+	restored := restarted.HandleDownload(ctx, scan, nil)
+	if restored.Kind != state.DownloadRestored || restored.Index != uint8(state.DownloadUpdate) || restored.Message != "1.5.3" {
+		t.Fatalf("startup scan = %+v, want restored DownloadUpdate 1.5.3", restored)
+	}
+
+	// 4. Resuming the ordinary update must adopt shared a.pak from paused preload 1.5.0,
+	// drop the redundant cache/tmp partial, download only extra b.pak, and commit 1.5.3.
+	runReq := launcher.DownloadRequest{Root: root, Kind: state.DownloadUpdate, Effect: state.Effect{Kind: state.EffectDownloadRun}}
+	if ev := restarted.HandleDownload(ctx, runReq, nil); ev.Kind != state.DownloadVerified {
+		t.Fatalf("resumed ordinary update run = %+v", ev)
+	}
+	if _, err := os.Stat(stalePartialDir); !os.IsNotExist(err) {
+		t.Fatalf("redundant partial temp dir survived adoption: err=%v", err)
+	}
+	commitReq := launcher.DownloadRequest{Root: root, Kind: state.DownloadUpdate, Effect: state.Effect{Kind: state.EffectDownloadCommit}}
+	if ev := restarted.HandleDownload(ctx, commitReq, nil); ev.Kind != state.DownloadCommitted || ev.Message != "1.5.3" {
+		t.Fatalf("resumed ordinary update commit = %+v", ev)
+	}
+	if sharedGets != 1 || extraGets != 1 {
+		t.Fatalf("paused overtaken preload blob was re-downloaded: shared=%d extra=%d", sharedGets, extraGets)
+	}
+	afterRec, err := store.Load(ctx, "PC_150", "1.5.0")
+	if err != nil || afterRec.State != gameinstall.PreloadStale {
+		t.Fatalf("overtaken preload record should be marked stale after adoption: %+v %v", afterRec, err)
+	}
+}
+
+// An ordinary intermediate hotfix update (1.5.1) must NOT steal blobs from a
+// newer active preload (1.6.0 > 1.5.1), keeping the future preload intact.
+func TestSystemIntermediateHotfixProtectsNewerActivePreload(t *testing.T) {
+	ctx := context.Background()
+	sharedBytes := bytes.Repeat([]byte("future-preload-protected-"), 1024)
+	sharedObj := adapterObject(sharedBytes)
+
+	preManifest := []byte(fmt.Sprintf(`<ResList version="1.6.0" tag="baseTag"><Res filename="HT/Content/Paks/a.pak" md5="%s" filesize="%d"/></ResList>`,
+		sharedObj.MD5, sharedObj.Size))
+	hotfixManifest := []byte(fmt.Sprintf(`<ResList version="1.5.1" tag="baseTag"><Res filename="HT/Content/Paks/a.pak" md5="%s" filesize="%d"/></ResList>`,
+		sharedObj.MD5, sharedObj.Size))
+	preHash := fmt.Sprintf("%x", md5.Sum(preManifest))
+	hotfixHash := fmt.Sprintf("%x", md5.Sum(hotfixManifest))
+	preZip := preloadSyntheticArchive(t, preManifest)
+	hotfixZip := preloadSyntheticArchive(t, hotfixManifest)
+	preCfg := []byte(fmt.Sprintf(`<config><ResVersion>1.6.0</ResVersion><Extra><listHash>%s</listHash></Extra></config>`, preHash))
+	hotfixCfg := []byte(fmt.Sprintf(`<config><ResVersion>1.5.1</ResVersion><Extra><listHash>%s</listHash></Extra></config>`, hotfixHash))
+
+	hotfixOut := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/clientRes/PC_150/Version/Windows/config.xml":
+			if hotfixOut {
+				_, _ = w.Write(hotfixCfg)
+			} else {
+				fmt.Fprintf(w, `<config><ResVersion>1.5.0</ResVersion><PreReleaseStatus>start</PreReleaseStatus><PreReleaseBranch>PC_150</PreReleaseBranch><PreReleaseVersion>1.6.0</PreReleaseVersion><Extra><listHash>%s</listHash></Extra></config>`, preHash)
+			}
+		case "/clientRes/PC_150/Version/Windows/version/1.6.0/config.xml":
+			_, _ = w.Write(preCfg)
+		case "/clientRes/PC_150/Version/Windows/version/1.6.0/ResList.bin.zip":
+			_, _ = w.Write(preZip)
+		case "/clientRes/PC_150/Version/Windows/version/1.5.1/ResList.bin.zip":
+			_, _ = w.Write(hotfixZip)
+		case fmt.Sprintf("/clientRes/PC_150/Res/%c/%s", sharedObj.MD5[0], sharedObj):
+			http.ServeContent(w, r, "shared", time.Time{}, bytes.NewReader(sharedBytes))
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	b := NewGameDownloadBackend(dbtest.Open(t), t.TempDir(), nil, srv.Client(), "test")
+	b.roots = []string{srv.URL + "/clientRes"}
+	b.free = func(string) (int64, error) { return 8 << 30, nil }
+	b.processes = func(context.Context) (downloadProcesses, error) { return downloadProcesses{}, nil }
+	root, _ := preloadSystemVersionedBase(t, b, "PC_150", "1.5.0", []byte("old-150"))
+
+	preReq := launcher.DownloadRequest{Root: root, Kind: state.DownloadPreload, Effect: state.Effect{Kind: state.EffectDownloadPlan}}
+	if ev := b.HandleDownload(ctx, preReq, nil); ev.Kind != state.DownloadPlanned {
+		t.Fatalf("preload plan = %+v", ev)
+	}
+	preWork := b.getPlan(root).workRoot
+	preReq.Effect.Kind = state.EffectPreloadRun
+	if ev := b.HandleDownload(ctx, preReq, nil); ev.Kind != state.PreloadStaged {
+		t.Fatalf("preload stage = %+v", ev)
+	}
+
+	hotfixOut = true
+	updReq := launcher.DownloadRequest{Root: root, Kind: state.DownloadUpdate, Effect: state.Effect{Kind: state.EffectDownloadPlan}}
+	if ev := b.HandleDownload(ctx, updReq, nil); ev.Kind != state.DownloadPlanned {
+		t.Fatalf("hotfix plan = %+v", ev)
+	}
+	// The future 1.6.0 preload blob and record must stay untouched.
+	preBlob := filepath.Join(preWork, "cache", "blobs", sharedObj.String())
+	if _, err := os.Stat(preBlob); err != nil {
+		t.Fatalf("intermediate hotfix moved blob out of newer 1.6.0 preload: %v", err)
+	}
+	store, err := b.preloadStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := store.Load(ctx, "PC_150", "1.6.0"); err != nil || rec.State != gameinstall.PreloadWaitingRelease {
+		t.Fatalf("newer 1.6.0 preload record altered during 1.5.1 hotfix: %+v %v", rec, err)
+	}
+}
