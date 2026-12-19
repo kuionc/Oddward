@@ -149,6 +149,7 @@ func main() {
 	// records of an older build has to finish before the interface can read or
 	// write any of them.
 	downloads := system.NewGameDownloadBackend(db, dataRoot, store, &http.Client{Transport: network}, buildinfo.Version)
+	voicePacks := system.NewVoicePackBackend(db, dataRoot, store, &http.Client{Transport: network}, buildinfo.Version)
 	brandingStore, err := brandingcache.Open(db, filepath.Join(dataRoot, "branding"))
 	if err != nil {
 		log.Printf("branding cache unavailable: %v", err)
@@ -182,6 +183,7 @@ func main() {
 		}
 		s.OpenGalleryVideo = video.Open
 		s.GameDownloads = downloads
+		s.VoicePackBackend = voicePacks
 		prefs := saved.Downloads
 		if prefs == (launchsettings.Downloads{}) {
 			prefs = launchsettings.DefaultDownloads()

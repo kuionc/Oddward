@@ -38,6 +38,8 @@ var (
 	homeTransferCancelPress = style.RGBA(255, 107, 107, .32)
 	homeTransferCancelText  = style.Hex("#FF9494")
 	homeTransferNoteFill    = style.RGBA(255, 200, 87, .12)
+	voicePackCardFill       = style.RGBA(255, 255, 255, .04)
+	voicePackCardBorder     = style.RGBA(255, 255, 255, .09)
 )
 
 const (
@@ -128,6 +130,20 @@ const (
 	gameSettingsTabMark        float32 = 3
 	gameSettingsPaneGap        float32 = 18
 	gameSettingsHeadingSize    float32 = 16
+	voicePackCardPadY          float32 = 16
+	voicePackCardPadX          float32 = 18
+	voicePackCardRadius        float32 = 16
+	voicePackCardGap           float32 = 12
+	voicePackRowInnerGap       float32 = 8
+	voicePackActionGap         float32 = 8
+	voicePackButtonHeight      float32 = 30
+	voicePackButtonRadius      float32 = 15
+	voicePackButtonPadX        float32 = 13
+	voicePackBadgeHeight       float32 = 20
+	voicePackBadgePadX         float32 = 8
+	voicePackBadgeFontSize     float32 = 11
+	voicePackFootSize          float32 = 11
+	voicePackProgressHeight    float32 = 4
 	launcherSettingsTop        float32 = 74
 	launcherSettingsInset      float32 = 32
 	launcherSettingsTitleSize  float32 = 26
