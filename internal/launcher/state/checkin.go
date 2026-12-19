@@ -86,6 +86,37 @@ type CheckInArea struct {
 	Progress, Total int
 }
 
+// CheckInCurtainProperty is one displayed stat on a piece of 空幕 equipment,
+// with the workshop weight used to score it.
+type CheckInCurtainProperty struct {
+	ID, Name, Value string
+	Weight          float64
+	Highlight       bool
+}
+
+// CheckInCurtainItem 保存卡带或驱动块的评分和词条。
+type CheckInCurtainItem struct {
+	ID, Name                   string
+	Level, Area                int
+	Score, Max                 float64
+	Grade                      string
+	Core                       bool
+	MainProperties, Properties []CheckInCurtainProperty
+}
+
+// CheckInCharacterProperty is one stat line on a character's combat panel or
+// equipped arc, copied directly from the Tajiduo characters response.
+type CheckInCharacterProperty struct {
+	ID, Name, Value string
+}
+
+// CheckInCharacterFork is the arc (弧盘) equipped by a character.
+type CheckInCharacterFork struct {
+	ID, Name, Quality string
+	Level, MixLevel   int
+	Properties        []CheckInCharacterProperty
+}
+
 // CheckInCharacter is the summary the role-home endpoint reports for one
 // owned character. The raw quality and element codes stay as the server sent
 // them; the page translates them for display.
@@ -93,6 +124,20 @@ type CheckInCharacter struct {
 	ID, Name, ElementType, Quality string
 	Level, MixLevel, Likeability   int
 	Awaken                         int
+	// Properties and Fork are populated from /apihub/awapi/yh/characters when
+	// available. Both stay empty when the server omits them.
+	Properties []CheckInCharacterProperty
+	Fork       CheckInCharacterFork
+	// Curtain fields are filled from the characters endpoint and the public
+	// workshop weights. CurtainEquipped says the server returned at least one
+	// equipped core or drive piece; CurtainScored says the score was computed.
+	CurtainEquipped bool
+	CurtainScored   bool
+	CurtainScore    float64
+	CurtainGrade    string
+	CurtainCore     float64
+	CurtainPie      float64
+	CurtainItems    []CheckInCurtainItem
 }
 
 // CheckInCollection is one ownership summary (real estate or vehicles).
@@ -109,6 +154,9 @@ type CheckInDetails struct {
 	Characters []CheckInCharacter
 	RealEstate CheckInCollection
 	Vehicle    CheckInCollection
+	// CurtainReady reports whether both the characters endpoint and the
+	// workshop weight table were available for 空幕 scoring.
+	CurtainReady bool
 }
 
 // CheckInAvatar is the role's current in-game portrait, fetched from the
@@ -123,11 +171,17 @@ type CheckInAvatar struct {
 // CheckInRole is the role summary the status panel shows. Values come from
 // the server; a zero cap means the server did not report that figure.
 type CheckInRole struct {
-	RoleID, Name, Server          string
-	Level, WorldLevel             int
-	Stamina, StaminaMax           int
-	CityStamina, CityStaminaMax   int
-	DayValue, WeekRemain          int
+	RoleID, Name, Server        string
+	Level, WorldLevel           int
+	Stamina, StaminaMax         int
+	CityStamina, CityStaminaMax int
+	// CityStaminaAssumed is true when the weekly-reset lazy field was shown
+	// at its cap because the server had not backfilled it yet.
+	CityStaminaAssumed   bool
+	DayValue, WeekRemain int
+	// WeekRemainMissing is true when the save-backed weekcopiesremainCnt
+	// field was absent from the response; WeekRemain is then not a real zero.
+	WeekRemainMissing             bool
 	LoginDays, CharCount          int
 	Achievement, AchievementTotal int
 	FetchedAt                     time.Time

@@ -402,7 +402,10 @@ func TestRenderMockStateFrames(t *testing.T) {
 		{"24g-gamedata-ready", func(s *Shell, _ *ui.Tester) {
 			s.Dispatch(state.Event{Kind: state.Navigate, Page: state.GameData})
 			c := previewCheckIn()
+			c.Role.CityStamina, c.Role.CityStaminaAssumed = c.Role.CityStaminaMax, true
+			c.Role.WeekRemain, c.Role.WeekRemainMissing = 0, true
 			c.Role.Details = &state.CheckInDetails{
+				CurtainReady: true,
 				Areas: []state.CheckInArea{
 					{ID: "area-1", Name: "新港", Progress: 24, Total: 30},
 					{ID: "area-2", Name: "米格尔区", Progress: 18, Total: 25},
@@ -410,8 +413,8 @@ func TestRenderMockStateFrames(t *testing.T) {
 					{ID: "area-4", Name: "旧城商业街", Progress: 20, Total: 20},
 				},
 				Characters: []state.CheckInCharacter{
-					{ID: "1001", Name: "零", ElementType: "CHARACTER_ELEMENT_TYPE_COSMOS", Quality: "ITEM_QUALITY_ORANGE", Level: 60, MixLevel: 3, Likeability: 10, Awaken: 2},
-					{ID: "1002", Name: "薄荷", ElementType: "CHARACTER_ELEMENT_TYPE_NATURE", Quality: "ITEM_QUALITY_ORANGE", Level: 60, MixLevel: 2, Likeability: 8, Awaken: 1},
+					{ID: "1001", Name: "零", ElementType: "CHARACTER_ELEMENT_TYPE_COSMOS", Quality: "ITEM_QUALITY_ORANGE", Level: 60, MixLevel: 3, Likeability: 10, Awaken: 2, CurtainEquipped: true, CurtainScored: true, CurtainScore: 253.7, CurtainGrade: "SS"},
+					{ID: "1002", Name: "薄荷", ElementType: "CHARACTER_ELEMENT_TYPE_NATURE", Quality: "ITEM_QUALITY_ORANGE", Level: 60, MixLevel: 2, Likeability: 8, Awaken: 1, CurtainEquipped: true},
 					{ID: "1003", Name: "早雾", ElementType: "CHARACTER_ELEMENT_TYPE_PSYCHE", Quality: "ITEM_QUALITY_ORANGE", Level: 50, MixLevel: 1, Likeability: 7, Awaken: 1},
 					{ID: "1004", Name: "娜娜莉", ElementType: "CHARACTER_ELEMENT_TYPE_INCANTATION", Quality: "ITEM_QUALITY_ORANGE", Level: 50, MixLevel: 4, Likeability: 9, Awaken: 3},
 					{ID: "1005", Name: "阿德勒", ElementType: "CHARACTER_ELEMENT_TYPE_CHAOS", Quality: "ITEM_QUALITY_PURPLE", Level: 40, MixLevel: 2, Likeability: 6, Awaken: 4},

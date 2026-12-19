@@ -83,7 +83,7 @@ func (s *Shell) gameDataPage(data gameDataPageData) {
 						}
 					})
 				}
-				ui.Text("数值来自塔吉多；未提供的字段显示为空，不做推算。").
+				ui.Text("角色数据来自塔吉多。空幕评分按异环工坊公开权重计算，满分 350。").
 					Style(style.FontSize(checkinTextCaption), style.TextColor(muted), style.Padding(0, 4), style.LineHeight(1.5))
 			})
 		})
@@ -249,6 +249,9 @@ func (s *Shell) gameDataRoleCard(data gameDataPageData, toneText style.Color) {
 
 		accentHairline(toneText)
 		s.roleResourceGrid(role, toneText)
+		for _, note := range roleDataNotes(role) {
+			ui.Text(note).Style(style.FontSize(checkinTextCaption), style.TextColor(muted), style.LineHeight(1.5))
+		}
 	})
 }
 
@@ -374,6 +377,9 @@ func (s *Shell) gameDataCharacterEntry(ch state.CheckInCharacter, idx int, toneT
 			}
 			if len(parts) > 0 {
 				ui.Text(strings.Join(parts, " · ")).Style(style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true))
+			}
+			if score := ch.CurtainScoreText(); score != "" {
+				ui.Text(score).Style(style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true))
 			}
 		})
 	})

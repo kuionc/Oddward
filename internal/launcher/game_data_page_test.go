@@ -161,3 +161,36 @@ func TestGameDataCharacterRosterDrainsTailQueueWithPartialMissing(t *testing.T) 
 		}
 	}
 }
+
+func TestGameDataPageShowsCurtainScoresAndCorrectionNotes(t *testing.T) {
+	m := gameDataFixtureModel()
+	m.CheckIn.Role.CityStaminaAssumed = true
+	m.CheckIn.Role.WeekRemainMissing = true
+	m.CheckIn.Role.Details.CurtainReady = true
+	m.CheckIn.Role.Details.Characters = []state.CheckInCharacter{
+		{
+			ID: "1019", Name: "评分角色", ElementType: "CHARACTER_ELEMENT_TYPE_PSYCHE",
+			Quality: "ITEM_QUALITY_ORANGE", Level: 80,
+			CurtainEquipped: true, CurtainScored: true,
+			CurtainScore: 278.5, CurtainGrade: "SSS", CurtainCore: 124.4, CurtainPie: 154.1,
+		},
+		{ID: "1020", Name: "未评分角色", Quality: "ITEM_QUALITY_PURPLE", CurtainEquipped: true},
+		{ID: "1021", Name: "未装备角色", Quality: "ITEM_QUALITY_BLUE"},
+	}
+	s := NewShell(m)
+	defer s.Dispose()
+	tt := ui.NewTester(s.View, 1280, 720)
+	if err := tt.Click("游戏数据"); err != nil || s.Model.Page != state.GameData {
+		t.Fatalf("game data page unreachable: %v page=%v", err, s.Model.Page)
+	}
+	tt.Frame()
+	for _, want := range []string{
+		"空幕 278.5 · SSS", "空幕 未评分",
+		"异环工坊",
+		"都市活力为周重置字段", "周本剩余来自游戏存档",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("game data page missing %q", want)
+		}
+	}
+}
