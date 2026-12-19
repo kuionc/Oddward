@@ -250,9 +250,12 @@ type Shell struct {
 	brandingStarted bool
 	brandingRetryAt time.Time
 	// GameDownloads performs native work through the injected system boundary.
-	GameDownloads           GameDownloads
-	download                downloadWork
-	DownloadForm            DownloadForm
+	GameDownloads GameDownloads
+	download      downloadWork
+	DownloadForm  DownloadForm
+	// VoicePackBackend manages voice pack reconciliation, downloads, and safe AudioCulture switching.
+	VoicePackBackend        VoicePackBackend
+	voicepack               voicePackWork
 	UpdateBackend           UpdateBackend
 	UpdateNotesBackend      UpdateNotesBackend
 	PostUpdatePromptFrom    string
@@ -362,7 +365,7 @@ func (s *Shell) Dispatch(e state.Event) {
 
 func (s *Shell) apply(fx []state.Effect) {
 	for _, f := range fx {
-		if s.applyDownloadEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) || s.applyStorageEffect(f) || s.applyPlayTimeEffect(f) {
+		if s.applyDownloadEffect(f) || s.applyVoicePackEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) || s.applyStorageEffect(f) || s.applyPlayTimeEffect(f) {
 			continue
 		}
 		switch f.Kind {
@@ -410,6 +413,7 @@ func (s *Shell) Dispose() {
 		s.CloseTajiduo()
 	}
 	s.disposeGallery()
+	s.cancelVoicePackWorker()
 	s.updateNotesMedia.dispose()
 	s.cancelManagedWork()
 	s.pending = nil
@@ -800,6 +804,7 @@ func (s *Shell) tick(c *ui.Context) {
 	s.syncBannerMedia()
 	s.syncManaged()
 	s.syncDownloads()
+	s.syncVoicePack()
 	s.syncDownloadProcesses(c)
 	s.syncDownloadOffers(c)
 	s.syncUpdate()

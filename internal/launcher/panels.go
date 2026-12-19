@@ -375,8 +375,9 @@ func (s *Shell) gameSettingsPanelMount() {
 			ui.ScrollView().Key("game-settings-content").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Scrollbars(true).Children(func() {
 				ui.Dynamic(func() {
 					_ = sig.overlayContent.Get()
-					ui.Column().Style(style.Width(style.Fill), style.Gap(14)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Padding(0, 12, 4, 0), style.Gap(14)).Children(func() {
 						s.gameBasicInformation()
+						s.voicePackCard()
 					})
 				})
 			})

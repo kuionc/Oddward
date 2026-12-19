@@ -390,7 +390,7 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 		s.playtimeOpen = false
 	}
 	if prev.Flow != next.Flow || prev.Progress != next.Progress || prev.Transfer != next.Transfer ||
-		prev.Download != next.Download || prev.Managed != next.Managed || prev.Login != next.Login ||
+		prev.Download != next.Download || prev.VoicePack != next.VoicePack || prev.Managed != next.Managed || prev.Login != next.Login ||
 		prev.HomeAccounts != next.HomeAccounts {
 		mask |= dirtyHomeDock | dirtyOverlay | dirtySettings
 	}

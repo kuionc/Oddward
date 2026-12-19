@@ -204,6 +204,8 @@ type Event struct {
 	Storage StoragePayload
 	// PlayTime carries scalar fields for playtime events without making Model uncomparable.
 	PlayTime PlayTimePayload
+	// VoicePack carries scalar and fixed-array fields for voice-pack events.
+	VoicePack VoicePackPayload
 	// UpdatePublished and UpdateNotesVersions carry release-note metadata.
 	UpdatePublished     string
 	UpdateNotesVersions int
@@ -264,6 +266,8 @@ type Effect struct {
 	StorageKind StorageCacheKind
 	// PlayTime carries parameters for playtime effects.
 	PlayTime PlayTimeEffectData
+	// VoicePack carries parameters for voice-pack effects.
+	VoicePack VoicePackEffectData
 	// UpdateNotes carries query parameters for FetchUpdateNotes.
 	UpdateNotes UpdateNotesEffect
 }
@@ -317,6 +321,7 @@ type Model struct {
 	Gallery             GalleryState
 	Storage             StorageState
 	PlayTime            PlayTimeState
+	VoicePack           VoicePackState
 	DemoPaused          bool
 	NewsTab             uint8
 	NewsIndex           uint8
@@ -379,8 +384,9 @@ func Initial() Model {
 		Flow: Checking, Media: MediaLoading, Motion: true,
 		CloseToTray: true, AccentFollow: true, CheckUpdates: true,
 		Token: 1, News: NewsPending,
-		Gallery: InitialGalleryState(),
-		Update:  UpdateState{ShowNotesAfterUpdate: true},
+		Gallery:   InitialGalleryState(),
+		VoicePack: InitialVoicePackState(),
+		Update:    UpdateState{ShowNotesAfterUpdate: true},
 	}
 }
 
@@ -447,6 +453,9 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 		return next, effects
 	}
 	if next, effects, handled := reducePlayTime(m, e); handled {
+		return next, effects
+	}
+	if next, effects, handled := reduceVoicePack(m, e); handled {
 		return next, effects
 	}
 	start := func(flow Flow, reset bool) (Model, []Effect) {
