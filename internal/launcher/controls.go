@@ -18,6 +18,50 @@ func (s *Shell) colorTransition() style.Attr {
 	return ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 140 * time.Millisecond}})
 }
 
+// 输入框沿用原来的编辑实例，聚焦只改变边框颜色。
+func (s *Shell) textField(value *ui.Signal[string]) *ui.TextInputElement {
+	sig := s.ensureSignals()
+	field := ui.TextInput(value)
+	field.Style(style.Dynamic(func() style.Attr {
+		_ = sig.stage.Get()
+		_ = sig.tone.Get()
+		return style.Of(style.Focused(style.BorderColor(s.toneText())), s.colorTransition())
+	}))
+	return field
+}
+
+func (s *Shell) buttonMotion() style.Attr {
+	if !s.stationTheme() || !s.motion() {
+		return s.colorTransition()
+	}
+	return style.Of(style.Pressed(style.Scale(actionPressScale)), ui.Animate(&ui.Transition{
+		Colors: true, Pose: true, Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: pageEaseOut},
+	}))
+}
+
+// 只移动图形，保持关闭、翻页等小按钮的点击范围不变。
+func (s *Shell) buttonGlyph(b ui.Element, icon string, size float32) {
+	b.Group().Children(func() {
+		if !s.motion() || !s.stationTheme() {
+			glyph(icon, size)
+			return
+		}
+		ui.Box().PassThrough(true).Style(
+			style.GroupHover(style.Scale(iconHoverScale)), style.GroupPressed(style.Scale(iconPressScale)),
+			ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: pageEaseOut}}),
+		).Children(func() { glyph(icon, size) })
+	})
+}
+
+func (s *Shell) knobMotion() style.Attr {
+	if !s.motion() {
+		return style.Attr{}
+	}
+	return style.Of(style.GroupPressed(style.Scale(knobPressScale)), ui.Animate(&ui.Transition{
+		Position: true, Pose: true, Colors: true, Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: pageEaseOut},
+	}))
+}
+
 // 按钮用实色区分操作层级，键盘焦点单独描边。
 func (s *Shell) quietButton(key, label string, disabled bool) ui.Element {
 	return s.quietIconButton(key, label, "", disabled)
@@ -51,9 +95,7 @@ func (s *Shell) actionButton(key, label, icon string, fill, fg style.Color, prim
 		style.Pressed(style.Background(fill.Mix(ink, .14))),
 		style.FocusVisible(style.BorderWidth(2), style.BorderColor(fg)),
 	)
-	if tr := s.colorTransition(); tr != (style.Attr{}) {
-		b.Style(tr)
-	}
+	b.Style(s.buttonMotion())
 	b.Children(func() {
 		text := func() { ui.Text(label).Style(style.FontSize(size), style.FontWeight(weight), style.SingleLine(true)) }
 		if icon == "" || !s.stationTheme() || ui.Current().Size().Get().Width < stationCompactWidth {
@@ -103,16 +145,13 @@ func (s *Shell) preferenceSwitchFor(key string, caption ui.Element, on, disabled
 			attrs = append(attrs, tr)
 		}
 	}
-	b := ui.SwitchBase(sig).Key(key).LabelledBy(caption).Style(attrs...).Disabled(disabled)
+	b := ui.SwitchBase(sig).Group().Key(key).LabelledBy(caption).Style(attrs...).Disabled(disabled)
 	b.Children(func() {
 		knobAttrs := []style.Attr{
 			style.Position(style.Absolute), style.Left(x), style.Top(3), style.Width(22), style.Height(22), style.Radius(11),
 			style.Background(knob),
 		}
-		if s.motion() {
-			knobAttrs = append(knobAttrs, ui.Animate(&ui.Transition{Position: true, Animation: ui.Animation{Duration: 150 * time.Millisecond}}))
-		}
-		ui.Box().Style(knobAttrs...)
+		ui.Box().PassThrough(true).Style(knobAttrs...).Style(s.knobMotion())
 	}).OnChange(func() { s.Dispatch(event(sig.Peek())) })
 	return b
 }

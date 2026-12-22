@@ -34,9 +34,13 @@ func cityPoint(x, y, dist float32, angle float64) (float32, float32) {
 	return x + dist*float32(math.Cos(angle)), y + dist*float32(math.Sin(angle))
 }
 
-func cityDisc(x, y, size float32, accent style.Color) {
+func cityDisc(x, y, size float32, accent style.Color) ui.Element {
+	return turningDisc(x, y, size, accent, coverTurn{})
+}
+
+func turningDisc(x, y, size float32, accent style.Color, turn coverTurn) ui.Element {
 	vinyl := style.Hex("#0A1013")
-	ui.Box().Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(size), style.Height(size)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+	return ui.Box().Style(style.Position(style.Absolute), style.Left(x), style.Top(y), style.Width(size), style.Height(size)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 		rad := r.W / 2
 		cx, cy := r.X+rad, r.Y+rad
 		cityCircle(p, cx, cy, rad, vinyl)
@@ -48,16 +52,22 @@ func cityDisc(x, y, size float32, accent style.Color) {
 			cityRing(p, cx, cy, rad*(.98-.016*float32(i)), .9, accent.Alpha(level))
 		}
 		// 黑胶上的两束反光，保持刻纹可见。
-		for _, angle := range []float64{-.83, 2.31} {
-			for j := -12; j <= 12; j++ {
-				a := angle + float64(j)*.035
-				x1, y1 := cityPoint(cx, cy, rad*.994, a)
-				x2, y2 := cityPoint(cx, cy, rad*.994, a+.035)
-				var ray ui.Path
-				ray.MoveTo(cx, cy).LineTo(x1, y1).LineTo(x2, y2).Close()
-				p.FillPath(&ray, accent.Alpha(.16*float32(1-math.Abs(float64(j))/13)))
+		rotation := ui.Rotation(float32(turn.rotation(p)*180/math.Pi)).Around(cx, cy)
+		// 反光的每一束都是同一片扇形。共用窄遮罩，旋转到各自的角度。
+		var ray ui.Path
+		x1, y1 := cityPoint(cx, cy, rad*.994, -.0175)
+		x2, y2 := cityPoint(cx, cy, rad*.994, .0175)
+		ray.MoveTo(cx, cy).LineTo(x1, y1).LineTo(x2, y2).Close()
+		p.Transform(rotation, func() {
+			for _, angle := range []float64{-.83, 2.31} {
+				for j := -12; j <= 12; j++ {
+					a := angle + (float64(j)+.5)*.035
+					p.Transform(ui.Rotation(float32(a*180/math.Pi)).Around(cx, cy), func() {
+						p.FillPath(&ray, accent.Alpha(.16*float32(1-math.Abs(float64(j))/13)))
+					})
+				}
 			}
-		}
+		})
 		cityRing(p, cx, cy, rad, 1.3, accent.Alpha(.45))
 		cityRing(p, cx, cy, rad*.94, 1, accent.Alpha(.27))
 		cityCircle(p, cx, cy, rad*.35, accent)
@@ -102,7 +112,7 @@ func (s *Shell) characterRecord(list []state.CheckInCharacter, lookup func(strin
 						if b.dir > 0 {
 							edge = style.Right(14)
 						}
-						iconButton(b.label, b.label, b.icon, 38, func() { s.Dispatch(state.Event{Kind: state.StationStep, StationIndex: b.dir}) }).Style(style.Position(style.Absolute), edge, style.Top((sz.Height-56)*.25-19), style.Background(bezel.Alpha(.8)), style.TextColor(paper)).Disabled(len(ids) < 2)
+						s.iconButton(b.label, b.label, b.icon, 38, func() { s.Dispatch(state.Event{Kind: state.StationStep, StationIndex: b.dir}) }).Style(style.Position(style.Absolute), edge, style.Top((sz.Height-56)*.25-19), style.Background(bezel.Alpha(.8)), style.TextColor(paper)).Disabled(len(ids) < 2)
 					}
 					ui.Row().Style(style.Position(style.Absolute), style.Bottom(14), style.Left(24), style.Right(22), style.Align(style.Center), style.Gap(12)).Children(func() {
 						ui.Text(ch.Name).Style(style.FontSize(min(46, left*.084)), style.FontWeight(800), style.Skew(-10, 0), style.SingleLine(true), style.MinWidth(0), style.Shrink(1)).Tooltip(ch.Name)
@@ -336,6 +346,7 @@ func (s *Shell) equipmentDisc(ch state.CheckInCharacter, active int, size float3
 				strokeSegment(p, x, y, u, v, 1, paper.Alpha(.42))
 			}
 		})
+		selectedAt := s.rx.sig.gearSelectedAt
 		canvas("tracks").PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 			x, y := r.X+center, r.Y+center
 			angle := -math.Pi / 2
@@ -344,11 +355,18 @@ func (s *Shell) equipmentDisc(ch state.CheckInCharacter, active int, size float3
 					continue
 				}
 				span := 2 * math.Pi * float64(it.Area) / 20
-				color := tone.Alpha(.45)
+				start, end := angle+.02, angle+span-.02
+				stationArc(p, x, y, center-4, 5, start, end, tone.Alpha(.45))
 				if i == active {
-					color = stationApricot
+					// 从选中的驱动块向两侧展开，保留整段刻度作为参照。
+					gap := 0.0
+					if elapsed := p.Now().Sub(selectedAt); elapsed < selectorDuration {
+						left := 1 - float64(elapsed)/float64(selectorDuration)
+						gap = (end - start) * .45 * left * left
+						p.RepaintNext()
+					}
+					stationArc(p, x, y, center-4, 5, start+gap, end-gap, stationApricot)
 				}
-				stationArc(p, x, y, center-4, 5, angle+.02, angle+span-.02, color)
 				angle += span
 			}
 		})
@@ -376,7 +394,7 @@ func (s *Shell) equipmentDisc(ch state.CheckInCharacter, active int, size float3
 			if i == active {
 				fill, fg, border = stationApricot.Mix(albumBase, .85), stationApricot, 2
 			}
-			ui.ButtonBase().Key(fmt.Sprintf("gear-%d", i)).Label(fmt.Sprintf(Localize("查看第 %d 件装备 %s"), i+1, Localize(it.Name))).
+			ui.ButtonBase().Style(s.buttonMotion()).Key(fmt.Sprintf("gear-%d", i)).Label(fmt.Sprintf(Localize("查看第 %d 件装备 %s"), i+1, Localize(it.Name))).
 				Style(style.Position(style.Absolute), style.Left(x-radius), style.Top(y-radius),
 					style.Width(radius*2), style.Height(radius*2), style.Radius(radius),
 					style.BorderColor(fg), style.BorderWidth(border), style.Align(style.Center), style.Justify(style.Center),

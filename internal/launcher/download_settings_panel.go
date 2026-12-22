@@ -76,7 +76,7 @@ func (s *Shell) downloadRateMount(sig *shellSignals, formErr *ui.Signal[string])
 				caption = ui.Text(Localize("限速（KiB/s，0 为不限）")).Style(style.FontSize(downloadCaptionSize), style.TextColor(muted))
 			})
 			ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
-				ui.TextInput(sig.downloadRate).Key("download-rate").LabelledBy(caption).
+				s.textField(sig.downloadRate).Key("download-rate").LabelledBy(caption).
 					Style(style.Width(116), style.Height(34), style.Padding(6, 12), style.Radius(10), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .12)), style.Background(style.RGBA(255, 255, 255, .05)), style.Font(monoFont), style.TextColor(paper), style.FontSize(13.5)).
 					Disabled(saving).
 					OnChange(func() {

@@ -221,7 +221,7 @@ func (s *Shell) homeStaminaHeader(role state.CheckInRole) {
 // same status event the check-in page uses; the backend still runs off-thread.
 func (s *Shell) homeStaminaRefresh() {
 	loading := s.Model.CheckIn.StatusPhase == state.CheckStatusLoading
-	b := iconButton("home-stamina-refresh", Localize("刷新体力"), "\uE72C", 28, func() {
+	b := s.iconButton("home-stamina-refresh", Localize("刷新体力"), "\uE72C", 28, func() {
 		s.Dispatch(state.Event{Kind: state.CheckInStatusRequested})
 	})
 	b.Disabled(loading)

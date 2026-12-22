@@ -38,7 +38,7 @@ func (s *Shell) installPathDialog() {
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Justify(style.Center), style.Align(style.Center),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(dialogScale), style.Scale(dialogExitScale))...)
 		ui.Row().Key("install-dialog-wrap").Style(wrapAttrs...).PassThrough(true).Modal().Children(func() {
 			ui.Column().Key("install-dialog").Role(ui.RoleDialog).Label(title).
 				Style(
@@ -50,7 +50,7 @@ func (s *Shell) installPathDialog() {
 				Children(func() {
 					ui.Row().Style(style.Height(installCloseSize), style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 						ui.Text(title).Style(style.FontSize(installDialogTitleSize), style.FontWeight(700), style.Grow(1))
-						iconButton("install-close", Localize("关闭安装路径"), "\uE8BB", installCloseSize, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+						s.iconButton("install-close", Localize("关闭安装路径"), "\uE8BB", installCloseSize, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 					})
 					ui.Row().Key("install-edition").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(downloadGap)).Children(func() {
 						ui.Text(Localize("画质包")).Style(style.FontSize(downloadBodySize), style.Grow(1))

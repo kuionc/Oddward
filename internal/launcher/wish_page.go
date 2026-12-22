@@ -819,7 +819,7 @@ func (s *Shell) wishConfirmation(confirmation wishPageConfirmation) {
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Justify(style.Center), style.Align(style.Center),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("wish-confirm-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, func() {
 			wishInvoke(confirmation.OnCancel)

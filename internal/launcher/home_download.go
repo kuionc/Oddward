@@ -4,6 +4,7 @@ package launcher
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -267,7 +268,9 @@ func (s *Shell) homeDockIcon(key, label, icon string, act func()) ui.Element {
 	if s.radioHome() {
 		b.Style(style.Width(stationLaunchHeight), style.Height(stationLaunchHeight), style.Radius(stationLaunchHeight/2), style.Background(albumBase), style.BorderWidth(1), style.BorderColor(hairline))
 	}
-	return b.Children(func() { glyph(icon, gameSettingsIconSize) }).OnClick(act)
+	b.Style(style.Hover(style.Background(albumBase.Mix(paper, .09))), s.colorTransition())
+	s.buttonGlyph(b, icon, gameSettingsIconSize)
+	return b.OnClick(act)
 }
 
 func (s *Shell) homeDockPrimary(p state.Presentation, d state.DownloadPresentation) {
@@ -294,7 +297,13 @@ func (s *Shell) homeDockPrimary(p state.Presentation, d state.DownloadPresentati
 			style.FocusVisible(style.Of(hoverShadow, style.BorderWidth(1.5), style.BorderColor(fg))),
 		)
 		if s.motion() {
-			attrs = append(attrs, ui.Animate(&ui.Transition{Shadow: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}}))
+			transition := &ui.Transition{Shadow: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}}
+			if s.radioHome() {
+				transition.Pose = true
+				transition.Animation = ui.Animation{Duration: 120 * time.Millisecond, Ease: pageEaseOut}
+				attrs = append(attrs, style.Pressed(style.Scale(launchPressScale)))
+			}
+			attrs = append(attrs, ui.Animate(transition))
 		}
 	} else {
 		attrs = append(attrs,
@@ -576,13 +585,22 @@ func (s *Shell) launchRecord(hovered *ui.Signal[bool], icon string, tone, fg sty
 		glyph(icon, 19)
 		if s.motion() {
 			ui.DynamicOn(hovered.Get, func(over bool) {
-				if over {
-					ui.OnFrame(func(frame ui.Frame) bool {
-						angle += min(.05, frame.Delta.Seconds()) * 2.7
-						disc.Repaint()
-						return true
-					})
+				// 两束反光相隔半圈，移出时缩短余下的滑行。
+				start := ui.Current().Now()
+				from := math.Mod(angle, math.Pi)
+				duration := launchTurnDuration
+				if !over {
+					if from == 0 {
+						return
+					}
+					duration = popupExitDuration
 				}
+				ui.OnFrame(func(frame ui.Frame) bool {
+					t := min(1, float64(frame.Now.Sub(start))/float64(duration))
+					angle = math.Pi - (math.Pi-from)*(1-t)*(1-t)*(1-t)
+					disc.Repaint()
+					return t < 1
+				})
 			})
 		}
 	})

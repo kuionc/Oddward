@@ -36,13 +36,13 @@ func (s *Shell) networkPanelMount() {
 			hairlineRule()
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(20)).Children(func() {
 				ui.Text(label).Style(style.Width(style.Percent(30)), style.FontSize(16), style.FontWeight(650))
-				ui.TextInput(value).Placeholder(placeholder).Key(key).Label(label).
+				s.textField(value).Placeholder(placeholder).Key(key).Label(label).
 					Style(style.Grow(1), style.MinWidth(0), style.Height(44), style.Padding(8, 14), style.Radius(10), style.BorderWidth(1), style.BorderColor(hairline), style.Background(bezel), style.Font(monoFont), style.TextColor(paper), style.FontSize(15)).
 					Disabled(disabled).OnChange(func() { *dst = value.Peek() })
 			})
 			return
 		}
-		ui.TextInput(value).
+		s.textField(value).
 			Placeholder(placeholder).
 			Key(key).Label(label).
 			Style(style.Width(style.Fill), style.Height(36), style.Padding(7, 12), style.Radius(10), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .11)), style.Background(style.RGBA(255, 255, 255, .045)), style.Font(monoFont), style.TextColor(paper), style.FontSize(13)).
@@ -184,7 +184,7 @@ func (s *Shell) networkPanelMount() {
 // the form is saved.
 func (s *Shell) formSwitch(key string, caption ui.Element, on *ui.Signal[bool], disabled func() bool, onChange func(bool)) {
 	sig := s.ensureSignals()
-	b := ui.SwitchBase(on).Key(key).LabelledBy(caption).
+	b := ui.SwitchBase(on).Group().Key(key).Style(s.colorTransition()).LabelledBy(caption).
 		Style(
 			style.Width(46), style.Height(28), style.Radius(14), style.BorderWidth(1),
 			style.Dynamic(func() style.Attr {
@@ -209,7 +209,7 @@ func (s *Shell) formSwitch(key string, caption ui.Element, on *ui.Signal[bool], 
 			}
 		})
 	b.Children(func() {
-		ui.Box().Style(
+		ui.Box().PassThrough(true).Style(s.knobMotion()).Style(
 			style.Position(style.Absolute), style.Top(3), style.Width(22), style.Height(22), style.Radius(11),
 
 			style.Dynamic(func() style.Attr {

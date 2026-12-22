@@ -655,6 +655,7 @@ func (s *Shell) galleryInfiniteCanvasMount(opaque bool) {
 			return false
 		}
 		st.velX, st.velY = 0, 0
+		oldX, oldY := st.camX, st.camY
 		st.camX += dx / st.zoom
 		st.camY += dy / st.zoom
 		minX, maxX, minY, maxY := quilt.cameraBounds(viewW, viewH, st.zoom)
@@ -664,9 +665,14 @@ func (s *Shell) galleryInfiniteCanvasMount(opaque bool) {
 		}
 		st.camX = clampFloat32(st.camX, minX-pad, maxX+pad)
 		st.camY = clampFloat32(st.camY, minY-pad, maxY+pad)
+		// 已在滚动边界时保留既有回弹，不重复启动或重置计时。
+		if st.camX == oldX && st.camY == oldY {
+			return true
+		}
 		s.markDirty(dirtyGalleryCanvas)
 		canvasEl.Repaint()
-		if s.motion() {
+		// 滚轮直接更新视角；越过边界时才需要后续的回弹帧。
+		if s.motion() && (st.camX < minX || st.camX > maxX || st.camY < minY || st.camY > maxY) {
 			startPhysics()
 		}
 		return true
@@ -815,15 +821,25 @@ func (s *Shell) galleryInfiniteCanvasMount(opaque bool) {
 			}
 		}
 	}).Children(func() {
-		ui.Dynamic(func() {
+		// 平移只改变屏幕坐标。按素材编号保留可见节点，缩放改变尺寸、
+		// 缩略图到达或相册内容更新时，重新绑定受影响的单元。
+		type visibleTile struct {
+			id         int64
+			index      int
+			revision   uint64
+			x, y, w, h float32
+			bitmap     *ui.Bitmap
+			tone       style.Color
+		}
+		visible := func() []visibleTile {
 			_ = sig.galleryCanvas.Get()
-			_ = sig.gallery.Get()
+			revision := sig.gallery.Get()
 			_ = sig.tone.Get()
 			sz := c.Size().Get()
 			viewW, viewH := max(sz.Width-railWidth, 480), max(sz.Height, 360)
 			assets := s.gallery.assets
 			if len(assets) == 0 {
-				return
+				return nil
 			}
 			st.ensureInit()
 			quilt := st.ensureQuilt(assets, s.gallery.rowsRev)
@@ -847,7 +863,7 @@ func (s *Shell) galleryInfiniteCanvasMount(opaque bool) {
 			// Max tile span is 3 atomic columns.
 			minCol := int(math.Floor(float64((prefMinX-quilt.originX)/galleryCanvasUnitW))) - 3
 			maxCol := int(math.Ceil(float64((prefMaxX - quilt.originX) / galleryCanvasUnitW)))
-			warningColor := s.wishWarningColor()
+			tiles := make([]visibleTile, 0, min(len(assets), 32))
 
 			for r := rowStart; r <= rowEnd; r++ {
 				bucket := quilt.rowBuckets[r]
@@ -882,9 +898,27 @@ func (s *Shell) galleryInfiniteCanvasMount(opaque bool) {
 						}
 						continue
 					}
-					s.galleryCanvasTile(qt.assetIdx, asset, sx, sy, sw, sh, thumbEdge, opaque, tone, warningColor, draggingSig)
+					tiles = append(tiles, visibleTile{
+						id: asset.ID, index: qt.assetIdx, revision: revision,
+						x: wr.X, y: wr.Y, w: sw, h: sh, tone: tone,
+						bitmap: s.galleryThumb(asset, thumbEdge),
+					})
 				}
 			}
+			return tiles
+		}
+		ui.For[visibleTile](visible, func(t visibleTile) int64 { return t.id }, func(t visibleTile) {
+			left := func() style.Length {
+				_ = sig.galleryCanvas.Get()
+				viewW := max(c.Size().Get().Width-railWidth, 480)
+				return style.Px(float32(math.Round(float64(viewW/2 + (t.x-st.camX)*st.zoom))))
+			}
+			top := func() style.Length {
+				_ = sig.galleryCanvas.Get()
+				viewH := max(c.Size().Get().Height, 360)
+				return style.Px(float32(math.Round(float64(viewH/2 + (t.y-st.camY)*st.zoom))))
+			}
+			s.galleryCanvasTile(t.index, s.gallery.assets[t.index], left, top, t.w, t.h, t.bitmap, opaque, t.tone, s.wishWarningColor(), draggingSig)
 		})
 	})
 }
@@ -892,8 +926,9 @@ func (s *Shell) galleryInfiniteCanvasMount(opaque bool) {
 func (s *Shell) galleryCanvasTile(
 	assetIdx int,
 	asset GalleryAsset,
-	sx, sy, sw, sh float32,
-	thumbEdge int,
+	left, top func() style.Length,
+	sw, sh float32,
+	bmp *ui.Bitmap,
 	opaque bool,
 	tone style.Color,
 	warningColor style.Color,
@@ -912,7 +947,6 @@ func (s *Shell) galleryCanvasTile(
 	if opaque {
 		bg = s.theme.Surface
 	}
-	bmp := s.galleryThumb(asset, thumbEdge)
 	assetID := asset.ID
 
 	hoveredSig := ui.NewSignal(false)
@@ -924,7 +958,7 @@ func (s *Shell) galleryCanvasTile(
 	tile := ui.Box().Key(meta.tileKey).
 		Style(
 			style.Position(style.Absolute),
-			style.Left(sx), style.Top(sy),
+			style.Left(left), style.Top(top),
 			style.Width(sw), style.Height(sh),
 			style.Overflow(style.Clip),
 			style.Background(bg),

@@ -323,7 +323,7 @@ func (s *Shell) playTimeHeaderRow() {
 			s.quietIconButton("playtime-close", Localize("返回主页"), "\uE80F", false).Label(Localize("关闭面板")).OnClick(func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 			return
 		}
-		iconButton("playtime-close", Localize("关闭面板"), "\uE8BB", 32, func() {
+		s.iconButton("playtime-close", Localize("关闭面板"), "\uE8BB", 32, func() {
 			s.Dispatch(state.Event{Kind: state.Dismiss})
 		})
 	})
@@ -356,7 +356,7 @@ func (s *Shell) playTimeNoticeBar() {
 				s.Dispatch(state.Event{Kind: state.PlayTimeUndo, Now: time.Now()})
 			})
 		}
-		iconButton("playtime-notice-close", Localize("关闭提示"), "\uE8BB", 22, func() {
+		s.iconButton("playtime-notice-close", Localize("关闭提示"), "\uE8BB", 22, func() {
 			s.Dispatch(state.Event{Kind: state.PlayTimeClearNotice})
 		})
 	})
@@ -727,12 +727,12 @@ func (s *Shell) playTimeActivityCardMount(sig *shellSignals) {
 
 				}
 				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
-					iconButton("playtime-period-prev", Localize("上一周期"), "\uE72B", 22, func() {
+					s.iconButton("playtime-period-prev", Localize("上一周期"), "\uE72B", 22, func() {
 						sig.playtimeHoverCal.Set("")
 						s.Dispatch(state.Event{Kind: state.PlayTimeStepPeriod, Now: s.now, PlayTime: state.PlayTimePayload{Step: -1}})
 					})
 					mono(periodLabel, 11.5).Style(style.FontWeight(600), style.TextColor(paper), style.Padding(0, 4), style.SingleLine(true))
-					iconButton("playtime-period-next", Localize("下一周期"), "\uE76C", 22, func() {
+					s.iconButton("playtime-period-next", Localize("下一周期"), "\uE76C", 22, func() {
 						sig.playtimeHoverCal.Set("")
 						s.Dispatch(state.Event{Kind: state.PlayTimeStepPeriod, Now: s.now, PlayTime: state.PlayTimePayload{Step: 1}})
 					})
@@ -1163,7 +1163,7 @@ func (s *Shell) playTimeSessionRow(sess PlayTimeSession, pt state.PlayTimeState,
 		mono(state.FormatPlayTimeFull(dur, Localize), 14.5).Style(style.FontWeight(700), style.TextColor(toneText), style.SingleLine(true))
 
 		delDisabled := pt.Busy || sess.Status == PlayTimeRunning
-		delBtn := iconButton(fmt.Sprintf("playtime-del-%d", sess.ID), fmt.Sprintf(Localize("删除 %s 的游玩记录"), startLocal.Format("2006-01-02 15:04")), "\uE74D", 30, func() {
+		delBtn := s.iconButton(fmt.Sprintf("playtime-del-%d", sess.ID), fmt.Sprintf(Localize("删除 %s 的游玩记录"), startLocal.Format("2006-01-02 15:04")), "\uE74D", 30, func() {
 			s.Dispatch(state.Event{Kind: state.PlayTimeRequestDelete, PlayTime: state.PlayTimePayload{SessionID: sess.ID}})
 		})
 		delBtn.Disabled(delDisabled).DimDisabled(true)

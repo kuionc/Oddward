@@ -28,7 +28,7 @@ func (s *Shell) wishAlbum(data wishPageData, top, height float32) {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(stationPoolTabGap)).Children(func() {
 				for i, p := range pools {
 					label := wishPoolName(p)
-					b := ui.ButtonBase().Key("album-"+string(p)).Label(label).Style(
+					b := ui.ButtonBase().Style(s.colorTransition()).Key("album-"+string(p)).Label(label).Style(
 						style.Height(stationPoolTabHeight), style.MinWidth(stationPoolTabWidth), style.Radius(stationPoolTabHeight/2),
 						style.Padding(0, 18), style.Gap(10), style.NoShrink(true),
 						style.Align(style.Center), style.Justify(style.Center), style.TextColor(muted),
@@ -36,9 +36,12 @@ func (s *Shell) wishAlbum(data wishPageData, top, height float32) {
 						style.Hover(style.Background(albumBase)),
 					)
 					if selected == i {
-						b.Current(ui.CurrentPage).Style(style.Background(tone.Mix(bezel, .86)), style.TextColor(tone))
+						b.Current(ui.CurrentPage).Style(style.TextColor(tone))
 					}
 					b.Children(func() {
+						if selected == i {
+							canvas("pool-selection").PassThrough(true).Style(style.Radius(stationPoolTabHeight/2), style.Background(tone.Mix(bezel, .86)), s.indicatorMotion(poolIndicator))
+						}
 						ui.Text(label).Style(style.FontSize(16), style.FontWeight(650), style.SingleLine(true))
 						mono(fmt.Sprint(data.Stats.Pools[p].SCount), 15).Style(style.FontWeight(600), style.TextColor(muted))
 					})
@@ -105,8 +108,8 @@ func (s *Shell) wishAlbum(data wishPageData, top, height float32) {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(6)).Children(func() {
 							ui.Text(Localize("出 S 记录")).Style(style.Grow(1), style.FontWeight(700), style.FontSize(18))
 							mono(fmt.Sprintf("%d – %d / %d", start+1, end, len(rows)), 13).Style(style.TextColor(muted))
-							iconButton("prev-draw", Localize("上一页记录"), "\uE72B", 32, func() { selectRow(start - 5) }).Disabled(start == 0)
-							iconButton("next-draw", Localize("下一页记录"), "\uE76C", 32, func() { selectRow(end) }).Disabled(end >= len(rows))
+							s.iconButton("prev-draw", Localize("上一页记录"), "\uE72B", 32, func() { selectRow(start - 5) }).Disabled(start == 0)
+							s.iconButton("next-draw", Localize("下一页记录"), "\uE76C", 32, func() { selectRow(end) }).Disabled(end >= len(rows))
 						})
 						for i := start; i < end; i++ {
 							row := rows[i]
@@ -114,7 +117,7 @@ func (s *Shell) wishAlbum(data wishPageData, top, height float32) {
 							if current == i {
 								color, fill = tone, tone.Mix(bezel, .87)
 							}
-							b := ui.ButtonBase().Key(row.btnKey).Label(row.label).Tooltip(row.label).Style(style.Width(style.Fill), style.Height((body-76)/5), style.Align(style.Center), style.Padding(0, 14), style.Gap(12), style.Radius(12), style.Background(fill), style.TextColor(color), style.Hover(style.Background(hairline)), style.FocusVisible(style.BorderWidth(1), style.BorderColor(tone)))
+							b := ui.ButtonBase().Style(s.colorTransition()).Key(row.btnKey).Label(row.label).Tooltip(row.label).Style(style.Width(style.Fill), style.Height((body-76)/5), style.Align(style.Center), style.Padding(0, 14), style.Gap(12), style.Radius(12), style.Background(fill), style.TextColor(color), style.Hover(style.Background(hairline)), style.FocusVisible(style.BorderWidth(1), style.BorderColor(tone)))
 							b.OnClick(func() { selectRow(i) }).Children(func() {
 								var img *ui.Bitmap
 								if data.Image != nil {
@@ -179,7 +182,10 @@ func (s *Shell) albumTrend(data wishPageData, rows []wishPreparedRow, active int
 		height := r.H - 54
 		for j := 0; j <= 3; j++ {
 			y := bottom - height*float32(j)/3
-			strokeSegment(p, r.X, y, r.X+r.W, y, 1, hairline)
+			// 分段绘制长网格线，保留分数坐标的抗锯齿。
+			mid := r.X + r.W/2
+			strokeSegment(p, r.X, y, mid, y, 1, hairline)
+			strokeSegment(p, mid, y, r.X+r.W, y, 1, hairline)
 		}
 		var x0, y0 float32
 		for i := end - 1; i >= start; i-- {

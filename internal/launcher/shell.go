@@ -337,6 +337,7 @@ func (s *Shell) Dispatch(e state.Event) {
 	previous := s.Model
 	var fx []state.Effect
 	s.Model, fx = state.Reduce(s.Model, e)
+	s.trackStationMotion(&e, &previous)
 	if e.Kind == state.StorageCleared && previous.Storage.Phase == state.StorageClearing && s.Model.Storage.Phase == state.StorageReady && (previous.Storage.ClearingKind == state.StorageCacheLogs || previous.Storage.ClearingKind == state.StorageCacheAll) {
 		if s.CloudLog != nil {
 			s.CloudLog.Clear()
@@ -992,7 +993,7 @@ func (s *Shell) View() {
 			if !s.motion() {
 				return style.Attr{}
 			}
-			return pageExitAttr(sig.pageDir.Get())
+			return s.pageExitAttr(sig.pageDir.Get())
 		}))
 		pageStage.Children(func() {
 			ui.DynamicOn(sig.page.Get, func(page state.Page) {
@@ -1015,12 +1016,7 @@ func (s *Shell) View() {
 							s.footer()
 						})
 					case state.GameData:
-						ui.Dynamic(func() {
-							_ = sig.gameData.Get()
-							_ = sig.tone.Get()
-							s.gameDataPage(s.gameDataProjection())
-							s.footer()
-						})
+						s.gameDataPageMount()
 					case state.Gallery:
 						s.galleryPageMount()
 					case state.LauncherSettings:

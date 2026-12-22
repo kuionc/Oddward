@@ -269,10 +269,9 @@ func (s *Shell) galleryWallMount() {
 			})
 		})
 
-		// 底部工具栏。
+		// 缩放和重置会同时更新相册信号，单纯平移不影响工具栏。
 		ui.Dynamic(func() {
 			_ = sig.gallery.Get()
-			_ = sig.galleryCanvas.Get()
 			_ = sig.tone.Get()
 			sz := c.Size().Get()
 			surfaceW := max(sz.Width-railWidth, 480)
@@ -441,7 +440,7 @@ func (s *Shell) galleryToolbarMount(isCanvasWall func() bool) {
 					}),
 				).Children(func() {
 					ui.Box().Style(style.TextColor(muted)).Children(func() { glyph("\uE721", 12) })
-					inp := ui.TextInput(sig.gallerySearch).
+					inp := s.textField(sig.gallerySearch).
 						Placeholder(Localize("搜索文件、标签、相册…")).
 						OnSubmit(func() {
 							s.gallery.searchInput = sig.gallerySearch.Peek()
@@ -461,7 +460,7 @@ func (s *Shell) galleryToolbarMount(isCanvasWall func() bool) {
 					ui.Show(func() bool {
 						return sig.gallerySearch.Get() != ""
 					}, func() {
-						ui.ButtonBase().Key("gallery-search-clear").Label(Localize("清除搜索")).
+						ui.ButtonBase().Style(s.buttonMotion()).Key("gallery-search-clear").Label(Localize("清除搜索")).
 							Style(
 								style.Width(18), style.Height(18), style.Radius(9),
 								style.Justify(style.Center), style.TextColor(muted),
@@ -498,7 +497,7 @@ func (s *Shell) galleryToolbarMount(isCanvasWall func() bool) {
 							hoverAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .12)), style.TextColor(paper))
 							attrs = append(attrs, style.Hover(hoverAttr), style.FocusVisible(hoverAttr), style.Pressed(style.Background(style.RGBA(255, 255, 255, .18))))
 						}
-						b := ui.ButtonBase().Key(key).Label(accLabel).Tooltip(accLabel).Style(attrs...).Disabled(disabled).DimDisabled(false)
+						b := ui.ButtonBase().Style(s.buttonMotion()).Key(key).Label(accLabel).Tooltip(accLabel).Style(attrs...).Disabled(disabled).DimDisabled(false)
 						b.Children(func() {
 							if icon != "" {
 								glyph(icon, 12.5)
@@ -586,7 +585,7 @@ func (s *Shell) galleryScopeTabsPill(g state.GalleryState, toneText style.Color,
 						style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .08)), style.TextColor(paper)),
 					)
 				}
-				ui.ButtonBase().Key(tab.key).Label(tab.label).Role(ui.RoleTab).Checked(selected).
+				ui.ButtonBase().Style(s.buttonMotion()).Key(tab.key).Label(tab.label).Role(ui.RoleTab).Checked(selected).
 					Style(tabAttrs...).
 					Children(func() {
 						ui.Text(title).Style(style.FontSize(11.5), style.FontWeight(600), style.SingleLine(true))
@@ -611,7 +610,7 @@ func (s *Shell) galleryScopeBar(g state.GalleryState, toneText style.Color, canv
 
 		// 筛选项共用实色背景，避免亮色照片影响可读性。
 		filterPill := func(key, label, accLabel string) ui.Element {
-			b := ui.ButtonBase().Key(key).Label(accLabel).Style(
+			b := ui.ButtonBase().Style(s.buttonMotion()).Key(key).Label(accLabel).Style(
 				style.Height(26), style.Padding(0, 9), style.Radius(13),
 				style.Justify(style.Center), style.Align(style.Center),
 				style.TextColor(paper.Alpha(.88)),
@@ -715,7 +714,7 @@ func (s *Shell) galleryScopeBar(g state.GalleryState, toneText style.Color, canv
 
 		// Active removable filter chips.
 		chip := func(key, text string, onClear func()) {
-			ui.ButtonBase().Key(key).Label(Localize("清除筛选 ")+text).
+			ui.ButtonBase().Style(s.buttonMotion()).Key(key).Label(Localize("清除筛选 ")+text).
 				Style(style.Height(24), style.Padding(0, 8), style.Radius(12), style.Gap(4), style.Justify(style.Center), style.Background(toneText.Alpha(.18)), style.TextColor(paper)).
 				Children(func() {
 					ui.Text(text).Style(style.FontSize(11), style.FontWeight(600), style.SingleLine(true))
@@ -871,14 +870,14 @@ func (s *Shell) galleryFilmMount(opaque bool) {
 					}
 				}
 			}).Children(func() {
-				iconButton("film-prev", Localize("上一张底片"), "\uE76B", 32, func() { s.focusFilm(idx - 1) })
+				s.iconButton("film-prev", Localize("上一张底片"), "\uE76B", 32, func() { s.focusFilm(idx - 1) })
 				for i := first; i < first+count; i++ {
 					a := assets[i]
 					edge := muted.Alpha(.18)
 					if i == idx {
 						edge = tone
 					}
-					ui.ButtonBase().Key(fmt.Sprintf("film-%d", a.ID)).Label(fmt.Sprintf(Localize("底片 %d %s"), i+1, a.FileName)).Style(style.Width(104), style.Height(70), style.BorderWidth(2), style.BorderColor(edge), style.Radius(8), style.Overflow(style.Clip), style.Justify(style.Center), style.Align(style.Center), style.Hover(style.BorderColor(tone))).Children(func() {
+					ui.ButtonBase().Style(s.buttonMotion()).Key(fmt.Sprintf("film-%d", a.ID)).Label(fmt.Sprintf(Localize("底片 %d %s"), i+1, a.FileName)).Style(style.Width(104), style.Height(70), style.BorderWidth(2), style.BorderColor(edge), style.Radius(8), style.Overflow(style.Clip), style.Justify(style.Center), style.Align(style.Center), style.Hover(style.BorderColor(tone))).Children(func() {
 						if bmp := s.galleryThumb(a, galleryThumbEdge(s.gallery.dpiScale)); bmp != nil {
 							ui.Image(bmp).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true)
 						} else {
@@ -886,7 +885,7 @@ func (s *Shell) galleryFilmMount(opaque bool) {
 						}
 					}).OnClick(func() { s.focusFilm(i) })
 				}
-				iconButton("film-next", Localize("下一张底片"), "\uE76C", 32, func() { s.focusFilm(idx + 1) })
+				s.iconButton("film-next", Localize("下一张底片"), "\uE76C", 32, func() { s.focusFilm(idx + 1) })
 				mono(fmt.Sprintf("%d / %d", idx+1, len(assets)), 12).Style(style.TextColor(tone))
 			})
 		})
@@ -1157,7 +1156,7 @@ func (s *Shell) galleryTile(asset GalleryAsset, imgH float32, thumbEdge int, opa
 			iconColor = tone
 			btnBg = style.RGBA(12, 14, 20, .82)
 		}
-		ui.ButtonBase().Key(fmt.Sprintf("gallery-fav-%d", asset.ID)).
+		ui.ButtonBase().Style(s.buttonMotion()).Key(fmt.Sprintf("gallery-fav-%d", asset.ID)).
 			Label(favLabel).Tooltip(favLabel).
 			Style(
 				style.Position(style.Absolute), style.Right(8), style.Top(8),
@@ -1206,7 +1205,7 @@ func (s *Shell) galleryStatusBar(g state.GalleryState, tone style.Color, surface
 				ui.Text("·").Style(style.FontSize(12), style.TextColor(muted))
 				ui.Text(summary).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true)).Tooltip(summary)
 				if s.OpenFolder != nil && (g.EffectiveArchive != "" || len(s.gallery.sources) > 0) {
-					ui.ButtonBase().Key("gallery-open-folder").Label(Localize("打开文件夹")).Tooltip(Localize("打开归档目录")).
+					ui.ButtonBase().Style(s.buttonMotion()).Key("gallery-open-folder").Label(Localize("打开文件夹")).Tooltip(Localize("打开归档目录")).
 						Style(
 							style.Height(22), style.Padding(0, 6), style.Radius(11), style.Gap(4),
 							style.Justify(style.Center), style.TextColor(muted),
@@ -1236,7 +1235,7 @@ func (s *Shell) galleryStatusBar(g state.GalleryState, tone style.Color, surface
 				Children(func() {
 					ui.Text(Localize("左键拖拽 · Ctrl+滚轮缩放")).Style(style.FontSize(11), style.TextColor(muted), style.Padding(0, 8, 0, 6), style.SingleLine(true))
 					zoomBtn := func(key, label, text string, onClick func()) {
-						ui.ButtonBase().Key(key).Label(label).Tooltip(label).
+						ui.ButtonBase().Style(s.buttonMotion()).Key(key).Label(label).Tooltip(label).
 							Style(
 								style.Height(24), style.Padding(0, 7), style.Radius(12),
 								style.Justify(style.Center), style.TextColor(paper),
@@ -1250,7 +1249,7 @@ func (s *Shell) galleryStatusBar(g state.GalleryState, tone style.Color, surface
 						s.adjustGalleryCanvasZoom(quilt, surfaceW, surfaceH, 1/1.15, surfaceW/2, surfaceH/2)
 						s.markDirty(dirtyGalleryCanvas | dirtyGallery)
 					})
-					ui.ButtonBase().Key("gallery-canvas-reset").Label(Localize("重置画廊视角")).Tooltip(Localize("重置视角与缩放 (0)")).
+					ui.ButtonBase().Style(s.buttonMotion()).Key("gallery-canvas-reset").Label(Localize("重置画廊视角")).Tooltip(Localize("重置视角与缩放 (0)")).
 						Style(
 							style.Height(24), style.Padding(0, 8), style.Radius(12), style.Gap(5),
 							style.Justify(style.Center), style.TextColor(paper),

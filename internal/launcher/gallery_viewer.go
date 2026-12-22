@@ -297,7 +297,7 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 								s.markDirty(dirtyGalleryViewer)
 							})
 						}
-						iconButton("gallery-viewer-close", Localize("关闭查看器"), "\uE8BB", 32, func() {
+						s.iconButton("gallery-viewer-close", Localize("关闭查看器"), "\uE8BB", 32, func() {
 							s.closeGalleryVideo()
 							s.rescheduleTimers()
 							s.Dispatch(state.Event{Kind: state.GalleryCloseViewer})

@@ -3,6 +3,7 @@
 package launcher
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -75,7 +76,7 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 	shade := style.RGBA(5, 7, 14, .46)
 	if centered {
 		align, leftInset = style.Center, sheetInset
-		enterPose, exitPose = style.Scale(0.96), style.Scale(0.97)
+
 		shade = style.RGBA(5, 7, 14, .42)
 	}
 	ui.Overlay(func() {
@@ -94,8 +95,10 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 		}
 		if centered {
 			wrapAttrs = append(wrapAttrs, style.Align(style.Center))
+			wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
+		} else {
+			wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(enterPose, exitPose)...)
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(enterPose, exitPose)...)
 		wrap := ui.Row().Key("modal-panel-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, func() {
 			s.Dispatch(state.Event{Kind: state.Dismiss})
@@ -170,10 +173,10 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 								s.selectSettingsSection(state.SettingsNetwork)
 							})
 						})
-						iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 34, func() { s.Dispatch(state.Event{Kind: state.Dismiss, Overlay: ov}) })
+						s.iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 34, func() { s.Dispatch(state.Event{Kind: state.Dismiss, Overlay: ov}) })
 						return
 					}
-					iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 32, func() { s.Dispatch(state.Event{Kind: state.Dismiss, Overlay: ov}) })
+					s.iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 32, func() { s.Dispatch(state.Event{Kind: state.Dismiss, Overlay: ov}) })
 				})
 				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .10)))
 				switch ov {
@@ -373,7 +376,7 @@ func (s *Shell) launcherSettingsNav() {
 					style.Radius(12), style.Justify(style.Start), style.Align(style.Center),
 				}
 				if selected && station {
-					attrs = append(attrs, style.Background(s.tone().Mix(bezel, .86)), style.TextColor(toneText))
+					attrs = append(attrs, style.TextColor(toneText))
 				} else if selected {
 					attrs = append(attrs,
 						ui.GradientFill(ui.LinearGradient{
@@ -398,6 +401,9 @@ func (s *Shell) launcherSettingsNav() {
 				}
 				b := ui.ButtonBase().Key(tab.label).Label(tab.label).Role(ui.RoleTab).Checked(selected).Style(attrs...)
 				b.Children(func() {
+					if selected && station {
+						canvas("section-selection").PassThrough(true).Style(style.Radius(12), style.Background(s.tone().Mix(bezel, .86)), s.indicatorMotion(sectionIndicator))
+					}
 					if selected && !station {
 						barAttrs := []style.Attr{
 							style.Position(style.Absolute), style.Left(2), style.Top((launcherSettingsTabHeight - 16) / 2), style.Width(3), style.Height(16), style.Radius(1.5),
@@ -451,6 +457,7 @@ func (s *Shell) launcherSettingsNav() {
 
 func (s *Shell) gameSettingsPanelMount() {
 	sig := s.ensureSignals()
+	first := true
 	ui.Column().Key("game-settings-body").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Role(ui.RoleGroup).Label(Localize("游戏设置内容")).Children(func() {
 		ui.DynamicOn(func() uint8 {
 			_ = sig.overlayContent.Get()
@@ -462,35 +469,45 @@ func (s *Shell) gameSettingsPanelMount() {
 			}
 			return 0
 		}, func(page uint8) {
-			if page == 1 {
-				s.managedLocationPanelMount()
-				return
+			// 初次打开由外层弹窗负责入场，后续只切换内容区。
+			content := ui.Column().Key(fmt.Sprintf("management-%d", page)).Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill), style.Gap(sheetGap))
+			if !first {
+				s.subpageArrival(content, page != 0)
 			}
-			if page == 2 {
-				s.quietIconButton("voicepack-back", Localize("返回"), "\uE72B", false).Style(style.AlignSelf(style.Start)).OnClick(func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
-				ui.ScrollView().Key("voice-settings").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Scrollbars(true).Children(func() {
-					ui.Dynamic(func() { _ = sig.overlayContent.Get(); s.voicePackCard() })
-				})
-				return
-			}
-			ui.ScrollView().Key("game-settings-content").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Scrollbars(true).Children(func() {
-				ui.Dynamic(func() {
-					_ = sig.overlayContent.Get()
-					ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, 4, 0), style.Gap(14)).Children(func() {
-						if s.stationTheme() {
-							ui.Box().Style(style.Height(1))
-						}
-						s.gameBasicInformation()
-						if s.stationTheme() {
-							s.voicePackCard()
-							hairlineRule()
-							s.libraryPanel()
-						} else {
-							s.libraryPanel()
-							s.voicePackCard()
-						}
-					})
-				})
+			first = false
+			content.Children(func() { s.gameSettingsContent(page, sig) })
+		})
+	})
+}
+
+func (s *Shell) gameSettingsContent(page uint8, sig *shellSignals) {
+	if page == 1 {
+		s.managedLocationPanelMount()
+		return
+	}
+	if page == 2 {
+		s.quietIconButton("voicepack-back", Localize("返回"), "\uE72B", false).Style(style.AlignSelf(style.Start)).OnClick(func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+		ui.ScrollView().Key("voice-settings").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Scrollbars(true).Children(func() {
+			ui.Dynamic(func() { _ = sig.overlayContent.Get(); s.voicePackCard() })
+		})
+		return
+	}
+	ui.ScrollView().Key("game-settings-content").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Scrollbars(true).Children(func() {
+		ui.Dynamic(func() {
+			_ = sig.overlayContent.Get()
+			ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, 4, 0), style.Gap(14)).Children(func() {
+				if s.stationTheme() {
+					ui.Box().Style(style.Height(1))
+				}
+				s.gameBasicInformation()
+				if s.stationTheme() {
+					s.voicePackCard()
+					hairlineRule()
+					s.libraryPanel()
+				} else {
+					s.libraryPanel()
+					s.voicePackCard()
+				}
 			})
 		})
 	})
@@ -671,8 +688,9 @@ func (s *Shell) quitPanel() {
 // 二级弹窗独占焦点，取消只关闭当前层。
 func (s *Shell) secondaryDialog(title string, role ui.AccessRole, cancel func(), body func()) {
 	ui.Overlay(func() {
-		canvas("secondary-shade").Style(style.Background(ink.Alpha(.72)))
-		wrap := canvas("secondary-wrap").Style(style.Align(style.Center), style.Justify(style.Center)).Modal()
+		prefs := ui.Current().Preferences()
+		canvas("secondary-shade").Style(style.Background(ink.Alpha(.72))).Style(s.overlayBackdropMotionAttrs(prefs.ReduceTransparency || prefs.HighContrast)...)
+		wrap := canvas("secondary-wrap").Style(style.Align(style.Center), style.Justify(style.Center)).Style(s.dialogMotionAttrs()...).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, cancel)
 		wrap.Children(func() {
 			ui.Column().Key("secondary-panel").Role(role).Label(title).Style(style.Width(stationModalWidth), style.Padding(26), style.Gap(18), style.Background(albumBase), style.Radius(sheetRadius), style.TextColor(paper)).Children(func() {

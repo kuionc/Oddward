@@ -328,7 +328,7 @@ func (s *Shell) updateDialogMount() {
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Justify(style.Center), style.Align(style.Center), style.Padding(sheetInset),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("modal-panel-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, func() {
 			s.Dispatch(state.Event{Kind: state.Dismiss})
@@ -420,7 +420,7 @@ func (s *Shell) updateOfferModal(c *ui.Context) {
 		})
 
 		ui.Box().Style(style.Position(style.Absolute), style.Top(14), style.Right(14)).Children(func() {
-			iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+			s.iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 		})
 	})
 }
@@ -685,7 +685,7 @@ func (s *Shell) updatePosterChangelogModal(c *ui.Context) {
 		})
 
 		ui.Box().Style(style.Position(style.Absolute), style.Top(14), style.Right(14)).Children(func() {
-			iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+			s.iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 		})
 	})
 }
@@ -733,7 +733,7 @@ func (s *Shell) updateSinglePaneChangelogModal(c *ui.Context) {
 				if u.NotesStatus == state.UpdateNotesLoading {
 					ui.Text(Localize("正在加载…")).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 				}
-				iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+				s.iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 			})
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .07)))

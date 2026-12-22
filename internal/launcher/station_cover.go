@@ -35,6 +35,7 @@ func (s *Shell) stationCover() {
 	scale := min(w/1204, h/500)
 	accent := s.toneText()
 	id := s.Model.CoverID()
+	turn := s.rx.sig.coverTurn
 	art := s.wishIcon(gamemedia.DetailKey(id))
 	for _, step := range []struct {
 		key ui.Key
@@ -46,18 +47,33 @@ func (s *Shell) stationCover() {
 			}
 		})
 	}
-	canvas("radio-background").Style(style.Left(railWidth), style.Background(bezel)).PassThrough(true).Children(func() {
+	// 窗口初次显示时可能仍在准备 GPU，软件首帧直接绘制，避免额外合成整层位图。
+	ctx := ui.Current()
+	background := canvas("radio-background").Style(style.Left(railWidth), style.Background(bezel)).PassThrough(true)
+	queued := false
+	background.Draw(func(p *ui.Painter, _ ui.Rect) {
+		if !queued && p.Accelerated() {
+			queued = true
+			ctx.Post(func() { background.Cache() })
+		}
+	}).Children(func() {
 		ui.Box().Style(style.Width(w), style.Height(h), style.Overflow(style.Clip),
 			ui.GradientFill(ui.RadialGradient{Center: ui.Point{X: .63, Y: .3}, Radius: w * .688, Stops: []ui.GradientStop{
 				{At: 0, Color: s.tone().Mix(bezel, .32)}, {At: .4, Color: s.tone().Mix(bezel, .68)}, {At: .66, Color: stationDusk.Mix(bezel, .74)}, {At: 1, Color: bezel},
 			}})).Children(func() {
 			canvas("grooves").PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+				// 对半细分二次曲线，避免长路径挤出文字图集后分配整窗软件图层。
+				var left, right ui.Path
 				for i := 0; i < 6; i++ {
 					y := r.Y + r.H*.78 + float32(i)*7
-					var path ui.Path
-					path.MoveTo(r.X, y).QuadTo(r.X+r.W*.34, y-13, r.X+r.W*.59, y-r.H*.45)
-					p.StrokePath(&path, 1, accent.Alpha(.23))
+					ax, ay := r.X+r.W*.17, y-6.5
+					bx, by := r.X+r.W*.465, y-6.5-r.H*.225
+					mx, my := (ax+bx)/2, (ay+by)/2
+					left.MoveTo(r.X, y).QuadTo(ax, ay, mx, my)
+					right.MoveTo(mx, my).QuadTo(bx, by, r.X+r.W*.59, y-r.H*.45)
 				}
+				p.StrokePath(left.Cap(ui.ButtCap), 1, accent.Alpha(.23))
+				p.StrokePath(right.Cap(ui.ButtCap), 1, accent.Alpha(.23))
 			})
 			d := w * .55
 			canvas("record-divisions").PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -73,19 +89,21 @@ func (s *Shell) stationCover() {
 					x2, y2 := cityPoint(x, y, radius+(21+length)*scale, angle)
 					strokeSegment(p, x1, y1, x2, y2, weight, color)
 				}
+				offset := turn.rotation(p)
 				rim := radius + 13*scale
 				cityRing(p, x, y, rim, 1.5, accent.Alpha(.46))
 				cityRing(p, x, y, radius+52*scale, 1, paper.Alpha(.14))
-				stationArc(p, x, y, rim, 5, math.Pi*.92, math.Pi*1.16, accent)
-				stationArc(p, x, y, rim, 5, math.Pi*1.17, math.Pi*1.2, stationApricot)
-				sx, sy := cityPoint(x, y, radius+38*scale, math.Pi*1.16)
+				stationArc(p, x, y, rim, 5, math.Pi*.92+offset, math.Pi*1.16+offset, accent)
+				stationArc(p, x, y, rim, 5, math.Pi*1.17+offset, math.Pi*1.2+offset, stationApricot)
+				sx, sy := cityPoint(x, y, radius+38*scale, math.Pi*1.16+offset)
 				cityCircle(p, sx, sy, 6*scale, stationApricot)
 				cityCircle(p, sx, sy, 2*scale, bezel)
 			})
-			cityDisc(w*.73-d/2, h*.52-d/2, d, accent)
+			turningDisc(w*.73-d/2, h*.52-d/2, d, accent, turn)
 			if art != nil {
 				ui.Box().Style(style.Position(style.Absolute), style.Left(w*.73-d*.18), style.Top(h*.52-d*.18), style.Width(d*.36), style.Height(d*.36), style.Radius(d*.18), style.Background(bezel))
-				ui.Image(art).Fit(ui.Contain).Key("cover-"+id).Label(Localize("角色封面 ")+id).Style(style.Position(style.Absolute), style.Left(w*.366), style.Top(h*.062), style.Width(w*.607), style.Height(h*.913), style.Opacity(.73))
+				portrait := ui.Image(art).Fit(ui.Contain).Key("cover-"+id).Label(Localize("角色封面 ")+id).Style(style.Position(style.Absolute), style.Left(w*.366), style.Top(h*.062), style.Width(w*.607), style.Height(h*.913), style.Opacity(coverArtOpacity))
+				turn.arrive(portrait)
 			}
 			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Bottom(0), style.Width(w), style.Height(h*.33), ui.GradientFill(ui.LinearGradient{From: bezel.Alpha(0), To: bezel, Angle: 180}))
 			canvas("highlights").PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
@@ -118,7 +136,9 @@ func (s *Shell) stationCover() {
 			}
 			ui.Text(title).Style(style.FontSize(size*scale), style.SingleLine(true), style.Skew(-11, 0), style.FontWeight(750), style.LetterSpacing(spacing*scale), style.TextColor(accent))
 			ui.Box().Style(style.Width(105*scale), style.Height(76*scale), style.Skew(-10, 0)).Draw(func(p *ui.Painter, r ui.Rect) {
+				t := turn.frame(p)
 				for i, v := range []float32{18, 38, 63, 27, 45, 72, 58, 29, 47, 22, 12} {
+					v *= turn.wave(t, i)
 					color := accent
 					if i == 5 {
 						color = warning
@@ -134,7 +154,7 @@ func (s *Shell) stationCover() {
 			label, icon string
 			dir         int
 		}{{Localize("上一张封面"), "\uE72B", -1}, {Localize("下一张封面"), "\uE76C", 1}} {
-			iconButton(b.label, b.label, b.icon, 36, func() { s.Dispatch(state.Event{Kind: state.StationCoverStep, StationIndex: b.dir}) }).Style(style.BorderWidth(1), style.BorderColor(paper.Alpha(.23)), style.Radius(18))
+			s.iconButton(b.label, b.label, b.icon, 36, func() { s.Dispatch(state.Event{Kind: state.StationCoverStep, StationIndex: b.dir}) }).Style(style.BorderWidth(1), style.BorderColor(paper.Alpha(.23)), style.Radius(18))
 			if b.dir < 0 {
 				var name string
 				if d := s.Model.CheckIn.Role.Details; d != nil && !s.Model.Station.Privacy {
@@ -156,7 +176,7 @@ func (s *Shell) stationCover() {
 		if slices.Contains(s.Model.Station.Favorites[:], id) {
 			label, icon = Localize("取消收藏封面"), "\uEB52"
 		}
-		iconButton("cover-fav", label, icon, 36, func() { s.Dispatch(state.Event{Kind: state.StationFavorite}) })
+		s.iconButton("cover-fav", label, icon, 36, func() { s.Dispatch(state.Event{Kind: state.StationFavorite}) })
 	})
 }
 

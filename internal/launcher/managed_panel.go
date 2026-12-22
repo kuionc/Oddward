@@ -169,7 +169,7 @@ func (s *Shell) managedLocationPanelMount() {
 			ui.Text(Localize("选择已有的异环游戏")).Style(style.FontSize(17), style.FontWeight(600))
 			ui.Text(Localize("只读检查已有安装，不移动、不修复、不重新下载游戏。")).Style(style.FontSize(13), style.TextColor(muted), style.LineHeight(1.5))
 			ui.Text(Localize("可选择游戏根目录、Client、WindowsNoEditor，或粘贴 HTGame.exe 的完整路径。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
-			ui.TextInput(sig.managedPath).
+			s.textField(sig.managedPath).
 				Placeholder(Localize("选择或粘贴已有游戏目录")).
 				ReadOnly(isLocked).
 				Key("managed-game-path").Label(Localize("游戏目录")).

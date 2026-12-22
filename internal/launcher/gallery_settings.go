@@ -69,7 +69,7 @@ func (s *Shell) gallerySettingsOverlay(opaque bool) {
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("gallery-settings-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, closeSettings)
 		wrap.Children(func() {
@@ -202,7 +202,7 @@ func (s *Shell) gallerySettingsOverlay(opaque bool) {
 							// Quiet close button aligned to top-right.
 							ui.Row().Style(style.Width(style.Fill), style.Height(28), style.Align(style.Center)).Children(func() {
 								ui.Box().Style(style.Grow(1))
-								iconButton("gallery-settings-close", Localize("关闭相册设置"), "\uE8BB", 30, closeSettings)
+								s.iconButton("gallery-settings-close", Localize("关闭相册设置"), "\uE8BB", 30, closeSettings)
 							})
 
 							ui.ScrollView().Key("gallery-settings-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Scrollbars(true).Children(func() {
@@ -450,7 +450,7 @@ func (s *Shell) galleryDeleteArchiveConfirm(opaque bool) {
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Justify(style.Center), style.Align(style.Center),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("gallery-delete-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, func() {
 			s.Dispatch(state.Event{Kind: state.GalleryCancelDeleteArchive})

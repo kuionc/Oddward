@@ -49,6 +49,24 @@ var (
 )
 
 const (
+	cardHoverScale         float32 = 1.04
+	railPageTravel         float32 = 20
+	railPageRetreat        float32 = 8
+	dialogLift             float32 = 14
+	dialogSettle           float32 = 8
+	dialogScale            float32 = .974
+	dialogExitScale        float32 = .985
+	submenuTravel          float32 = 18
+	actionPressScale       float32 = .976
+	iconPressScale         float32 = .90
+	iconHoverScale         float32 = 1.06
+	knobPressScale         float32 = .81
+	sleeveTravel           float32 = 14
+	sleeveTurn             float32 = 23
+	launchPressScale       float32 = .98
+	coverArtOpacity        float32 = .73
+	coverArrivalDistance   float32 = 22
+	tuningAngle                    = .21
 	stationButtonRadius    float32 = 11
 	stationPoolTabHeight   float32 = 44
 	stationPoolTabWidth    float32 = 149
@@ -429,7 +447,19 @@ func canvas(key string) ui.Element {
 
 func (s *Shell) stageMount() {
 	sig := s.ensureSignals()
-	canvas("stage").PassThrough(true).Children(func() {
+	// 首次进入电台主页时，封面和侧栏已完全覆盖舞台。保留视频挂载，
+	// 从第一次离开主页起正常绘制底层，使后续进退场仍可透出背景。
+	initialHome := true
+	canvas("stage").PassThrough(true).Style(style.Opacity(func() float32 {
+		_ = sig.stage.Get()
+		if sig.page.Get() != state.Home {
+			initialHome = false
+		}
+		if initialHome && s.radioHome() {
+			return 0
+		}
+		return 1
+	})).Children(func() {
 		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), ui.GradientFill(ui.LinearGradient{From: style.Hex("#1B202C"), To: style.Hex("#0F141E"), Angle: 145}))
 		ui.Dynamic(func() {
 			_ = sig.stage.Get()
@@ -545,7 +575,7 @@ func (s *Shell) homePageMount() {
 }
 
 // ButtonBase retains native focus, keyboard activation and accessible names.
-func iconButton(key, label, icon string, size float32, fn func()) ui.Element {
+func (s *Shell) iconButton(key, label, icon string, size float32, fn func()) ui.Element {
 	hoverAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .12)), style.TextColor(paper))
 	pressAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .20)), style.TextColor(paper))
 	b := ui.ButtonBase().Key(key).Label(label).Tooltip(label).Style(
@@ -554,7 +584,9 @@ func iconButton(key, label, icon string, size float32, fn func()) ui.Element {
 		style.Background(style.Transparent), style.TextColor(muted),
 		style.Hover(hoverAttr), style.FocusVisible(hoverAttr), style.Pressed(pressAttr),
 	)
-	b.Children(func() { glyph(icon, 15) }).OnClick(fn)
+	b.Style(s.colorTransition())
+	s.buttonGlyph(b, icon, 15)
+	b.OnClick(fn)
 	return b
 }
 
@@ -568,7 +600,7 @@ func (s *Shell) topbarMount() {
 			_ = sig.tone.Get()
 			s.updatePill()
 			ui.Box().Style(style.Width(36), style.Height(36), style.Radius(18), style.Background(bezel.Alpha(.82))).Children(func() {
-				iconButton("notices", Localize("通知中心"), "\uEA8F", 36, func() {
+				s.iconButton("notices", Localize("通知中心"), "\uEA8F", 36, func() {
 					s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
 					s.selectSettingsSection(state.SettingsNotifications)
 				})
@@ -605,7 +637,7 @@ func (s *Shell) topbarMount() {
 							style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .14))),
 							style.Pressed(style.Opacity(.80)),
 						)
-					b.Children(func() { glyph(item.icon, 12) }).OnClick(func() {
+					b.Style(s.colorTransition()).Children(func() { glyph(item.icon, 12) }).OnClick(func() {
 						if item.fn != nil {
 							item.fn()
 						}
@@ -679,7 +711,7 @@ func (s *Shell) locateExistingAction() {
 	ui.Row().Key("locate-existing-row").Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Justify(style.End), style.Align(style.Center)).Children(func() {
 		ui.Text(Localize("已下载游戏？点击")).Style(style.FontSize(locateActionTextSize), style.TextColor(paper), ui.TextShadow(0, 1, 6, style.RGBA(0, 0, 0, .65)), style.SingleLine(true)).PassThrough(true)
 		label := Localize("定位游戏")
-		b := ui.ButtonBase().Key("locate-existing").Label(label).Style(style.Height(downloadStatusHeight), style.Justify(style.Center), style.Align(style.Center))
+		b := ui.ButtonBase().Style(s.buttonMotion()).Key("locate-existing").Label(label).Style(style.Height(downloadStatusHeight), style.Justify(style.Center), style.Align(style.Center))
 		b.Draw(func(p *ui.Painter, rect ui.Rect) {
 			if p.Hovered() {
 				y := rect.Y + rect.H/2 + locateActionTextSize/2 + 2
@@ -732,7 +764,7 @@ func (s *Shell) newsCard() {
 				s.newsCollapsed = false
 				sig.newsCollapsed.Set(false)
 			})
-			iconButton("news-expand", Localize("展开公告"), "\uE70E", 30, func() {
+			s.iconButton("news-expand", Localize("展开公告"), "\uE70E", 30, func() {
 				s.newsCollapsed = false
 				sig.newsCollapsed.Set(false)
 			}).Style(style.TextColor(paper))
@@ -759,7 +791,15 @@ func (s *Shell) newsCard() {
 	module.Children(func() {
 		coverHovered := ui.NewSignal(false)
 		if s.radioHome() {
-			cityDisc(123, -3, 135, toneText)
+			disc := cityDisc(123, -3, 135, toneText)
+			if s.motion() {
+				disc.Style(style.Dynamic(func() style.Attr {
+					if coverHovered.Get() {
+						return style.Of(style.X(sleeveTravel), style.Rotate(sleeveTurn))
+					}
+					return style.Attr{}
+				}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: pageEnterDuration, Ease: pageEaseOut}}))
+			}
 		}
 		cover := ui.ButtonBase().Key("official-news").Label(Localize("查看官方公告")).Tooltip(s.newsTooltip()).
 			Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(coverWidth), style.TextColor(paper), style.Overflow(style.Clip)).
@@ -854,8 +894,8 @@ func (s *Shell) newsArrows() {
 	selectBanner := func(step uint8) {
 		s.Dispatch(state.Event{Kind: state.SelectNewsStory, Index: (s.Model.NewsIndex + step) % count})
 	}
-	iconButton("news-previous", Localize("上一张公告"), "\uE72B", 26, func() { selectBanner(count - 1) })
-	iconButton("news-next", Localize("下一张公告"), "\uE76C", 26, func() { selectBanner(1) })
+	s.iconButton("news-previous", Localize("上一张公告"), "\uE72B", 26, func() { selectBanner(count - 1) })
+	s.iconButton("news-next", Localize("下一张公告"), "\uE76C", 26, func() { selectBanner(1) })
 }
 
 func (s *Shell) newsReading(tab uint8) {
@@ -933,7 +973,7 @@ func (s *Shell) newsReading(tab uint8) {
 			}
 			if s.Model.NewsFromCache && !s.Model.NewsRefreshing {
 				hoverAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .13)), style.TextColor(paper))
-				b := ui.ButtonBase().Key("news-cache-retry").Label(Localize("重新获取公告")).Tooltip(Localize("当前显示离线缓存，点击重新获取公告")).
+				b := ui.ButtonBase().Style(s.buttonMotion()).Key("news-cache-retry").Label(Localize("重新获取公告")).Tooltip(Localize("当前显示离线缓存，点击重新获取公告")).
 					Style(style.Height(22), style.Padding(0, 7), style.Radius(11), style.TextColor(muted), style.Background(style.RGBA(255, 255, 255, .06)), style.Hover(hoverAttr))
 				b.Children(func() { ui.Text(Localize("离线缓存")).Style(style.FontSize(10.5), style.SingleLine(true)) }).OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.NewsRequested})
@@ -941,7 +981,7 @@ func (s *Shell) newsReading(tab uint8) {
 			} else if s.Model.NewsFromCache && s.Model.NewsRefreshing {
 				ui.Text(Localize("刷新中…")).Style(style.FontSize(10.5), style.TextColor(muted))
 			} else {
-				iconButton("news-collapse", Localize("收起公告"), "\uE70D", 24, func() {
+				s.iconButton("news-collapse", Localize("收起公告"), "\uE70D", 24, func() {
 					s.newsCollapsed = true
 					sig.newsCollapsed.Set(true)
 				})
@@ -950,7 +990,7 @@ func (s *Shell) newsReading(tab uint8) {
 		ui.Box().Style(style.Height(1))
 		switch s.Model.News {
 		case state.NewsUnavailable:
-			b := ui.ButtonBase().Key("news-retry").Label(Localize("重新获取公告")).Tooltip(Localize("再次读取官网公开公告")).
+			b := ui.ButtonBase().Style(s.buttonMotion()).Key("news-retry").Label(Localize("重新获取公告")).Tooltip(Localize("再次读取官网公开公告")).
 				Style(
 					style.Width(style.Fill), style.Height(28), style.Radius(9), style.Padding(0, 8), style.Gap(8),
 					style.Align(style.Center), style.TextColor(paper), style.Background(style.Transparent),
@@ -976,7 +1016,7 @@ func (s *Shell) newsReading(tab uint8) {
 				item := item
 				rowHovered := ui.NewSignal(false)
 				hoverAttr := style.Of(style.TextColor(paper), style.Background(style.RGBA(255, 255, 255, .10)))
-				b := ui.ButtonBase().Key(fmt.Sprintf("news-%d", item)).Label(title).Tooltip(Localize("打开官方公告详情")).
+				b := ui.ButtonBase().Style(s.colorTransition()).Key(fmt.Sprintf("news-%d", item)).Label(title).Tooltip(Localize("打开官方公告详情")).
 					Style(
 						style.Width(style.Fill), style.Height(24), style.Radius(7), style.Padding(0, 6), style.Gap(8),
 						style.Align(style.Center), style.TextColor(style.RGBA(245, 247, 250, .90)), style.Background(style.Transparent),
@@ -1109,6 +1149,15 @@ func (s *Shell) primary(p state.Presentation) {
 				}
 				t := float32(rem) / float32(sweep)
 				x := r.X - 90 + (r.W+180)*t
+				// 扫光完全处于裁剪区外时，等到它进入按钮再请求绘制。
+				if x+46 < r.X-1 {
+					pt.RepaintAfter(time.Duration(float64(sweep) * float64((r.X-47-x)/(r.W+180))))
+					return
+				}
+				if x-30 > r.X+r.W+1 {
+					pt.RepaintAfter(cycle - rem)
+					return
+				}
 				var band ui.Path
 				band.MoveTo(x, r.Y).LineTo(x+46, r.Y).LineTo(x+16, r.Y+r.H).LineTo(x-30, r.Y+r.H).Close()
 				pt.FillPath(&band, style.RGBA(255, 255, 255, .20))

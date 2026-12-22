@@ -13,7 +13,7 @@ import (
 
 const (
 	pageEnterDuration     = 240 * time.Millisecond
-	pageExitDuration      = 160 * time.Millisecond
+	pageExitDuration      = 105 * time.Millisecond
 	backdropEnterDuration = 220 * time.Millisecond
 	backdropExitDuration  = 160 * time.Millisecond
 	overlayEnterDuration  = 220 * time.Millisecond
@@ -53,8 +53,7 @@ func pageKey(p state.Page) string {
 	}
 }
 
-// pageTransitionDir returns +1 when moving right along the top sky nav, -1 when
-// moving left, and 0 for depth transitions into or out of LauncherSettings.
+// 方向由导航项的顺序决定，设置页单独使用纵深过渡。
 func pageTransitionDir(prev, next state.Page) int8 {
 	if prev == next || prev == state.LauncherSettings || next == state.LauncherSettings {
 		return 0
@@ -77,14 +76,20 @@ func settingsSectionDir(prev, next state.LauncherSettingsSection) int8 {
 	return 0
 }
 
-func pageEnterAttr(dir int8) style.Attr {
+func (s *Shell) pageEnterAttr(dir int8) style.Attr {
+	if s.stationTheme() && dir != 0 {
+		return style.Of(style.Y(float32(dir)*railPageTravel), style.Opacity(0))
+	}
 	if dir == 0 {
 		return style.Of(style.Y(pageDepthDistance), style.Opacity(0))
 	}
 	return style.Of(style.X(float32(dir)*pageSlideDistance), style.Opacity(0))
 }
 
-func pageExitAttr(dir int8) style.Attr {
+func (s *Shell) pageExitAttr(dir int8) style.Attr {
+	if s.stationTheme() && dir != 0 {
+		return style.Of(style.Y(-float32(dir)*railPageRetreat), style.Opacity(0))
+	}
 	if dir == 0 {
 		return style.Of(style.Y(pageDepthDistance*0.5), style.Opacity(0))
 	}
@@ -96,8 +101,8 @@ func (s *Shell) pageTransitionAttrs(dir int8) []style.Attr {
 		return nil
 	}
 	return []style.Attr{
-		style.Enter(pageEnterAttr(dir)),
-		style.Exit(pageExitAttr(dir)),
+		style.Enter(s.pageEnterAttr(dir)),
+		style.Exit(s.pageExitAttr(dir)),
 		ui.Animate(&ui.Transition{
 			Pose:         true,
 			Opacity:      true,
@@ -106,6 +111,26 @@ func (s *Shell) pageTransitionAttrs(dir int8) []style.Attr {
 			ExitEase:     ui.EaseOut,
 		}),
 	}
+}
+
+// 进入下一级从右侧接入，返回时从左侧接回。旧内容直接卸载，避免旧档案和输入内容残留。
+func (s *Shell) subpageArrival(content ui.Element, forward bool) {
+	if !s.motion() {
+		return
+	}
+	dx := submenuTravel
+	if !forward {
+		dx = -dx
+	}
+	prefs := ui.Current().Preferences()
+	fade := !prefs.HighContrast && !prefs.ReduceTransparency
+	pose := style.X(dx)
+	if fade {
+		pose = style.Of(pose, style.Opacity(.38))
+	}
+	content.Style(style.Enter(pose), ui.Animate(&ui.Transition{
+		Pose: true, Opacity: fade, Animation: ui.Animation{Duration: sectionEnterDuration, Ease: pageEaseOut},
+	}))
 }
 
 func (s *Shell) sectionTransitionAttrs(dir int8) []style.Attr {
@@ -168,19 +193,30 @@ func (s *Shell) overlayBackdropMotionAttrs(opaque bool) []style.Attr {
 	return s.fadeTransitionAttrs(overlayEnterDuration, overlayExitDuration)
 }
 
+// 居中对话框从下方轻抬，退场沿原路收回。侧边抽屉保持自己的方向。
+func (s *Shell) dialogMotionAttrs() []style.Attr {
+	return s.overlayPanelMotionAttrs(
+		style.Of(style.Y(dialogLift), style.Scale(dialogScale)),
+		style.Of(style.Y(dialogSettle), style.Scale(dialogExitScale)),
+	)
+}
+
 func (s *Shell) overlayPanelMotionAttrs(enterPose, exitPose style.Attr) []style.Attr {
 	if !s.motion() {
+		return nil
+	}
+	prefs := ui.Current().Preferences()
+	if prefs.HighContrast || prefs.ReduceTransparency {
 		return nil
 	}
 	return []style.Attr{
 		style.Enter(enterPose, style.Opacity(0)),
 		style.Exit(exitPose, style.Opacity(0)),
 		ui.Animate(&ui.Transition{
-			Pose:         true,
-			Opacity:      true,
-			Animation:    ui.Animation{Duration: overlayEnterDuration, Ease: pageEaseOut},
+			Pose: true, Opacity: true,
+			Animation:    ui.Animation{Duration: overlayEnterDuration, Ease: ui.CubicBezier(.18, .87, .28, 1)},
 			ExitDuration: overlayExitDuration,
-			ExitEase:     ui.EaseOut,
+			ExitEase:     ui.CubicBezier(.45, 0, .85, .5),
 		}),
 	}
 }

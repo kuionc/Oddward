@@ -36,6 +36,8 @@ const (
 // a mounted Shell view. All signals are touched strictly on the UI thread;
 // cross-thread wakes pass through Shell.wake() -> Context.Post.
 type shellSignals struct {
+	coverTurn      coverTurn
+	gearSelectedAt time.Time
 	page           *ui.Signal[state.Page]
 	pageDir        *ui.Signal[int8]
 	settingsSecDir *ui.Signal[int8]

@@ -73,7 +73,10 @@ func (s *Shell) navigation() {
 
 			b.Children(func() {
 				if selected {
-					ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(style.Percent(50)), style.Margin(-12, 0, 0, 0), style.Width(3), style.Height(24), style.Radius(2), style.Background(tone)).PassThrough(true)
+					marker := ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(style.Percent(50)), style.Margin(-12, 0, 0, 0), style.Width(3), style.Height(24), style.Radius(2), style.Background(tone)).PassThrough(true)
+					if station {
+						marker.Style(s.indicatorMotion(railIndicator))
+					}
 				}
 				ui.Box().Style(style.Width(60), style.Align(style.Center), style.Gap(5)).PassThrough(true).Children(func() {
 					if station {

@@ -1193,3 +1193,26 @@ func BenchmarkGalleryGridScroll10000(b *testing.B) {
 		tt.Frame()
 	}
 }
+
+func TestGalleryCanvasReusesVisibleTiles(t *testing.T) {
+	s := NewShell(settled(state.Ready))
+	defer s.Dispose()
+	s.Model.Page = state.Gallery
+	g := &s.Model.Gallery
+	g.Initialized = true
+	g.Phase = state.GalleryReady
+	g.ViewMode = state.GalleryViewCanvas
+	for i := range 1000 {
+		s.gallery.assets = append(s.gallery.assets, GalleryAsset{ID: int64(i + 1), FileName: fmt.Sprint(i), Available: true, HasCached: true, Width: 1280, Height: 720})
+	}
+	s.gallery.rowsRev++
+	tt := ui.NewTester(s.View, 1280, 720)
+	tt.Advance(time.Second)
+	start := tt.Stats()
+	s.gallery.canvas.camY += 1
+	s.markDirty(dirtyGalleryCanvas)
+	tt.Frame()
+	if made := tt.Stats().Made - start.Made; made != 0 {
+		t.Fatalf("可见范围未变的平移新建了 %d 个节点", made)
+	}
+}

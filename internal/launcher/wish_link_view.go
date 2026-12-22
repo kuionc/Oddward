@@ -55,7 +55,7 @@ func (s *Shell) wishLinkDialogMount() {
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Align(style.Center), style.Justify(style.Center),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("wish-link-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.Children(func() {
 			ui.Column().Key("wish-link-dialog").Style(style.Width(wishLinkWidth), style.Padding(wishLinkInset), style.Gap(wishLinkGap), style.Radius(sheetRadius), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: 0, Color: style.RGBA(0, 0, 0, .52)}), style.TextColor(paper)).Style(style.Background(albumBase)).
@@ -108,7 +108,7 @@ func (s *Shell) wishLinkDialogMount() {
 								return s.Model.Wish.Link.Busy
 							}
 							ui.Text(Localize("使用已保存游戏账号对应的手机号")).Style(style.FontSize(13), style.TextColor(muted))
-							ui.TextInput(sig.wishLinkPhone).
+							s.textField(sig.wishLinkPhone).
 								Placeholder(Localize("手机号")).
 								Key("wish-link-phone").Label(Localize("塔吉多手机号")).Role(ui.RoleTextField).
 								Style(style.Width(style.Fill), style.Height(42), style.Padding(8, 12), style.Radius(12), style.FontSize(14), style.Background(style.RGBA(255, 255, 255, .06)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .14)), style.TextColor(paper)).
@@ -121,7 +121,7 @@ func (s *Shell) wishLinkDialogMount() {
 									}
 								})
 							ui.Row().Style(style.Width(style.Fill), style.Gap(10), style.Align(style.Center)).Children(func() {
-								ui.TextInput(sig.wishLinkCode).
+								s.textField(sig.wishLinkCode).
 									Placeholder(Localize("短信验证码")).
 									Key("wish-link-code").Label(Localize("塔吉多验证码")).Role(ui.RoleTextField).
 									Style(style.Grow(1), style.Height(42), style.Padding(8, 12), style.Radius(12), style.FontSize(14), style.Background(style.RGBA(255, 255, 255, .06)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .14)), style.TextColor(paper)).

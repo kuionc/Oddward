@@ -77,7 +77,7 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("gallery-album-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, closeModal)
 		wrap.Children(func() {
@@ -128,12 +128,12 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 							ui.Text(title).Style(style.FontSize(20), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
 							ui.Text(subtitle).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true)).Tooltip(subtitle)
 						})
-						iconButton("gallery-album-close", Localize("关闭相册管理"), "\uE8BB", 30, closeModal)
+						s.iconButton("gallery-album-close", Localize("关闭相册管理"), "\uE8BB", 30, closeModal)
 					})
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-					ui.TextInput(sig.galleryAlbum).
+					s.textField(sig.galleryAlbum).
 						Placeholder(Localize("输入新相册名称…")).
 						OnSubmit(submitNew).
 						Key("gallery-album-new-input").
@@ -196,7 +196,7 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 											})
 										}
 										ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-											ui.TextInput(sig.galleryRename).
+											s.textField(sig.galleryRename).
 												OnSubmit(saveRename).
 												Key(fmt.Sprintf("gallery-album-rename-input-%d", al.ID)).
 												Label(Localize("重命名相册")).
@@ -250,13 +250,13 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 												s.Dispatch(state.Event{Kind: state.GalleryCloseAlbumModal})
 											})
 										}
-										iconButton(fmt.Sprintf("gallery-album-rename-%d", al.ID), Localize("重命名相册"), "\uE70F", 28, func() {
+										s.iconButton(fmt.Sprintf("gallery-album-rename-%d", al.ID), Localize("重命名相册"), "\uE70F", 28, func() {
 											s.gallery.renamingAlbumID = al.ID
 											s.gallery.renameAlbumInput = al.Name
 											s.syncFormSignals()
 											s.markDirty(dirtyGallery)
 										})
-										iconButton(fmt.Sprintf("gallery-album-del-%d", al.ID), Localize("删除相册"), "\uE74D", 28, func() {
+										s.iconButton(fmt.Sprintf("gallery-album-del-%d", al.ID), Localize("删除相册"), "\uE74D", 28, func() {
 											s.Dispatch(state.Event{Kind: state.GalleryDeleteAlbum, Gallery: state.GalleryPayload{AlbumID: al.ID}})
 										})
 									})
@@ -340,7 +340,7 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("gallery-tag-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, closeModal)
 		wrap.Children(func() {
@@ -390,12 +390,12 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 							ui.Text(title).Style(style.FontSize(20), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
 							ui.Text(subtitle).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true)).Tooltip(subtitle)
 						})
-						iconButton("gallery-tag-close", Localize("关闭标签管理"), "\uE8BB", 30, closeModal)
+						s.iconButton("gallery-tag-close", Localize("关闭标签管理"), "\uE8BB", 30, closeModal)
 					})
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-					ui.TextInput(sig.galleryTag).
+					s.textField(sig.galleryTag).
 						Placeholder(Localize("输入标签，例如 夜景、街拍…")).
 						OnSubmit(func() {
 							s.gallery.tagNameInput = sig.galleryTag.Peek()
@@ -558,7 +558,7 @@ func (s *Shell) galleryBatchDeleteArchiveConfirm(opaque bool) {
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("gallery-batch-delete-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, cancelBatch)
 		wrap.Children(func() {

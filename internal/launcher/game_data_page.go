@@ -38,6 +38,34 @@ type gameDataPageData struct {
 	OnStartGame func()
 }
 
+// 只在列表与档案之间切换时更换容器。图片到达、切装备和刷新数据均在原容器内更新。
+func (s *Shell) gameDataPageMount() {
+	sig := s.ensureSignals()
+	first := true
+	ui.DynamicOn(func() bool {
+		_ = sig.gameData.Get()
+		return s.Model.Station.Record.Open
+	}, func(open bool) {
+		key := "roster"
+		if open {
+			key = "profile"
+		}
+		content := canvas(key)
+		if !first && s.stationTheme() {
+			s.subpageArrival(content, open)
+		}
+		first = false
+		content.Children(func() {
+			ui.Dynamic(func() {
+				_ = sig.gameData.Get()
+				_ = sig.tone.Get()
+				s.gameDataPage(s.gameDataProjection())
+				s.footer()
+			})
+		})
+	})
+}
+
 func (s *Shell) gameDataPage(data gameDataPageData) {
 	s.maskRole(&data.RoleID, &data.Role)
 	c := ui.Current()
@@ -623,7 +651,14 @@ func (s *Shell) albumCharacter(ch state.CheckInCharacter, idx int, lookup func(s
 	if ch.CurtainScored {
 		score = fmt.Sprintf("%.1f  %s", ch.CurtainScore, ch.CurtainGrade)
 	}
-	b := ui.ButtonBase().Label(Localize("角色 ")+ch.Name).Tooltip(ch.Name+"  "+score).Style(style.Height(height), style.MinWidth(0), style.Radius(14), style.Overflow(style.Clip), style.Background(albumBase), style.Hover(style.BorderWidth(1), style.BorderColor(tone)), style.FocusVisible(style.BorderWidth(2), style.BorderColor(tone)))
+	showArt := func() {
+		artwork := ui.Image(art).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill))
+		if s.motion() {
+			artwork.Style(style.GroupHover(style.Scale(cardHoverScale)), style.GroupPressed(style.Scale(actionPressScale)),
+				ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: selectorDuration, Ease: pageEaseOut}}))
+		}
+	}
+	b := ui.ButtonBase().Group().Style(s.colorTransition()).Label(Localize("角色 ")+ch.Name).Tooltip(ch.Name+"  "+score).Style(style.Height(height), style.MinWidth(0), style.Radius(14), style.Overflow(style.Clip), style.Background(albumBase), style.Hover(style.BorderWidth(1), style.BorderColor(tone)), style.FocusVisible(style.BorderWidth(2), style.BorderColor(tone)))
 	if hero {
 		b.Style(style.Width(style.Fill))
 	} else {
@@ -635,7 +670,7 @@ func (s *Shell) albumCharacter(ch state.CheckInCharacter, idx int, lookup func(s
 
 			ui.Box().Style(style.Position(style.Absolute), style.Right(0), style.Top(0), style.Bottom(0), style.Width(style.Percent(64))).PassThrough(true).Children(func() {
 				if art != nil {
-					ui.Image(art).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill))
+					showArt()
 				}
 			})
 			ui.Box().Style(style.Position(style.Absolute), style.Right(18), style.Bottom(16), style.Width(40), style.Height(40), style.Radius(20), style.Background(bezel.Alpha(.8)), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true).Children(func() { glyph("", 20) })
@@ -651,7 +686,7 @@ func (s *Shell) albumCharacter(ch state.CheckInCharacter, idx int, lookup func(s
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(7)).PassThrough(true).Children(func() {
 			ui.Box().Style(style.Height(138), style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), ui.GradientFill(ui.LinearGradient{From: tone.Mix(albumBase, .84), To: albumBase, Angle: 150})).Children(func() {
 				if art != nil {
-					ui.Image(art).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill))
+					showArt()
 				} else {
 					ui.Text(ch.Name).Style(style.FontSize(20))
 				}

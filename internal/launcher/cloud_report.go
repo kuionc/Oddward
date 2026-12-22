@@ -64,7 +64,7 @@ func (s *Shell) cloudEditor() func() bool {
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 		ui.Text(Localize("问题描述")).Style(style.FontWeight(600))
-		ui.TextInput(message).Placeholder(Localize("可选，最多 500 字，请勿填写个人信息")).Key("cloud-message").Label(Localize("问题描述")).Style(style.Width(style.Fill), style.Height(42), style.Padding(8, 12), style.Radius(10), style.Background(bezel), style.TextColor(paper), style.BorderWidth(1), style.BorderColor(hairline)).Disabled(locked).OnChange(func() {
+		s.textField(message).Placeholder(Localize("可选，最多 500 字，请勿填写个人信息")).Key("cloud-message").Label(Localize("问题描述")).Style(style.Width(style.Fill), style.Height(42), style.Padding(8, 12), style.Radius(10), style.Background(bezel), style.TextColor(paper), style.BorderWidth(1), style.BorderColor(hairline)).Disabled(locked).OnChange(func() {
 			draft.message = message.Peek()
 		})
 		ui.Dynamic(func() {

@@ -16,7 +16,7 @@ func (s *Shell) homeAccountRow(current state.SavedAccount) ui.Element {
 		name = Localize("游戏账号")
 		label, hint = name, Localize("添加账号请在登录窗口中完成")
 	}
-	b := ui.ButtonBase().Key("home-account-row").Label(label).Tooltip(hint).Style(
+	b := ui.ButtonBase().Style(s.buttonMotion()).Key("home-account-row").Label(label).Tooltip(hint).Style(
 		style.Height(homeStaminaPillHeight), style.Padding(0, 8), style.Radius(6),
 		style.Align(style.Center), style.TextColor(paper), style.Gap(7),
 		style.Hover(style.Background(hairline)),
@@ -61,7 +61,7 @@ func (s *Shell) homeAccountsPopup() ui.Element {
 					bg = style.RGBA(255, 255, 255, .10)
 				}
 				hoverAttr := style.Background(style.RGBA(255, 255, 255, .15))
-				row := ui.ButtonBase().Key(rowKey).Label(account.Label).Style(
+				row := ui.ButtonBase().Style(s.buttonMotion()).Key(rowKey).Label(account.Label).Style(
 					style.Width(style.Fill), style.Height(32), style.Padding(0, 8), style.Radius(10),
 					style.Align(style.Center), style.TextColor(paper), style.Background(bg),
 					style.Hover(hoverAttr), style.FocusVisible(hoverAttr),
