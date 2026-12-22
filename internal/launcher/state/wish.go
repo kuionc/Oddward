@@ -52,6 +52,7 @@ type WishConfirmation struct {
 
 // WishState contains only comparable data; archives stay outside the model.
 type WishState struct {
+	AlbumPool, AlbumRow          int
 	Link                         WishLinkState
 	RoleID                       string
 	Phase                        WishPhase
@@ -111,6 +112,14 @@ func ReduceWish(m Model, e Event) (Model, []Effect, bool) {
 		w.NewCount, w.Outside, w.Conflicts = 0, 0, 0
 	}
 	switch e.Kind {
+	case WishSelectPool:
+		if w.Phase == WishReady && e.StationIndex >= 0 && e.StationIndex < 3 {
+			w.AlbumPool, w.AlbumRow = e.StationIndex, 0
+		}
+	case WishSelectRecord:
+		if w.Phase == WishReady && e.StationIndex >= 0 && e.StationIndex < e.WishCount {
+			w.AlbumRow = e.StationIndex
+		}
 	case WishRequestList:
 		clearImportReport()
 		w.Phase = WishLoading
@@ -127,6 +136,7 @@ func ReduceWish(m Model, e Event) (Model, []Effect, bool) {
 		w.RoleID, w.Phase = e.WishRoleID, WishLoading
 		return start(Effect{Kind: WishLoad, RoleID: w.RoleID})
 	case WishLoaded:
+		w.AlbumPool, w.AlbumRow = 0, 0
 		w.Phase, w.Failure = WishReady, WishFailureNone
 	case WishExported:
 		w.Phase = WishReady
@@ -173,6 +183,7 @@ func ReduceWish(m Model, e Event) (Model, []Effect, bool) {
 	case WishImportNeedsConfirmation:
 		w.Confirm = WishConfirmation{Kind: WishConfirmImport, RoleID: e.WishRoleID, Count: e.WishCount, Path: e.Path}
 	case WishImported:
+		w.AlbumPool, w.AlbumRow = 0, 0
 		w.ImportReported = true
 		w.RoleID, w.Phase, w.Failure = e.WishRoleID, WishReady, WishFailureNone
 		w.NewCount, w.Outside, w.Conflicts = e.WishNewCount, e.WishOutside, e.WishConflicts

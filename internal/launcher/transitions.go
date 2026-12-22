@@ -29,10 +29,7 @@ var (
 	// a calm, zero-overshoot deceleration into rest.
 	pageEaseOut = ui.CubicBezier(0.22, 1, 0.36, 1)
 
-	// subpageBackdropTint unifies the atmospheric frosted veil across secondary
-	// pages so switching sub-pages never darkens during overlap or thrashes the
-	// offscreen blur cache.
-	subpageBackdropTint = style.RGBA(8, 11, 20, .55)
+	subpageBackdropTint = style.RGBA(8, 11, 20, .80)
 )
 
 type settingsTabBarMatch struct{}
@@ -188,10 +185,7 @@ func (s *Shell) overlayPanelMotionAttrs(enterPose, exitPose style.Attr) []style.
 	}
 }
 
-// subpageBackdropMount maintains one persistent frosted veil & orbital aura
-// beneath all secondary pages. Leaving Home fades the veil in once; moving
-// between secondary pages keeps it rock-solid with zero cache thrashing or
-// alpha darkening dip; returning to Home fades it back out to full-bleed art.
+// 子页面共用背景，切换页面时避免重复叠加。
 func (s *Shell) subpageBackdropMount() {
 	c := ui.Current()
 	sig := s.ensureSignals()
@@ -213,6 +207,10 @@ func (s *Shell) subpageBackdropMount() {
 				_ = sig.stage.Get()
 				_ = sig.tone.Get()
 				_ = c.Preferences()
+				if s.stationTheme() && !c.Preferences().HighContrast && !c.Preferences().ReduceTransparency {
+					canvas("feature-surface").PassThrough(true).Style(style.Left(railWidth), stationSurface(s.tone()))
+					return
+				}
 				surface := s.pageSurface("feature-surface", subpageBackdropTint)
 				surface.PassThrough(true).Children(func() {
 					s.pageAura()

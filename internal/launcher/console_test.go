@@ -15,7 +15,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
-func TestFrostBlursBackdropWithoutRefractionAndHasOpaqueFallback(t *testing.T) {
+func TestSecondaryPageTintPreservesEdgesAndHasOpaqueFallback(t *testing.T) {
 	stripes := image.NewRGBA(image.Rect(0, 0, 240, 100))
 	for y := 0; y < 100; y++ {
 		for x := 0; x < 240; x++ {
@@ -27,19 +27,21 @@ func TestFrostBlursBackdropWithoutRefractionAndHasOpaqueFallback(t *testing.T) {
 		}
 	}
 	bitmap := ui.NewBitmap(stripes)
+	shell := NewShell(normalFixture(state.ManagedReady))
+	defer shell.Dispose()
 	view := func() {
 		c := ui.Current()
 		c.SetTheme(launcherTheme())
 		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 			ui.Image(bitmap).Style(style.Width(style.Fill), style.Height(style.Fill))
-			ui.Box().Style(style.Position(style.Absolute), style.Left(16), style.Right(16), style.Top(10), style.Bottom(10)).Material(frostedSurface{Tint: style.RGBA(18, 27, 40, .6)})
+			shell.pageSurface("test", subpageBackdropTint)
 		})
 	}
 	tt := ui.NewTester(view, 240, 100)
 	a, _, _, _ := tt.Image().At(100, 50).RGBA()
 	b, _, _, _ := tt.Image().At(108, 50).RGBA()
-	if math.Abs(float64(a)-float64(b)) > 700 {
-		t.Fatalf("frost must blur backdrop detail rather than tint sharp stripes: %d/%d", a, b)
+	if math.Abs(float64(a)-float64(b)) < 4500 {
+		t.Fatalf("普通背景不应模糊相邻的条纹 %d/%d", a, b)
 	}
 	tt.SetPreferences(ui.Preferences{ReduceTransparency: true})
 	opaque := tt.Image()

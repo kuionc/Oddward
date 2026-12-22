@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
+	"github.com/nerv-base/Oddward/internal/uitext"
 )
 
 var errWindowCreate = errors.New("loginui/native: failed to create native window")
@@ -114,6 +115,7 @@ func RunStreams(in io.Reader, out io.Writer) int {
 	// Closing an overlay window during controlled recreation must not terminate
 	// the helper; controller.Stop explicitly calls mygo.App.Quit().
 	mygo.App.OnWindowAllClosed(func() {})
+	uitext.Register()
 	mygo.App.WhenReady(func() {
 		ctrl = newController(emit, finish)
 		if !emit(loginui.Event{Kind: "ready"}) {

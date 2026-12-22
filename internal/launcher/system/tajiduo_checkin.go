@@ -506,10 +506,10 @@ func (b *TajiduoBackend) RoleStatus(ctx context.Context) (state.CheckInRole, err
 func checkInDetails(home tajiduo.RoleHome) *state.CheckInDetails {
 	details := &state.CheckInDetails{
 		RealEstate: state.CheckInCollection{
-			Own: home.RealEstate.Own, Total: home.RealEstate.Total, ShowName: home.RealEstate.ShowName,
+			Own: home.RealEstate.Own, Total: home.RealEstate.Total, ShowID: home.RealEstate.ShowID, ShowName: home.RealEstate.ShowName,
 		},
 		Vehicle: state.CheckInCollection{
-			Own: home.Vehicle.Own, Total: home.Vehicle.Total, ShowName: home.Vehicle.ShowName,
+			Own: home.Vehicle.Own, Total: home.Vehicle.Total, ShowID: home.Vehicle.ShowID, ShowName: home.Vehicle.ShowName,
 		},
 	}
 	for _, a := range home.Areas {

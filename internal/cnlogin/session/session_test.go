@@ -911,3 +911,12 @@ func TestLogoutClosesWindowAndReopensOnNextRequest(t *testing.T) {
 	second := rig.openLogin(t)
 	second.waitFor(t, func(m loginui.Model) bool { return m.Screen == "phone" })
 }
+
+func TestNoticeExplainsOptionalStatistics(t *testing.T) {
+	for _, section := range noticeSections() {
+		if strings.Contains(section.Body, "使用统计默认关闭") && strings.Contains(section.Body, "登录信息") && NoticeRevision >= 3 {
+			return
+		}
+	}
+	t.Fatal("登录告知须说明可选统计与登录信息的边界并更新修订号")
+}

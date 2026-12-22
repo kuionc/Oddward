@@ -81,21 +81,21 @@ func checkInErrorKind(err error) state.CheckInFailure {
 func checkInFailureText(kind state.CheckInFailure) string {
 	switch kind {
 	case state.CheckInFailureOffline:
-		return "网络连接失败，请稍后再试"
+		return Localize("网络连接失败，请稍后再试")
 	case state.CheckInFailureAuth:
-		return "塔吉多关联已失效，请重新关联"
+		return Localize("塔吉多关联已失效，请重新关联")
 	case state.CheckInFailureChallenge:
-		return "塔吉多要求人机验证，请先在官方客户端完成签到"
+		return Localize("塔吉多要求人机验证，请先在官方客户端完成签到")
 	case state.CheckInFailureProtocol:
-		return "塔吉多接口已变化，请更新 Oddward"
+		return Localize("塔吉多接口已变化，请更新 Oddward")
 	case state.CheckInFailureMismatch:
-		return "塔吉多登录的账号与已保存的游戏账号不一致"
+		return Localize("塔吉多登录的账号与已保存的游戏账号不一致")
 	case state.CheckInFailureNoRole:
-		return "塔吉多未绑定角色，请先完成关联"
+		return Localize("塔吉多未绑定角色，请先完成关联")
 	case state.CheckInFailureStorage:
-		return "无法读取或保存本地签到记录"
+		return Localize("无法读取或保存本地签到记录")
 	case state.CheckInFailureBusy:
-		return "另一个 Oddward 正在操作签到记录，请稍后再试"
+		return Localize("另一个 Oddward 正在操作签到记录，请稍后再试")
 	}
 	return ""
 }

@@ -52,8 +52,8 @@ func (s *Shell) applyPlayTimeEffect(f state.Effect) bool {
 	switch f.Kind {
 	case state.EffectPlayTimeLoad:
 		s.beginPlayTimeLoad(f.Token, PlayTimeQuery{Year: f.PlayTime.Year, Month: f.PlayTime.Month})
-	case state.EffectPlayTimeDelete:
-		s.beginPlayTimeDelete(f.Token, f.PlayTime.SessionID)
+	case state.EffectPlayTimeDelete, state.EffectPlayTimeUndo:
+		s.beginPlayTimeDelete(f.Token, f.PlayTime.SessionID, f.Kind == state.EffectPlayTimeUndo)
 	case state.EffectPlayTimePickExport:
 		s.beginPlayTimePickExport(f.Token, f.PlayTime.ExportFormat)
 	case state.EffectPlayTimeExport:
@@ -95,10 +95,10 @@ func (s *Shell) beginPlayTimeLoad(token uint64, query PlayTimeQuery) {
 		}
 		s.postPlayTime(ctx, playTimeResult{
 			event: state.Event{
-				Kind:  state.PlayTimeLoaded,
+				Kind: state.PlayTimeLoaded, Now: snap.FetchedAt,
 				Token: token,
 				PlayTime: state.PlayTimePayload{
-					Year:      snap.CalendarYear,
+					SessionID: snap.UndoID, UndoUntil: snap.UndoUntil, Year: snap.CalendarYear,
 					Month:     snap.CalendarMonth,
 					Running:   snap.Summary.ActiveRunning,
 					StartedAt: snap.Summary.ActiveStartedAt,
@@ -109,18 +109,23 @@ func (s *Shell) beginPlayTimeLoad(token uint64, query PlayTimeQuery) {
 	}()
 }
 
-func (s *Shell) beginPlayTimeDelete(token uint64, id int64) {
+func (s *Shell) beginPlayTimeDelete(token uint64, id int64, undo bool) {
 	backend := s.PlayTimeBackend
 	if backend == nil {
 		s.postPlayTime(s.ctx, playTimeResult{
-			event: state.Event{Kind: state.PlayTimeDeleteFailed, Token: token, Message: "时长存储服务不可用。"},
+			event: state.Event{Kind: state.PlayTimeDeleteFailed, Token: token, Message: Localize("时长存储服务不可用。")},
 		})
 		return
 	}
 	ctx := s.ctx
 	go func() {
 		delCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		err := backend.Delete(delCtx, id)
+		run, kind := backend.SoftDelete, state.PlayTimeDeleted
+		if undo {
+			run, kind = backend.UndoDelete, state.PlayTimeRestored
+		}
+		started := time.Now()
+		err := run(delCtx, id)
 		cancel()
 		if err != nil {
 			s.postPlayTime(ctx, playTimeResult{
@@ -129,7 +134,7 @@ func (s *Shell) beginPlayTimeDelete(token uint64, id int64) {
 			return
 		}
 		s.postPlayTime(ctx, playTimeResult{
-			event: state.Event{Kind: state.PlayTimeDeleted, Token: token},
+			event: state.Event{Kind: kind, Token: token, Now: started, PlayTime: state.PlayTimePayload{SessionID: id}},
 		})
 	}()
 }
@@ -138,7 +143,7 @@ func (s *Shell) beginPlayTimePickExport(token uint64, format state.PlayTimeExpor
 	picker := s.PickPlayTimeExport
 	if picker == nil {
 		s.postPlayTime(s.ctx, playTimeResult{
-			event: state.Event{Kind: state.PlayTimeExportFailed, Token: token, Message: "系统文件保存对话框不可用。"},
+			event: state.Event{Kind: state.PlayTimeExportFailed, Token: token, Message: Localize("系统文件保存对话框不可用。")},
 		})
 		return
 	}
@@ -170,7 +175,7 @@ func (s *Shell) beginPlayTimeExport(token uint64, path string, format state.Play
 	backend := s.PlayTimeBackend
 	if backend == nil {
 		s.postPlayTime(s.ctx, playTimeResult{
-			event: state.Event{Kind: state.PlayTimeExportFailed, Token: token, Message: "时长存储服务不可用。"},
+			event: state.Event{Kind: state.PlayTimeExportFailed, Token: token, Message: Localize("时长存储服务不可用。")},
 		})
 		return
 	}

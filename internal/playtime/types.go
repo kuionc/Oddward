@@ -34,7 +34,12 @@ var (
 	ErrNotFound = errors.New("playtime: session not found")
 	// ErrSessionRunning refuses deleting a session that is still live.
 	ErrSessionRunning = errors.New("playtime: cannot delete a running session")
+	// ErrUndoExpired 表示十秒撤销期已经结束。
+	ErrUndoExpired = errors.New("playtime: undo window has expired")
 )
+
+// UndoWindow 是一次游玩记录软删除后可撤销的固定时长。
+const UndoWindow = 10 * time.Second
 
 // Session is one observed game launch and its confirmed runtime.
 type Session struct {
@@ -111,6 +116,7 @@ type DayBucket struct {
 
 // Summary holds overview metrics across all recorded sessions.
 type Summary struct {
+	Hourly         [24]time.Duration
 	TotalDuration  time.Duration
 	TodayDuration  time.Duration
 	WeekDuration   time.Duration

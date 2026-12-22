@@ -4,7 +4,6 @@ package launcher
 
 import (
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -13,215 +12,85 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
-const (
-	skyBarTop     float32 = 14
-	skyBarHeight  float32 = 42
-	skyNavTabH    float32 = 34
-	skyBarLeft    float32 = 24
-	railWidth     float32 = 0 // spatial top-bar layout: zero left sidebar
-	brandMarkSize float32 = 20
-)
-
-type navActiveLensMatch struct{}
-
-// navigation renders Oddward's Spatial Top Sky Bar: the Oddward orbital crest
-// pill anchored top-left and a centered floating Prismatic Liquid Glass island
-// displaying clear icon + label tabs for every destination.
 func (s *Shell) navigation() {
 	items := []struct {
 		key, label, short, icon string
 		page                    state.Page
 	}{
-		{"home", "游戏主页", "主页", "\uE80F", state.Home},
-		{"wish-analysis", "抽卡分析", "抽卡", "\uE9D9", state.WishAnalysis},
-		{"check-in", "每日签到", "签到", "\uE787", state.CheckIn},
-		{"game-data", "游戏数据", "数据", "\uE8A5", state.GameData},
-		{"gallery", "相册", "相册", "\uEB9F", state.Gallery},
+		{"home", Localize("游戏主页"), Localize("主页"), "\uE80F", state.Home},
+		{"wish-analysis", Localize("抽卡分析"), Localize("抽卡"), "\uE9D9", state.WishAnalysis},
+		{"check-in", Localize("每日签到"), Localize("签到"), "\uE787", state.CheckIn},
+		{"game-data", Localize("游戏数据"), Localize("数据"), "\uE8A5", state.GameData},
+		{"gallery", Localize("相册"), Localize("相册"), "\uEB9F", state.Gallery},
+		{"settings", Localize("启动器设置"), Localize("设置"), "\uE713", state.LauncherSettings},
 	}
-	tone := s.tone()
-	toneText := s.toneText()
 
-	// Top-left floating Oddward orbital brand capsule (also drags the window).
-	s.railMark()
-
-	// Top-center floating Prismatic Liquid Glass navigation island.
-	ui.Row().Key("sky-nav-wrap").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(skyBarTop), style.Height(skyBarHeight), style.Justify(style.Center), style.Align(style.Center)).PassThrough(true).Children(func() {
-		ui.Row().Key("rail").Style(style.Height(skyBarHeight), style.Padding(4, 5), style.Gap(3), style.Align(style.Center), style.Radius(skyBarHeight/2), style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: -2, Color: style.RGBA(0, 0, 0, .34)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .26), Clarity: .34, Accent: toneText, OpaqueFill: style.Hex("#161922")}).
-			Children(func() {
-				for _, item := range items {
-					item := item
-					selected := s.Model.Page == item.page
-					color := style.RGBA(232, 238, 248, .72)
-					if selected {
-						color = paper
-					}
-					hoverFill := style.RGBA(255, 255, 255, .10)
-					if selected {
-						hoverFill = style.Transparent
-					}
-					hoverAttr := style.Of(style.Background(hoverFill), style.TextColor(paper))
-					attrs := []style.Attr{
-						style.Height(skyNavTabH), style.Padding(0, 12), style.Gap(6), style.Radius(skyNavTabH / 2),
-						style.Justify(style.Center), style.Align(style.Center),
-						style.Background(style.Transparent), style.TextColor(color),
-						style.Hover(hoverAttr), style.FocusVisible(hoverAttr),
-						style.Pressed(style.Background(style.RGBA(255, 255, 255, .18))),
-					}
-					if tr := s.colorTransition(); tr != (style.Attr{}) {
-						attrs = append(attrs, tr)
-					}
-					b := ui.ButtonBase().Key(item.key).Label(item.label).Tooltip(item.label).Style(attrs...)
-					if selected {
-						b.Current(ui.CurrentPage).Ref(&s.navigationFocus)
-						if sig := s.rx.sig; sig != nil && sig.pendingNavFocus {
-							sig.pendingNavFocus = false
-							b.Focus()
-						}
-					}
-					b.Children(func() {
-						if selected {
-							// Luminous gliding crystal lens anchored quietly behind icon & label.
-							lensAttrs := []style.Attr{
-								style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Radius(skyNavTabH / 2),
-								ui.GradientFill(ui.RadialGradient{
-									Center: ui.Point{X: .5, Y: .65},
-									Radius: 48,
-									Stops: []ui.GradientStop{
-										{Color: tone.Alpha(.34), At: 0},
-										{Color: pureWhite.Alpha(.13), At: .62},
-										{Color: pureWhite.Alpha(.05), At: 1},
-									},
-								}),
-								style.BorderWidth(1), style.BorderColor(pureWhite.Alpha(.24)),
-							}
-							if s.motion() {
-								lensAttrs = append(lensAttrs, ui.Animate(&ui.Transition{
-									Match:     navActiveLensMatch{},
-									Position:  true,
-									Size:      true,
-									Colors:    true,
-									Animation: ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.12}},
-								}))
-							}
-							ui.Box().Key("nav-active-lens").Style(lensAttrs...).PassThrough(true)
-							ui.Box().Style(style.Position(style.Absolute), style.Left(18), style.Right(18), style.Bottom(2), style.Height(2), style.Radius(1), style.Background(toneText), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 8, Spread: 0, Color: toneText.Alpha(.85)})).PassThrough(true)
-						}
-						if icon := lookupLauncherIcon(item.icon); icon != nil {
-							ui.Icon(icon).Style(style.FontSize(15))
-						}
-						weight := 500
-						if selected {
-							weight = 600
-						}
-						ui.Text(item.short).Style(style.FontSize(12.5), style.FontWeight(style.Weight(weight)), style.SingleLine(true)).PassThrough(true)
-					}).OnClick(func() {
-						s.Dispatch(state.Event{Kind: state.Navigate, Page: item.page})
-					})
+	tone := s.toneText()
+	station := s.stationTheme()
+	rail := ui.Box().Key("rail").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(railWidth), style.Background(bezel))
+	if station {
+		rail.Style(style.Background(stationRail))
+	}
+	rail.Children(func() {
+		if station {
+			ui.Box().Style(style.Position(style.Absolute), style.Left(24), style.Top(80), style.Width(28), style.Height(1), style.Background(hairline)).PassThrough(true)
+		}
+		ui.Box().Key("rail-mark").DragWindow().Style(style.Width(railWidth), style.Height(84), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(brandSymbol()).Style(style.Width(brandMarkSize), style.Height(brandMarkSize), style.TextColor(tone)).Label(Localize("Oddward 标志")).PassThrough(true)
+		})
+		for i, item := range items {
+			selected := s.Model.Page == item.page
+			fg, fill := muted, style.Transparent
+			if selected {
+				fg, fill = tone, s.tone().Alpha(.15)
+			}
+			pos := style.Top(float32(90 + i*70))
+			if station {
+				pos = style.Top(float32(105 + i*75))
+			}
+			if item.page == state.LauncherSettings {
+				pos = style.Bottom(14)
+			}
+			hover := style.Of(style.Background(paper.Alpha(.1)), style.TextColor(paper))
+			attrs := []style.Attr{style.Position(style.Absolute), pos, style.Left(8), style.Width(60), style.Height(railTileHeight), style.Radius(16), style.Gap(5), style.Align(style.Center), style.Justify(style.Center), style.Background(fill), style.TextColor(fg), style.Hover(hover), style.FocusVisible(hover), style.Pressed(style.Background(paper.Alpha(.18)))}
+			if station && selected {
+				attrs = append(attrs, style.BorderWidth(1), style.BorderColor(tone.Alpha(.16)))
+			}
+			if station && item.page == state.LauncherSettings {
+				attrs = append(attrs, style.Height(48))
+			}
+			if tr := s.colorTransition(); tr != (style.Attr{}) {
+				attrs = append(attrs, tr)
+			}
+			b := ui.ButtonBase().Key(item.key).Label(item.label).Tooltip(item.label).Style(attrs...)
+			if selected {
+				b.Current(ui.CurrentPage).Ref(&s.navigationFocus)
+				if sig := s.rx.sig; sig != nil && sig.pendingNavFocus {
+					sig.pendingNavFocus = false
+					b.Focus()
 				}
-			})
+			}
+
+			b.Children(func() {
+				if selected {
+					ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(style.Percent(50)), style.Margin(-12, 0, 0, 0), style.Width(3), style.Height(24), style.Radius(2), style.Background(tone)).PassThrough(true)
+				}
+				ui.Box().Style(style.Width(60), style.Align(style.Center), style.Gap(5)).PassThrough(true).Children(func() {
+					if station {
+						glyph(item.icon, 24)
+						if item.page != state.LauncherSettings {
+							ui.Text(item.short).Style(style.Width(60), style.TextAlign(style.Center), style.SingleLine(true), style.FontSize(13), style.FontWeight(600), style.LetterSpacing(.5)).PassThrough(true)
+						}
+						return
+					}
+					glyph(item.icon, 22)
+					ui.Text(item.short).Style(style.Width(60), style.TextAlign(style.Center), style.SingleLine(true), style.FontSize(12), style.FontWeight(600)).PassThrough(true)
+				})
+			}).OnClick(func() { s.Dispatch(state.Event{Kind: state.Navigate, Page: item.page}) })
+		}
 	})
 }
 
 var brandSymbol = sync.OnceValue(func() *ui.SVG {
 	return ui.MustParseSVG(branding.SymbolSVG)
 })
-
-// railMark floats Oddward's Anomaly Eye + wordmark inside a top-left Prismatic
-// Liquid Glass capsule that doubles as a window drag handle.
-func (s *Shell) railMark() {
-	toneText := s.toneText()
-	ui.Row().Key("rail-mark-row").Style(style.Position(style.Absolute), style.Left(skyBarLeft), style.Top(skyBarTop), style.Height(skyBarHeight), style.Gap(8), style.Align(style.Center)).Children(func() {
-		pill := ui.Row().Key("rail-mark").Style(style.Height(skyBarHeight), style.Padding(0, 14, 0, 6), style.Gap(8), style.Radius(skyBarHeight/2), style.Align(style.Center), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 28, Spread: -2, Color: style.RGBA(0, 0, 0, .30)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .24), Accent: toneText, OpaqueFill: style.Hex("#161922")}).
-			DragWindow()
-		pill.Children(func() {
-			crest := ui.Box().Style(style.Width(30), style.Height(30), style.Justify(style.Center), style.Align(style.Center)).PassThrough(true)
-			crest.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-				if !pt.Preferences().HighContrast {
-					paintAnomalyRingAccent(pt, r, pureWhite.Alpha(.38), toneText)
-				}
-			})
-			crest.Children(func() {
-				ui.Icon(brandSymbol()).Style(style.Width(brandMarkSize), style.Height(brandMarkSize), style.TextColor(paper)).Label("Oddward 标志").PassThrough(true)
-			})
-			mono("ODDWARD", 11.5).Style(style.FontWeight(700), style.LetterSpacing(2.0), style.TextColor(paper.Alpha(.92))).PassThrough(true)
-		})
-	})
-}
-
-// settingsSkyButton renders the launcher settings orb inside the unified
-// top-right utility & window controls capsule.
-func (s *Shell) settingsSkyButtonMount() {
-	sig := s.ensureSignals()
-	isSelected := func() bool {
-		return sig.page.Get() == state.LauncherSettings
-	}
-	attrs := []style.Attr{
-		style.Width(captionSize), style.Height(captionSize), style.Radius(captionSize / 2),
-		style.Justify(style.Center), style.Align(style.Center),
-		style.Background(style.Transparent),
-		style.TextColor(func() style.Color {
-			if isSelected() {
-				return paper
-			}
-			return style.RGBA(235, 240, 250, .82)
-		}),
-		style.Dynamic(func() style.Attr {
-			hoverFill := style.RGBA(255, 255, 255, .13)
-			if isSelected() {
-				hoverFill = style.Transparent
-			}
-			hoverAttr := style.Of(style.Background(hoverFill), style.TextColor(paper))
-			return style.Of(style.Hover(hoverAttr), style.FocusVisible(hoverAttr))
-		}),
-		style.Pressed(style.Background(style.RGBA(255, 255, 255, .20))),
-		style.Dynamic(func() style.Attr {
-			_ = sig.chrome.Get()
-			return s.colorTransition()
-		}),
-	}
-	settings := ui.ButtonBase().Key("settings").Label("启动器设置").Tooltip("启动器设置").Style(attrs...)
-	syncCurrent := func(page state.Page) {
-		if page == state.LauncherSettings {
-			settings.Current(ui.CurrentPage)
-		} else {
-			settings.Current(0)
-		}
-	}
-	syncCurrent(s.Model.Page)
-	ui.Watch(sig.page.Get, func(page, _ state.Page) {
-		syncCurrent(page)
-	})
-	settings.Children(func() {
-		ui.Show(isSelected, func() {
-			glowAttrs := []style.Attr{
-				style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Radius(captionSize / 2),
-				style.Dynamic(func() style.Attr {
-					tone := sig.tone.Get()
-					return ui.GradientFill(ui.RadialGradient{
-						Radius: captionSize * .56,
-						Stops: []ui.GradientStop{
-							{Color: tone.Alpha(.42), At: 0},
-							{Color: pureWhite.Alpha(.12), At: 1},
-						},
-					})
-				}),
-				style.BorderWidth(1),
-				style.BorderColor(func() style.Color {
-					_ = sig.tone.Get()
-					return s.toneText().Alpha(.55)
-				}),
-			}
-			if s.motion() {
-				glowAttrs = append(glowAttrs,
-					style.Enter(style.Opacity(0), style.Scale(0.84)),
-					style.Exit(style.Opacity(0), style.Scale(0.84)),
-					ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: pageEaseOut}, ExitDuration: 130 * time.Millisecond}),
-				)
-			}
-			ui.Box().Style(glowAttrs...).PassThrough(true)
-		})
-		glyph("\uE713", 15)
-	}).OnClick(func() {
-		s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
-	})
-}

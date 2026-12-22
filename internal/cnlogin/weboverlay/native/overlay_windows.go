@@ -19,6 +19,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/cnproto"
 	"github.com/nerv-base/Oddward/internal/cnlogin/weboverlay"
 	"github.com/nerv-base/Oddward/internal/overlaywin"
+	"github.com/nerv-base/Oddward/internal/uitext"
 )
 
 var errWindowCreate = errors.New("weboverlay/native: failed to create webview window")
@@ -975,7 +976,7 @@ func (c *controller) createStandaloneWindow() error {
 	bounds := overlaywin.Rect{X: 120, Y: 80, W: 1120, H: 680}
 	if c.useChrome {
 		cw := mygo.NewWindow(mygo.WindowOptions{
-			Title:             "Oddward 活动页面",
+			Title:             uitext.Localize("Oddward 活动页面"),
 			Width:             int(bounds.W),
 			Height:            int(bounds.H),
 			Frameless:         true,
@@ -995,7 +996,7 @@ func (c *controller) createStandaloneWindow() error {
 		dpi := overlaywin.WindowDPI(cw.NativeHandle())
 		_, _, _, _, webRect := c.computeWebChildRect(bounds, dpi)
 		w := mygo.NewWindow(mygo.WindowOptions{
-			Title:             "Oddward 活动内容",
+			Title:             uitext.Localize("Oddward 活动内容"),
 			URL:               c.activeURL,
 			Width:             int(webRect.W),
 			Height:            int(webRect.H),
@@ -1026,7 +1027,7 @@ func (c *controller) createStandaloneWindow() error {
 	}
 
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Title:             "Oddward 活动页面",
+		Title:             uitext.Localize("Oddward 活动页面"),
 		URL:               c.activeURL,
 		Width:             int(bounds.W),
 		Height:            int(bounds.H),
@@ -1054,7 +1055,7 @@ func (c *controller) createOverlayWindow(targetHWND uintptr, bounds overlaywin.R
 	err := overlaywin.WithThreadDPI(targetHWND, func() error {
 		if c.useChrome {
 			cw = mygo.NewWindow(mygo.WindowOptions{
-				Title:             "Oddward 活动页面",
+				Title:             uitext.Localize("Oddward 活动页面"),
 				Width:             int(bounds.W),
 				Height:            int(bounds.H),
 				X:                 int(bounds.X),
@@ -1077,7 +1078,7 @@ func (c *controller) createOverlayWindow(targetHWND uintptr, bounds overlaywin.R
 			dpi := overlaywin.WindowDPI(cw.NativeHandle())
 			_, _, _, _, webRect := c.computeWebChildRect(bounds, dpi)
 			w = mygo.NewWindow(mygo.WindowOptions{
-				Title:             "Oddward 活动内容",
+				Title:             uitext.Localize("Oddward 活动内容"),
 				URL:               c.activeURL,
 				Width:             int(webRect.W),
 				Height:            int(webRect.H),
@@ -1113,7 +1114,7 @@ func (c *controller) createOverlayWindow(targetHWND uintptr, bounds overlaywin.R
 
 		rx, ry, rw, rh := weboverlay.ComputeRect(c.activeLayout, bounds.W, bounds.H)
 		w = mygo.NewWindow(mygo.WindowOptions{
-			Title:             "Oddward 活动页面",
+			Title:             uitext.Localize("Oddward 活动页面"),
 			URL:               c.activeURL,
 			Width:             int(rw),
 			Height:            int(rh),

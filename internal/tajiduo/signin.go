@@ -47,8 +47,8 @@ type RoleCharacter struct {
 
 // RoleCollection is one ownership summary (real estate or vehicles).
 type RoleCollection struct {
-	Own, Total int
-	ShowName   string
+	Own, Total       int
+	ShowID, ShowName string
 }
 
 // RoleHome is the role status the official role-home page shows.
@@ -377,6 +377,9 @@ func roleCollection(v any) RoleCollection {
 		return RoleCollection{}
 	}
 	out := RoleCollection{Own: own, Total: total}
+	if id, ok := text(m["showId"]); ok {
+		out.ShowID = strings.TrimSpace(id)
+	}
 	if name, ok := text(m["showName"]); ok {
 		out.ShowName = strings.TrimSpace(name)
 	}

@@ -229,6 +229,17 @@ func (f *fakeNetwork) Apply(_ context.Context, n state.NetworkState) error {
 	return nil
 }
 
+func scrollNetworkTo(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	box, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("找不到网络设置项 %s", label)
+	}
+	tt.Scroll(ui.Point{X: 650, Y: 400}, 0, box.Y-310)
+	tt.Advance(time.Second)
+	tt.Frame()
+}
+
 func TestNetworkPanelEditsAFormAndSavesOnce(t *testing.T) {
 	m := settled(state.Ready)
 	m.Network = state.NetworkState{MirrorPrefix: "https://gh-proxy.com/"}
@@ -243,9 +254,11 @@ func TestNetworkPanelEditsAFormAndSavesOnce(t *testing.T) {
 	if s.Model.Page != state.LauncherSettings || s.Model.Overlay != state.NoOverlay || s.Model.SettingsSection != state.SettingsNetwork || !tt.HasText("跟随系统") {
 		t.Fatal("network panel missing")
 	}
+	scrollNetworkTo(t, tt, "自定义")
 	if err := tt.Click("自定义"); err != nil {
 		t.Fatal(err)
 	}
+	scrollNetworkTo(t, tt, "代理地址")
 	if err := tt.Click("代理地址"); err != nil {
 		t.Fatal(err)
 	}
@@ -253,6 +266,7 @@ func TestNetworkPanelEditsAFormAndSavesOnce(t *testing.T) {
 	if clickFailed(tt, "关于") || clickFailed(tt, "下载与网络") || s.NetworkForm.ProxyURL != "socks5://127.0.0.1:1080" {
 		t.Fatal("switching settings sections must preserve unsaved network edits")
 	}
+	scrollNetworkTo(t, tt, "GitHub 加速")
 	if err := tt.Click("GitHub 加速"); err != nil {
 		t.Fatal(err)
 	}
@@ -264,6 +278,7 @@ func TestNetworkPanelEditsAFormAndSavesOnce(t *testing.T) {
 	if !ok || save.Y+save.H > panel.Bounds.Y+panel.Bounds.H {
 		t.Fatalf("save must stay reachable at the minimum window: %+v in %+v", save, panel.Bounds)
 	}
+	scrollNetworkTo(t, tt, "保存")
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
 	}
@@ -286,6 +301,7 @@ func TestNetworkPanelShowsWhyASaveFailed(t *testing.T) {
 	s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
 	s.selectSettingsSection(state.SettingsNetwork)
 	tt.Frame()
+	scrollNetworkTo(t, tt, "保存")
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
 	}

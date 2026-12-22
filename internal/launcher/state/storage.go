@@ -41,6 +41,9 @@ const (
 	StorageClearRequested
 	StorageCleared
 	StorageClearFailed
+	StoragePreviewClear
+	StorageCancelClear
+	StorageConfirmClear
 )
 
 const (
@@ -93,6 +96,8 @@ func (u StorageUsage) ClearableBytes(kind StorageCacheKind) int64 {
 
 // StorageState tracks the Settings -> Files storage breakdown and cache clearing.
 type StorageState struct {
+	Confirming   bool
+	PendingKind  StorageCacheKind
 	Phase        StoragePhase
 	Loaded       bool
 	Token        uint64
@@ -143,6 +148,27 @@ func reduceStorage(m Model, e Event) (Model, []Effect, bool) {
 		s.Phase = StorageFailed
 		s.Error = e.Message
 		return m, nil, true
+	case StoragePreviewClear:
+		if m.Page == LauncherSettings && m.SettingsSection == SettingsFiles && m.Overlay == NoOverlay && !s.Confirming && s.Phase != StorageScanning && s.Phase != StorageClearing && s.Loaded && s.Usage.ClearableBytes(e.Storage.Kind) > 0 {
+			s.Confirming = true
+			s.PendingKind = e.Storage.Kind
+		}
+		return m, nil, true
+	case StorageCancelClear:
+		s.Confirming = false
+		s.PendingKind = 0
+		return m, nil, true
+	case StorageConfirmClear:
+		if !s.Confirming {
+			return m, nil, true
+		}
+		kind := s.PendingKind
+		s.Confirming = false
+		s.PendingKind = 0
+		if m.Page != LauncherSettings || m.SettingsSection != SettingsFiles || m.Overlay != NoOverlay {
+			return m, nil, true
+		}
+		return reduceStorage(m, Event{Kind: StorageClearRequested, Storage: StoragePayload{Kind: kind}})
 	case StorageClearRequested:
 		if s.Phase == StorageScanning || s.Phase == StorageClearing {
 			return m, nil, true

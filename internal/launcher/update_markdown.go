@@ -378,7 +378,7 @@ func (s *Shell) renderHeroPoster(c *ui.Context, hero releaseHeroCover, maxW, max
 	slot := s.loadUpdateNotesImageSlot(c, hero.ImageURL)
 	label := hero.Alt
 	if label == "" {
-		label = "版本封面插画"
+		label = Localize("版本封面插画")
 	}
 	ui.Column().Key("update-hero-poster").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(8)).Children(func() {
 		ui.Show(func() bool {
@@ -430,7 +430,7 @@ func (s *Shell) renderHeroPoster(c *ui.Context, hero releaseHeroCover, maxW, max
 				ui.Box().Style(style.TextColor(muted)).Children(func() { glyph("\uE91B", 20) })
 				ui.Text(func() string {
 					if slot.statSig.Get() == updateImgLoading {
-						return "正在加载封面…"
+						return Localize("正在加载封面…")
 					}
 					return label
 				}).Style(style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true))
@@ -444,7 +444,7 @@ func (s *Shell) renderHeroPoster(c *ui.Context, hero releaseHeroCover, maxW, max
 				}
 				if s.OpenURL != nil {
 					linkURL := hero.CreditLinkURL
-					b := ui.ButtonBase().Key("update-cover-credit").Label("插画作者 "+hero.CreditLinkLabel).Style(
+					b := ui.ButtonBase().Key("update-cover-credit").Label(Localize("插画作者 ")+hero.CreditLinkLabel).Style(
 						style.Padding(0), style.Gap(3), style.Align(style.Center),
 						style.Background(style.Transparent), style.TextColor(s.toneText()),
 						style.Hover(style.TextColor(paper)),
@@ -504,7 +504,7 @@ func (s *Shell) renderUpdateMarkdownImageBlock(c *ui.Context, d *parser.Document
 			slot := s.loadUpdateNotesImageSlot(c, item.dest)
 			label := item.alt
 			if label == "" {
-				label = "版本插画"
+				label = Localize("版本插画")
 			}
 			ui.Show(func() bool {
 				return slot.sig.Get() != nil
@@ -574,7 +574,7 @@ func (s *Shell) renderUpdateMarkdownImageBlock(c *ui.Context, d *parser.Document
 					ui.Box().Style(style.TextColor(muted)).Children(func() { glyph("\uE91B", 15) })
 					ui.Text(func() string {
 						if slot.statSig.Get() == updateImgLoading {
-							return "正在加载插画 · " + label
+							return Localize("正在加载插画 · ") + label
 						}
 						return label
 					}).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))

@@ -118,3 +118,7 @@ normalized hashes before preparing the distribution directory.
 Proprietary game SDKs, game binaries, logos, videos, fonts and other game media
 are not distributed by this license bundle. Their owners' terms remain
 applicable; Oddward's license grants no rights to redistribute them.
+
+## Kubai Icons
+
+Static line paths adapted from [Kubai Icons, MyGo v0.28.2](https://github.com/kubai087/kubai-icons/tree/fafae2d25182d45076f64ebd2a4e7994e7406f54/packages/mygo). Copyright (c) 2026 Kubai087 and the Kubai Icons contributors. MIT license in `kubai/kubai-icons.txt`.

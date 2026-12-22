@@ -69,7 +69,7 @@ type UI struct {
 }
 
 func DefaultUI() UI {
-	return UI{CloseToTray: true, AccentFollow: true, CheckUpdates: true}
+	return UI{CloseToTray: true, AccentFollow: false, CheckUpdates: true}
 }
 
 // Downloads holds the transfer settings the user can still choose. Parallel

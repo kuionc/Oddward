@@ -34,7 +34,7 @@ func (s *Shell) evaluateMediaBar(c *ui.Context) {
 	if near && s.locateShown {
 		// The first-run link hangs into this strip. Do not open the lane under
 		// a control the user is already reaching for.
-		link := locateActionBounds(bounds.W, bounds.H)
+		link := s.locateActionBounds(bounds.W, bounds.H)
 		near = x < link.X || x >= link.X+link.W || y < link.Y || y >= link.Y+link.H
 	}
 	focused := s.mediaFocus.FocusWithin()
@@ -64,8 +64,7 @@ func (s *Shell) mediaBarMount() {
 
 func (s *Shell) mediaBar(c *ui.Context) {
 	sig := s.ensureSignals()
-	// A feather-light edge shade keeps the wallpaper unblurred while cradling
-	// the centered controls inside a compact floating Liquid Glass capsule.
+	// 边缘压暗以便在明亮背景上识别播放控件。
 	attrs := []style.Attr{
 		style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(consoleHeight),
 		style.Dynamic(func() style.Attr {
@@ -88,7 +87,7 @@ func (s *Shell) mediaBar(c *ui.Context) {
 		)
 	}
 	bar := ui.Box().Key("media-bar").Style(attrs...).
-		Role(ui.RoleToolbar).Label("背景播放控制").
+		Role(ui.RoleToolbar).Label(Localize("背景播放控制")).
 		Focusable().TabStop(false).Ref(&s.mediaFocus)
 	ui.OnCleanup(func() {
 		if s.mediaFocus == bar {
@@ -104,37 +103,37 @@ func (s *Shell) mediaBar(c *ui.Context) {
 	})
 	bar.Children(func() {
 		ui.Row().Key("media-icons").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(8), style.Height(40), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
-			ui.Row().Key("media-capsule").Style(style.Height(40), style.Padding(4, 6), style.Gap(4), style.Radius(20), style.Align(style.Center), style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 30, Spread: -2, Color: style.RGBA(0, 0, 0, .36)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .30), Accent: s.toneText(), OpaqueFill: style.Hex("#161922")}).
+			ui.Row().Key("media-capsule").Style(style.Height(40), style.Padding(4, 6), style.Gap(4), style.Radius(20), style.Align(style.Center), style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 30, Spread: -2, Color: style.RGBA(0, 0, 0, .36)})).Style(style.Background(albumBase)).
 				Children(func() {
 					ui.Dynamic(func() {
 						_ = sig.mediaBar.Get()
 						_ = sig.chrome.Get()
 						s.mediaControl()
 					})
-					iconButton("background-settings", "背景设置", "\uE713", 32, func() { s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings, FromMedia: true}) }).Style(style.Radius(16), style.TextColor(paper))
-					iconButton("hide-media-bar", "收起控制台", "\uE8BB", 32, s.dismissMediaBar).Style(style.Radius(16), style.TextColor(paper))
+					iconButton("background-settings", Localize("背景设置"), "\uE713", 32, func() { s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings, FromMedia: true}) }).Style(style.Radius(16), style.TextColor(paper))
+					iconButton("hide-media-bar", Localize("收起控制台"), "\uE8BB", 32, s.dismissMediaBar).Style(style.Radius(16), style.TextColor(paper))
 				})
 		})
 	})
 }
 
 func (s *Shell) mediaControl() {
-	label, icon := "暂停动态背景", "\uE769"
+	label, icon := Localize("暂停动态背景"), "\uE769"
 	if !s.Model.AnimateBackground() {
-		label, icon = "播放动态背景", "\uE768"
+		label, icon = Localize("播放动态背景"), "\uE768"
 	}
-	status := "暂停视频并显示静态背景"
+	status := Localize("暂停视频并显示静态背景")
 	if !s.Model.AnimateBackground() {
-		status = "播放动态背景 · 静音循环"
+		status = Localize("播放动态背景 · 静音循环")
 	}
 	if s.Model.Media == state.MediaLoading {
-		status = "正在加载视频，暂显静态背景"
+		status = Localize("正在加载视频，暂显静态背景")
 	}
 	if s.Model.Media == state.MediaUnavailable {
-		status = "视频不可用，显示静态背景"
+		status = Localize("视频不可用，显示静态背景")
 	}
 	if s.Model.ReducedMotion || s.Model.SystemReducedMotion {
-		status = "减少动态效果已开启，可在设置中调整"
+		status = Localize("减少动态效果已开启，可在设置中调整")
 	}
 	attrs := []style.Attr{
 		style.Width(32), style.Height(32), style.Radius(16),

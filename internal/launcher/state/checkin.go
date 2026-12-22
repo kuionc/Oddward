@@ -142,8 +142,8 @@ type CheckInCharacter struct {
 
 // CheckInCollection is one ownership summary (real estate or vehicles).
 type CheckInCollection struct {
-	Own, Total int
-	ShowName   string
+	Own, Total       int
+	ShowID, ShowName string
 }
 
 // CheckInDetails is the optional game-data payload. It lives behind a pointer
@@ -520,6 +520,9 @@ func ReduceCheckIn(m Model, e Event) (Model, []Effect, bool) {
 		c.StatusPhase = CheckStatusReady
 		c.StatusFailure = CheckInFailureNone
 		c.Role = e.Check.Role
+		if a := m.alertSlot(c.AccountID); a != nil && a.Percent > 0 && a.observe(*c) {
+			return m, []Effect{{Kind: PersistStation}}, true
+		}
 		return m, nil, true
 	case CheckInStatusFailed:
 		if e.Token == 0 || e.Token != c.StatusToken {

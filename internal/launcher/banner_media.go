@@ -227,7 +227,7 @@ func (s *Shell) bannerSelector() {
 			index := index
 			title, _, _, _ := s.Model.NewsBanners.At(index)
 			selected := s.Model.NewsIndex == index
-			b := ui.ButtonBase().Key(fmt.Sprintf("banner-%d", index)).Label(fmt.Sprintf("官方轮播封面 %d", index+1)).Tooltip(title).Style(style.Width(20), style.Height(16), style.Justify(style.Center), style.Align(style.Center), style.Background(style.Transparent)).Role(ui.RoleTab).Checked(selected)
+			b := ui.ButtonBase().Key(fmt.Sprintf("banner-%d", index)).Label(fmt.Sprintf(Localize("官方轮播封面 %d"), index+1)).Tooltip(title).Style(style.Width(20), style.Height(16), style.Justify(style.Center), style.Align(style.Center), style.Background(style.Transparent)).Role(ui.RoleTab).Checked(selected)
 			b.Children(func() {
 				color, width := style.RGBA(245, 247, 250, .58), float32(6)
 				if selected {

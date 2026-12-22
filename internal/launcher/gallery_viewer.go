@@ -82,9 +82,9 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 		return g.AlbumModalOpen || g.TagModalOpen || g.ConfirmDeleteID != 0
 	}
 
-	dialogLabel := "图片查看器：" + asset.FileName
+	dialogLabel := Localize("图片查看器：") + asset.FileName
 	if asset.IsVideo() {
-		dialogLabel = "视频播放器：" + asset.FileName
+		dialogLabel = Localize("视频播放器：") + asset.FileName
 	}
 
 	ui.Overlay(func() {
@@ -206,10 +206,10 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 				idx := s.galleryAssetIndex(cur.ID)
 				total := len(s.gallery.assets)
 
-				// Floating Left / Right Liquid Glass navigation orbs.
+				// 上一张与下一张。
 				if idx > 0 {
 					ui.Box().Style(style.Position(style.Absolute), style.Left(18), style.Top(style.Percent(50)), style.Y(-22)).Children(func() {
-						ui.ButtonBase().Key("gallery-viewer-prev").Label("上一项").Tooltip("上一项 (Left)").
+						ui.ButtonBase().Key("gallery-viewer-prev").Label(Localize("上一项")).Tooltip(Localize("上一项 (Left)")).
 							Style(
 								style.Width(44), style.Height(44), style.Radius(22),
 								style.Justify(style.Center), style.Align(style.Center),
@@ -217,7 +217,7 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 								style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 30, Spread: -2, Color: style.RGBA(0, 0, 0, .38)}),
 								style.FocusVisible(style.BorderWidth(1), style.BorderColor(tone)),
 							).
-							Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .36), Interactive: s.motion(), Accent: s.toneText(), OpaqueFill: s.theme.Surface}).
+							Style(style.Background(albumBase)).
 							Children(func() { glyph("\uE72B", 18) }).
 							OnClick(func() {
 								s.Dispatch(state.Event{Kind: state.GalleryViewerStep, Gallery: state.GalleryPayload{Step: -1}})
@@ -226,7 +226,7 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 				}
 				if idx >= 0 && idx+1 < total {
 					ui.Box().Style(style.Position(style.Absolute), style.Right(18), style.Top(style.Percent(50)), style.Y(-22)).Children(func() {
-						ui.ButtonBase().Key("gallery-viewer-next").Label("下一项").Tooltip("下一项 (Right)").
+						ui.ButtonBase().Key("gallery-viewer-next").Label(Localize("下一项")).Tooltip(Localize("下一项 (Right)")).
 							Style(
 								style.Width(44), style.Height(44), style.Radius(22),
 								style.Justify(style.Center), style.Align(style.Center),
@@ -234,7 +234,7 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 								style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 30, Spread: -2, Color: style.RGBA(0, 0, 0, .38)}),
 								style.FocusVisible(style.BorderWidth(1), style.BorderColor(tone)),
 							).
-							Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .36), Interactive: s.motion(), Accent: s.toneText(), OpaqueFill: s.theme.Surface}).
+							Style(style.Background(albumBase)).
 							Children(func() { glyph("\uE76C", 18) }).
 							OnClick(func() {
 								s.Dispatch(state.Event{Kind: state.GalleryViewerStep, Gallery: state.GalleryPayload{Step: 1}})
@@ -242,7 +242,7 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 					})
 				}
 
-				// Floating Prismatic Liquid Glass top bar.
+				// 顶部工具栏。
 				ui.Row().Key("gallery-viewer-topbar").Style(
 					style.Position(style.Absolute),
 					style.Left(18), style.Right(18), style.Top(12),
@@ -250,7 +250,7 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 					style.Padding(0, 16), style.Radius(24),
 					style.Align(style.Center), style.Gap(10),
 					style.Shadow(style.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -2, Color: style.RGBA(0, 0, 0, .42)}),
-				).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .44), Clarity: .30, Accent: s.toneText(), OpaqueFill: s.theme.Surface}).
+				).Style(style.Background(albumBase)).
 					Children(func() {
 						if cur.IsVideo() {
 							ui.Box().Style(style.TextColor(tone)).Children(func() { glyph("\uE714", 16) })
@@ -269,10 +269,10 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 								_ = sig.galleryViewer.Get()
 								_, isFull, loading, _ := s.galleryViewerBitmap(cur.ID)
 								if loading && !isFull {
-									ui.Text("原图加载中…").Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
+									ui.Text(Localize("原图加载中…")).Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
 								}
 							})
-							s.gallerySmallButton("gallery-zoom-out", "−", false).Label("缩小").Style(style.Width(32), style.Padding(0)).OnClick(func() {
+							s.gallerySmallButton("gallery-zoom-out", "−", false).Label(Localize("缩小")).Style(style.Width(32), style.Padding(0)).OnClick(func() {
 								galleryAdjustZoom(v, 1/galleryZoomStep)
 								s.markDirty(dirtyGalleryViewer)
 							})
@@ -284,27 +284,27 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 								}
 								mono(fmt.Sprintf("%d%%", zoomPct), 12).Style(style.TextColor(paper), style.Width(48), style.TextAlign(style.Center))
 							})
-							s.gallerySmallButton("gallery-zoom-in", "+", false).Label("放大").Style(style.Width(32), style.Padding(0)).OnClick(func() {
+							s.gallerySmallButton("gallery-zoom-in", "+", false).Label(Localize("放大")).Style(style.Width(32), style.Padding(0)).OnClick(func() {
 								galleryAdjustZoom(v, galleryZoomStep)
 								s.markDirty(dirtyGalleryViewer)
 							})
-							s.gallerySmallButton("gallery-zoom-fit", "适应窗口", false).OnClick(func() {
+							s.gallerySmallButton("gallery-zoom-fit", Localize("适应窗口"), false).OnClick(func() {
 								v.fit, v.panX, v.panY = true, 0, 0
 								s.markDirty(dirtyGalleryViewer)
 							})
-							s.gallerySmallButton("gallery-zoom-actual", "实际尺寸", false).OnClick(func() {
+							s.gallerySmallButton("gallery-zoom-actual", Localize("实际尺寸"), false).OnClick(func() {
 								v.fit, v.zoom, v.panX, v.panY = false, 1, 0, 0
 								s.markDirty(dirtyGalleryViewer)
 							})
 						}
-						iconButton("gallery-viewer-close", "关闭查看器", "\uE8BB", 32, func() {
+						iconButton("gallery-viewer-close", Localize("关闭查看器"), "\uE8BB", 32, func() {
 							s.closeGalleryVideo()
 							s.rescheduleTimers()
 							s.Dispatch(state.Event{Kind: state.GalleryCloseViewer})
 						})
 					})
 
-				// Floating Prismatic Liquid Glass bottom dock.
+				// 底部工具栏。
 				ui.Row().Key("gallery-viewer-footer").Style(
 					style.Position(style.Absolute),
 					style.Left(18), style.Right(18), style.Bottom(12),
@@ -312,7 +312,7 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 					style.Padding(0, 16), style.Radius(24),
 					style.Align(style.Center), style.Gap(8),
 					style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 38, Spread: -2, Color: style.RGBA(0, 0, 0, .44)}),
-				).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .46), Clarity: .30, Accent: s.toneText(), OpaqueFill: s.theme.Surface}).
+				).Style(style.Background(albumBase)).
 					Children(func() {
 						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
 							metaLine := galleryViewerMetaLine(cur, s.WishLocation)
@@ -322,12 +322,12 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 						})
 
 						// Favorite toggle.
-						favLabel := "收藏"
+						favLabel := Localize("收藏")
 						favIcon := "\uEB51"
 						favBorder := hairline
 						favColor := paper
 						if cur.Favorited {
-							favLabel = "取消收藏"
+							favLabel = Localize("取消收藏")
 							favIcon = "\uEB52"
 							favBorder = tone.Alpha(.55)
 							favColor = tone
@@ -345,30 +345,30 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 								s.Dispatch(state.Event{Kind: state.GalleryToggleFavorite, Enabled: !cur.Favorited, Gallery: state.GalleryPayload{AssetID: cur.ID}})
 							})
 
-						s.gallerySmallButton("gallery-viewer-album", "相册", g.Busy).OnClick(func() {
+						s.gallerySmallButton("gallery-viewer-album", Localize("相册"), g.Busy).OnClick(func() {
 							s.Dispatch(state.Event{Kind: state.GalleryOpenAlbumModal, Gallery: state.GalleryPayload{AssetID: cur.ID}})
 						})
-						s.gallerySmallButton("gallery-viewer-tag", "标签", g.Busy).OnClick(func() {
+						s.gallerySmallButton("gallery-viewer-tag", Localize("标签"), g.Busy).OnClick(func() {
 							s.Dispatch(state.Event{Kind: state.GalleryOpenTagModal, Gallery: state.GalleryPayload{AssetID: cur.ID}})
 						})
 
 						if !cur.IsVideo() {
-							s.gallerySmallButton("gallery-viewer-set-bg", "设为背景", g.Busy || !cur.Available || cur.Invalid).OnClick(func() {
+							s.gallerySmallButton("gallery-viewer-set-bg", Localize("设为背景"), g.Busy || !cur.Available || cur.Invalid).OnClick(func() {
 								s.Dispatch(state.Event{Kind: state.GallerySetAsBackground, Gallery: state.GalleryPayload{AssetID: cur.ID}})
 							})
-							s.gallerySmallButton("gallery-viewer-copy", "复制", !cur.Available || cur.Invalid).Label("复制图片").OnClick(func() {
+							s.gallerySmallButton("gallery-viewer-copy", Localize("复制"), !cur.Available || cur.Invalid).Label(Localize("复制图片")).OnClick(func() {
 								s.Dispatch(state.Event{Kind: state.GalleryCopyImage, Gallery: state.GalleryPayload{AssetID: cur.ID}})
 							})
 						}
 
-						s.gallerySmallButton("gallery-viewer-export", "导出", g.Busy || !cur.Available || cur.Invalid).OnClick(func() {
+						s.gallerySmallButton("gallery-viewer-export", Localize("导出"), g.Busy || !cur.Available || cur.Invalid).OnClick(func() {
 							s.Dispatch(state.Event{Kind: state.GalleryExportSingle, Gallery: state.GalleryPayload{AssetID: cur.ID}})
 						})
-						s.gallerySmallButton("gallery-viewer-reveal", "位置", !cur.Available).Label("打开文件位置").OnClick(func() {
+						s.gallerySmallButton("gallery-viewer-reveal", Localize("位置"), !cur.Available).Label(Localize("打开文件位置")).OnClick(func() {
 							s.Dispatch(state.Event{Kind: state.GalleryRevealAsset, Gallery: state.GalleryPayload{AssetID: cur.ID}})
 						})
 						if !cur.HasArchived && cur.Available && !cur.Invalid {
-							s.accentButton("gallery-viewer-archive", "归档").Label("归档副本").Style(style.Height(galleryControlHeight), style.Radius(10), style.Padding(0, 12)).Disabled(g.Busy).OnClick(func() {
+							s.accentButton("gallery-viewer-archive", Localize("归档")).Label(Localize("归档副本")).Style(style.Height(galleryControlHeight), style.Radius(10), style.Padding(0, 12)).Disabled(g.Busy).OnClick(func() {
 								s.Dispatch(state.Event{Kind: state.GalleryArchiveAsset, Gallery: state.GalleryPayload{AssetID: cur.ID}})
 							})
 						}
@@ -458,13 +458,13 @@ func (s *Shell) galleryImageStage(assetID int64) {
 		}
 		bmp, _, _, loadErr := s.galleryViewerBitmap(asset.ID)
 		if bmp == nil {
-			msg := "正在加载图片…"
+			msg := Localize("正在加载图片…")
 			if loadErr != "" {
-				msg = "无法加载图片：" + loadErr
+				msg = Localize("无法加载图片：") + Localize(loadErr)
 			} else if asset.Invalid {
-				msg = "图片已损坏或格式不受支持"
+				msg = Localize("图片已损坏或格式不受支持")
 			} else if !asset.Available {
-				msg = "源文件不存在且没有可用归档副本"
+				msg = Localize("源文件不存在且没有可用归档副本")
 			}
 			lay := p.ShapeText(msg, style.FontSize(14), max(r.W-48, 32))
 			p.Text(lay, r.X+(r.W-lay.Width)/2, r.Y+(r.H-lay.Height)/2, muted)
@@ -543,24 +543,24 @@ func (s *Shell) galleryVideoStage(assetID int64, barBg style.Color, opaque bool)
 			case poster != nil:
 				ui.Image(poster).Fit(ui.Contain).Key(fmt.Sprintf("gallery-video-poster-%d", asset.ID)).Style(style.Width(style.Fill), style.Height(style.Fill)).Label(asset.FileName)
 				ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(18), style.Justify(style.Center)).PassThrough(true).Children(func() {
-					msg := v.videoErr
+					msg := Localize(v.videoErr)
 					if msg == "" {
-						msg = "视频准备中…"
+						msg = Localize("视频准备中…")
 					}
 					ui.Row().Style(style.Padding(6, 14), style.Radius(14), style.Background(style.RGBA(10, 11, 15, .82)), style.BorderWidth(1), style.BorderColor(hairline)).Children(func() {
 						ui.Text(msg).Style(style.FontSize(12), style.TextColor(paper), style.SingleLine(true))
 					})
 				})
 			default:
-				msg := v.videoErr
+				msg := Localize(v.videoErr)
 				if asset.Invalid {
-					msg = "视频文件已损坏或格式不受支持"
+					msg = Localize("视频文件已损坏或格式不受支持")
 				} else if !asset.Available {
-					msg = "视频源文件不存在且没有可用归档副本"
+					msg = Localize("视频源文件不存在且没有可用归档副本")
 				} else if p != nil && p.Err() != nil {
-					msg = "无法播放视频：" + state.BriefError(p.Err())
+					msg = Localize("无法播放视频：") + Localize(state.BriefError(p.Err()))
 				} else if msg == "" {
-					msg = "正在打开视频…"
+					msg = Localize("正在打开视频…")
 				}
 				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Justify(style.Center), style.Align(style.Center), style.Gap(10)).Children(func() {
 					ui.Box().Style(style.TextColor(tone)).Children(func() { glyph("\uE714", 34) })
@@ -570,9 +570,7 @@ func (s *Shell) galleryVideoStage(assetID int64, barBg style.Color, opaque bool)
 		})
 	})
 
-	// Floating glass video playback transport bar. Keep interactive controls
-	// stably mounted across 100ms playhead ticks; only re-render time readouts
-	// and repaint the scrubber track on tick updates.
+	// 播放进度每 100 毫秒更新一次，仅刷新时间和进度条，保持播放控件挂载。
 	ui.Dynamic(func() {
 		_ = sig.gallery.Get()
 		tone := sig.tone.Get()
@@ -610,7 +608,7 @@ func (s *Shell) galleryVideoStage(assetID int64, barBg style.Color, opaque bool)
 			style.Radius(galleryVideoBarHeight/2),
 			style.Align(style.Center),
 			style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 32, Spread: 0, Color: style.RGBA(0, 0, 0, .42)}),
-		).Material(liquidGlass{Tint: style.RGBA(12, 14, 22, .64), OpaqueFill: s.theme.Surface}).
+		).Style(style.Background(albumBase)).
 			Children(func() {
 				type playBtnKey struct {
 					playing     bool
@@ -621,10 +619,10 @@ func (s *Shell) galleryVideoStage(assetID int64, barBg style.Color, opaque bool)
 					_, _, _, playing, unavailable := readPlayback()
 					return playBtnKey{playing: playing, unavailable: unavailable}
 				}, func(st playBtnKey) {
-					playLabel := "播放视频"
+					playLabel := Localize("播放视频")
 					playGlyph := "\uE768"
 					if st.playing {
-						playLabel = "暂停视频"
+						playLabel = Localize("暂停视频")
 						playGlyph = "\uE769"
 					}
 					ui.ButtonBase().Key("gallery-video-play").Label(playLabel).Tooltip(playLabel+" (Space)").
@@ -659,7 +657,7 @@ func (s *Shell) galleryVideoStage(assetID int64, barBg style.Color, opaque bool)
 				var trackRect ui.Rect
 				scrubber := ui.Box().Key("gallery-video-scrubber").
 					Style(style.Grow(1), style.Height(22), style.Cursor(style.CursorPointer)).
-					Role(ui.RoleSlider).Label("播放进度").
+					Role(ui.RoleSlider).Label(Localize("播放进度")).
 					Draw(func(pt *ui.Painter, r ui.Rect) {
 						trackRect = r
 						_, _, progress, _, _ := readPlayback()
@@ -705,10 +703,10 @@ func (s *Shell) galleryVideoStage(assetID int64, barBg style.Color, opaque bool)
 					_, _, _, _, unavailable := readPlayback()
 					return muteBtnKey{muted: v.videoMuted, unavailable: unavailable}
 				}, func(st muteBtnKey) {
-					muteLabel := "静音"
+					muteLabel := Localize("静音")
 					muteGlyph := "\uE767"
 					if st.muted {
-						muteLabel = "取消静音"
+						muteLabel = Localize("取消静音")
 						muteGlyph = "\uE74F"
 					}
 					ui.ButtonBase().Key("gallery-video-mute").Label(muteLabel).Tooltip(muteLabel+" (M)").
@@ -799,12 +797,12 @@ func galleryViewerMetaLine(a GalleryAsset, loc *time.Location) string {
 		parts = append(parts, strings.ToUpper(strings.TrimPrefix(a.MIMEType, "image/")))
 	}
 	if !a.CapturedAt.IsZero() {
-		parts = append(parts, "拍摄时间 "+a.CapturedAt.In(loc).Format("2006-01-02 15:04:05"))
+		parts = append(parts, Localize("拍摄时间 ")+a.CapturedAt.In(loc).Format("2006-01-02 15:04:05"))
 	} else if !a.ModifiedAt.IsZero() {
-		parts = append(parts, "修改时间 "+a.ModifiedAt.In(loc).Format("2006-01-02 15:04:05"))
+		parts = append(parts, Localize("修改时间 ")+a.ModifiedAt.In(loc).Format("2006-01-02 15:04:05"))
 	}
 	if len(parts) == 0 {
-		return "无可用媒体属性"
+		return Localize("无可用媒体属性")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -812,28 +810,28 @@ func galleryViewerMetaLine(a GalleryAsset, loc *time.Location) string {
 func galleryViewerSourceLine(a GalleryAsset) string {
 	var tags []string
 	if a.HasCached {
-		tags = append(tags, "游戏缓存")
+		tags = append(tags, Localize("游戏缓存"))
 	}
 	if a.HasExported {
-		tags = append(tags, "已保存目录")
+		tags = append(tags, Localize("已保存目录"))
 	}
 	if a.HasCustom {
-		tags = append(tags, "自定义目录")
+		tags = append(tags, Localize("自定义目录"))
 	}
 	if a.HasArchived {
-		tags = append(tags, "已归档")
+		tags = append(tags, Localize("已归档"))
 	}
 	if !a.Available {
-		tags = append(tags, "源文件不存在")
+		tags = append(tags, Localize("源文件不存在"))
 	}
 	if a.Invalid {
-		tags = append(tags, "文件损坏")
+		tags = append(tags, Localize("文件损坏"))
 	}
-	uidText := "UID 未知"
+	uidText := Localize("UID 未知")
 	if len(a.UIDs) > 0 {
 		uidText = "UID " + strings.Join(a.UIDs, " / ")
 	}
-	line := fmt.Sprintf("来源：%s · %s", strings.Join(tags, " + "), uidText)
+	line := fmt.Sprintf(Localize("来源：%s · %s"), strings.Join(tags, " + "), uidText)
 	if len(a.Tags) > 0 {
 		line += " · #" + strings.Join(a.Tags, " #")
 	}

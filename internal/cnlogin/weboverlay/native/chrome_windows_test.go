@@ -64,6 +64,8 @@ func TestChromeShellTitleBarNavigationAndErrorStates(t *testing.T) {
 	})
 
 	tt := ui.NewTester(shell.View, 1280, 720)
+	defer tt.SetLocale("")
+	tt.SetLocale("zh-Hans")
 	tt.Frame()
 	saveChromePreview(t, tt, "chrome-loading.png")
 
@@ -108,6 +110,13 @@ func TestChromeShellTitleBarNavigationAndErrorStates(t *testing.T) {
 	if !tt.HasText("加载失败~") || !tt.HasText("重试") || !tt.HasText("关闭页面") {
 		t.Fatal("error screen missing expected copy")
 	}
+	tt.SetLocale("en")
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Back"); !ok || !tt.HasText("Close page") || !tt.HasText("活动公告") {
+		t.Error("活动窗口应翻译控件并保留官方标题")
+	}
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
 	if err := tt.Click("重试"); err != nil {
 		t.Fatalf("click retry: %v", err)
 	}

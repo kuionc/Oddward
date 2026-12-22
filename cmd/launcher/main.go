@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"flag"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -34,6 +35,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/netcfg"
 	"github.com/nerv-base/Oddward/internal/news"
 	"github.com/nerv-base/Oddward/internal/tajiduo"
+	"github.com/nerv-base/Oddward/internal/uitext"
 )
 
 func main() {
@@ -74,6 +76,9 @@ func main() {
 	// failure here is fatal: the update stub only rolls back a version that exits
 	// non-zero before it reports itself healthy.
 	dataRoot := filepath.Dir(cachePath)
+	cloudSystem, cloudStack := system.CloudDiagnostics(dataRoot)
+	defer system.CloudPanic(dataRoot)
+	journal := system.NewReportJournal()
 	logsDir := filepath.Join(dataRoot, "logs")
 	logWriter, logErr := launchlog.Open(launchlog.Options{
 		Dir:    logsDir,
@@ -82,7 +87,7 @@ func main() {
 	if logErr != nil {
 		log.Printf("launcher file log unavailable: %v", logErr)
 	} else {
-		log.SetOutput(logWriter)
+		log.SetOutput(io.MultiWriter(journal, logWriter))
 		defer func() {
 			log.Print("oddward exited")
 			_ = logWriter.Close()
@@ -106,6 +111,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	_, priorSettingsErr := os.Stat(settingsPath)
 	saved, err := store.Load(context.Background())
 	if err != nil {
 		log.Printf("settings unreadable, using defaults: %v", err)
@@ -167,8 +173,11 @@ func main() {
 	if err != nil {
 		log.Fatal("cannot initialize Tajiduo client")
 	}
+	uitext.Register()
 	mygo.App.WhenReady(func() {
 		s := newApplicationShell(*demo)
+		s.SetLanguage = mygo.App.SetLocale
+		s.Model.Station.Language = mygo.App.ChosenLocale()
 		tajiduoBackend := system.NewTajiduoBackend(db, accountStore, tajiduoClient, wishArchives, checkInRecords)
 		tajiduoBackend.SetCurtainWeights(&http.Client{Transport: network}, "")
 		s.CloseTajiduo = tajiduoBackend.Close
@@ -184,6 +193,13 @@ func main() {
 		}
 		s.OpenGalleryVideo = video.Open
 		s.GameDownloads = downloads
+		s.MigrateGame = downloads.MigrateGame
+		s.WorldInstall = downloads.WorldInstall
+		s.GameUsage = downloads.GameUsage
+		s.ScreenshotFolder = system.ScreenshotFolder
+		s.CheckConnectivity = func(ctx context.Context) [4]bool {
+			return system.CheckConnectivity(ctx, &http.Client{Transport: network})
+		}
 		s.VoicePackBackend = voicePacks
 		prefs := saved.Downloads
 		if prefs == (launchsettings.Downloads{}) {
@@ -194,6 +210,97 @@ func main() {
 		}})
 		s.Model, _ = state.Reduce(s.Model, state.Event{Kind: state.UIPreferencesLoaded, CloseToTray: saved.UI.CloseToTray, AccentFollow: saved.UI.AccentFollow, CheckUpdates: saved.UI.CheckUpdates})
 		s.DataDir = filepath.Dir(settingsPath)
+		radioPath := filepath.Join(s.DataDir, "radio.json")
+		radio, radioErr := launchsettings.LoadRadio(radioPath)
+		hadRadio := radio.Theme != ""
+		s.Model.Station.SaveFailed = radioErr != nil
+		s.Model.Station.StationPreferences = state.StationPreferences{Privacy: radio.Privacy, HideNews: radio.HideNews, HideTime: radio.HideTime, HideEnergy: radio.HideEnergy, HideOnLaunch: radio.HideOnLaunch, RestoreOnExit: radio.RestoreOnExit, PausePreload: radio.PausePreload, Telemetry: radio.Telemetry, WelcomeVersion: radio.WelcomeVersion, GameLimitKiB: radio.GameLimitKiB, Brightness: radio.Brightness}
+		p := &s.Model.Station
+		if radioErr == nil && radio.Theme == "" {
+			radio.Theme = "radio"
+			if priorSettingsErr == nil && !saved.UI.AccentFollow {
+				radio.Theme = "classic"
+			}
+			if !*demo {
+				p.SaveFailed = launchsettings.SaveRadio(radioPath, radio) != nil
+			}
+		}
+		p.Classic = radio.Theme == "classic"
+		p.Notifications, p.GameQuiet, p.NightQuiet = radio.Notifications, radio.GameQuiet, radio.NightQuiet
+		s.Notify = func(ctx context.Context, body string) error {
+			return mygo.NewNotification(mygo.NotificationOptions{Title: "Oddward", Body: launcher.Localize(body)}).ShowContext(ctx)
+		}
+		p.Cover, p.Rotation = radio.Cover, radio.Rotation
+		p.VerifiedRoot, p.VerifiedUnix = radio.VerifiedRoot, radio.VerifiedUnix
+		copy(p.Favorites[:], radio.Favorites)
+		for i, a := range radio.Alerts {
+			p.Alerts[i] = state.EnergyAlert(a)
+		}
+		if radioErr == nil && len(radio.Favorites) > 1 {
+			switch radio.Rotation {
+			case "daily":
+				p.Cover = radio.Favorites[(time.Now().Unix()/86400)%int64(len(radio.Favorites))]
+			case "start":
+				current := p.Cover
+				p.Cover = radio.Favorites[0]
+				for i, id := range radio.Favorites {
+					if id == current {
+						p.Cover = radio.Favorites[(i+1)%len(radio.Favorites)]
+						break
+					}
+				}
+				radio.Cover = p.Cover
+				p.SaveFailed = launchsettings.SaveRadio(radioPath, radio) != nil
+			}
+		}
+		s.SaveStation = func(p state.StationPreferences) error {
+			radio.Theme = "radio"
+			if p.Classic {
+				radio.Theme = "classic"
+			}
+			radio.Notifications, radio.GameQuiet, radio.NightQuiet = p.Notifications, p.GameQuiet, p.NightQuiet
+			radio.Cover, radio.Rotation = p.Cover, p.Rotation
+			radio.VerifiedRoot, radio.VerifiedUnix = p.VerifiedRoot, p.VerifiedUnix
+			radio.Favorites = nil
+			radio.Alerts = nil
+			for _, a := range p.Alerts {
+				if a.Key != "" {
+					radio.Alerts = append(radio.Alerts, launchsettings.RadioAlert(a))
+				}
+			}
+			for _, id := range p.Favorites {
+				if id != "" {
+					radio.Favorites = append(radio.Favorites, id)
+				}
+			}
+			radio.Privacy = p.Privacy
+			radio.HideNews = p.HideNews
+			radio.HideTime = p.HideTime
+			radio.HideEnergy = p.HideEnergy
+			radio.HideOnLaunch = p.HideOnLaunch
+			radio.RestoreOnExit = p.RestoreOnExit
+			radio.PausePreload = p.PausePreload
+			radio.Telemetry = p.Telemetry
+			radio.WelcomeVersion = p.WelcomeVersion
+			radio.GameLimitKiB = p.GameLimitKiB
+			radio.Brightness = p.Brightness
+			return launchsettings.SaveRadio(radioPath, radio)
+		}
+		s.CloudLog = journal
+		s.CloudSystem, s.CloudStack = cloudSystem, cloudStack
+		s.TelemetryURL = buildinfo.TelemetryURL
+		s.TelemetryVersion = buildinfo.Version
+		if *background != "" || *poster != "" {
+			s.BackgroundOverride = true
+		}
+		if !*demo {
+			s.Telemetry = system.NewTelemetry(s.TelemetryURL, s.TelemetryVersion, s.DataDir, network)
+		} else {
+			s.SaveStation = nil
+		}
+		s.PreloadPolicy = downloads.SetGamePreloadPolicy
+		s.PrepareWelcome(priorSettingsErr == nil || hadRadio)
+
 		s.LocalDataDir = dataRoot
 		s.LogsDir = logsDir
 		var clearGalleryThumbs func(context.Context) error
@@ -364,11 +471,11 @@ func main() {
 		if err := w.SetIcon(branding.IconPNG); err != nil {
 			log.Printf("application icon unavailable: %v", err)
 		}
-		s.PickGameDirectory = func(ctx context.Context) (string, error) {
+		pickDirectory := func(ctx context.Context, title, label string) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: "定位已有的异环游戏", ButtonLabel: "选择游戏目录", Directory: true})
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: title, ButtonLabel: label, Directory: true})
 			if err != nil {
 				return "", err
 			}
@@ -380,11 +487,17 @@ func main() {
 			}
 			return paths[0], nil
 		}
+		s.PickGameDirectory = func(ctx context.Context) (string, error) {
+			return pickDirectory(ctx, launcher.Localize("定位已有的异环游戏"), launcher.Localize("选择游戏目录"))
+		}
+		s.PickLibraryTarget = func(ctx context.Context) (string, error) {
+			return pickDirectory(ctx, launcher.Localize("选择独立空目录或上次任务的目标目录"), launcher.Localize("选择目标目录"))
+		}
 		s.PickWishImport = func(ctx context.Context) (string, error) {
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: "导入抽卡档案", Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}}})
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: launcher.Localize("导入抽卡档案"), Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}}})
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return "", ctxErr
 			}
@@ -400,9 +513,9 @@ func main() {
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			title := "导出 Oddward 完整档案"
+			title := launcher.Localize("导出 Oddward 完整档案")
 			if format == state.WishNTEUID {
-				title = "导出 NTEUID 互通档案"
+				title = launcher.Localize("导出 NTEUID 互通档案")
 			}
 			path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: w, Title: title, DefaultPath: suggested, Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}}})
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -420,10 +533,10 @@ func main() {
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			title, ext, filterName := "导出游戏时长记录（JSON）", ".json", "JSON"
+			title, ext, filterName := launcher.Localize("导出游戏时长记录（JSON）"), ".json", "JSON"
 			filterExt := "json"
 			if format == state.PlayTimeExportCSV {
-				title, ext, filterName, filterExt = "导出游戏时长记录（CSV）", ".csv", "CSV", "csv"
+				title, ext, filterName, filterExt = launcher.Localize("导出游戏时长记录（CSV）"), ".csv", "CSV", "csv"
 			}
 			path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 				Parent:      w,
@@ -483,7 +596,7 @@ func main() {
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: title, ButtonLabel: "选择文件夹", Directory: true})
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: title, ButtonLabel: launcher.Localize("选择文件夹"), Directory: true})
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return "", ctxErr
 			}
@@ -503,11 +616,11 @@ func main() {
 			if ext == "" {
 				ext = "png"
 			}
-			title := "导出摄影作品"
-			filters := []mygo.FileFilter{{Name: strings.ToUpper(ext), Extensions: []string{ext}}, {Name: "图片", Extensions: []string{"png", "jpg", "jpeg", "webp", "bmp"}}}
+			title := launcher.Localize("导出摄影作品")
+			filters := []mygo.FileFilter{{Name: strings.ToUpper(ext), Extensions: []string{ext}}, {Name: launcher.Localize("图片"), Extensions: []string{"png", "jpg", "jpeg", "webp", "bmp"}}}
 			if ext == "mp4" || ext == "mov" {
-				title = "导出游戏录像"
-				filters = []mygo.FileFilter{{Name: strings.ToUpper(ext), Extensions: []string{ext}}, {Name: "视频", Extensions: []string{"mp4", "mov"}}}
+				title = launcher.Localize("导出游戏录像")
+				filters = []mygo.FileFilter{{Name: strings.ToUpper(ext), Extensions: []string{ext}}, {Name: launcher.Localize("视频"), Extensions: []string{"mp4", "mov"}}}
 			}
 			path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 				Parent:      w,
@@ -531,6 +644,7 @@ func main() {
 			}
 			if s.Model.CloseToTray {
 				e.PreventDefault()
+				s.WindowOperated()
 				w.Hide()
 				return
 			}

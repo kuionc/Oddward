@@ -387,9 +387,7 @@ func finalizeGalleryQuilt(cols, rows int, tiles []galleryQuiltTile) galleryQuilt
 	}
 }
 
-// cameraBounds returns finite camera limits so the multi-scale photo wall fills
-// the entire viewport edge-to-edge (0..viewW, 0..viewH) with zero top/bottom
-// black bars while floating glass controls hover cleanly over the imagery.
+// 限制相机范围，使画布在视口内铺满上下边缘。
 func (q galleryQuilt) cameraBounds(viewW, viewH, zoom float32) (minX, maxX, minY, maxY float32) {
 	if zoom <= 0 {
 		zoom = 1
@@ -520,7 +518,7 @@ func galleryCanvasHeartRect(sw, sh float32) (rect ui.Rect, inset, iconSize float
 
 func (s *Shell) galleryCanvasViewport(c *ui.Context) (float32, float32) {
 	sz := ui.Untrack(c.Size().Get)
-	return max(sz.Width, 480), max(sz.Height, 360)
+	return max(sz.Width-railWidth, 480), max(sz.Height, 360)
 }
 
 func (s *Shell) galleryCanvasHitTile(q galleryQuilt, viewW, viewH, cx, cy float32) (asset GalleryAsset, onHeart bool, ok bool) {
@@ -612,7 +610,7 @@ func (s *Shell) galleryInfiniteCanvasMount(opaque bool) {
 			}
 			return style.CursorGrab
 		}),
-	).Label("无限画廊画布").AutoFocus()
+	).Label(Localize("无限画廊画布")).AutoFocus()
 
 	ui.Watch(sig.galleryCanvas.Get, func(_, _ uint64) {
 		canvasEl.Repaint()
@@ -822,7 +820,7 @@ func (s *Shell) galleryInfiniteCanvasMount(opaque bool) {
 			_ = sig.gallery.Get()
 			_ = sig.tone.Get()
 			sz := c.Size().Get()
-			viewW, viewH := max(sz.Width, 480), max(sz.Height, 360)
+			viewW, viewH := max(sz.Width-railWidth, 480), max(sz.Height, 360)
 			assets := s.gallery.assets
 			if len(assets) == 0 {
 				return
@@ -994,18 +992,18 @@ func (s *Shell) galleryCanvasTile(
 				}),
 			).PassThrough(true).Children(func() {
 				ui.Box().Style(style.TextColor(tone.Alpha(.85))).Children(func() { glyph("\uE714", iconSz) })
-				sub := "MP4 录像"
+				sub := Localize("MP4 录像")
 				if asset.VideoCodec != "" {
-					sub = asset.VideoCodec + " 录像"
+					sub = asset.VideoCodec + Localize(" 录像")
 				}
 				ui.Text(sub).Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
 			})
 		} else {
-			placeholder := "加载中…"
+			placeholder := Localize("加载中…")
 			if asset.Invalid {
-				placeholder = "媒体已损坏"
+				placeholder = Localize("媒体已损坏")
 			} else if !asset.Available {
-				placeholder = "源文件不存在"
+				placeholder = Localize("源文件不存在")
 			}
 			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Justify(style.Center), style.Align(style.Center)).PassThrough(true).Children(func() {
 				ui.Text(placeholder).Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
@@ -1030,7 +1028,7 @@ func (s *Shell) galleryCanvasTile(
 				ui.Row().Style(style.Position(style.Absolute), style.Left(8), style.Right(8), style.Bottom(7), style.Align(style.Center), style.Gap(6)).PassThrough(true).Children(func() {
 					name := asset.FileName
 					if name == "" {
-						name = "未命名作品"
+						name = Localize("未命名作品")
 					}
 					ui.Text(name).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(paper), style.SingleLine(true), style.Grow(1), style.Shrink(1))
 					if !compact && !asset.IsVideo() && asset.Width > 0 && asset.Height > 0 {
@@ -1121,56 +1119,56 @@ func (s *Shell) galleryCanvasTile(
 }
 
 func (s *Shell) galleryAssetContextMenu(m *ui.Menu, asset GalleryAsset) {
-	viewLabel := "查看大图"
+	viewLabel := Localize("查看大图")
 	if asset.IsVideo() {
-		viewLabel = "播放视频"
+		viewLabel = Localize("播放视频")
 	}
 	m.Item(viewLabel).OnClick(func() {
 		s.gallery.viewer.reset(asset.ID)
 		s.Dispatch(state.Event{Kind: state.GalleryOpenViewer, Gallery: state.GalleryPayload{AssetID: asset.ID}})
 	})
-	favItem := "加入收藏"
+	favItem := Localize("加入收藏")
 	if asset.Favorited {
-		favItem = "取消收藏"
+		favItem = Localize("取消收藏")
 	}
 	m.Item(favItem).OnClick(func() {
 		s.Dispatch(state.Event{Kind: state.GalleryToggleFavorite, Enabled: !asset.Favorited, Gallery: state.GalleryPayload{AssetID: asset.ID}})
 	})
-	m.Item("添加到相册…").OnClick(func() {
+	m.Item(Localize("添加到相册…")).OnClick(func() {
 		s.Dispatch(state.Event{Kind: state.GalleryOpenAlbumModal, Gallery: state.GalleryPayload{AssetID: asset.ID}})
 	})
-	m.Item("管理标签…").OnClick(func() {
+	m.Item(Localize("管理标签…")).OnClick(func() {
 		s.Dispatch(state.Event{Kind: state.GalleryOpenTagModal, Gallery: state.GalleryPayload{AssetID: asset.ID}})
 	})
 	if !asset.IsVideo() {
-		m.Item("设为启动器背景").Disabled(!asset.Available || asset.Invalid).OnClick(func() {
+		m.Item(Localize("设为启动器背景")).Disabled(!asset.Available || asset.Invalid).OnClick(func() {
 			s.Dispatch(state.Event{Kind: state.GallerySetAsBackground, Gallery: state.GalleryPayload{AssetID: asset.ID}})
 		})
 	}
 	m.Separator()
 	if !asset.IsVideo() {
-		m.Item("复制图片").Disabled(!asset.Available || asset.Invalid).OnClick(func() {
+		m.Item(Localize("复制图片")).Disabled(!asset.Available || asset.Invalid).OnClick(func() {
 			s.Dispatch(state.Event{Kind: state.GalleryCopyImage, Gallery: state.GalleryPayload{AssetID: asset.ID}})
 		})
 	}
-	expLabel := "导出图片…"
+	expLabel := Localize("导出图片…")
 	if asset.IsVideo() {
-		expLabel = "导出视频…"
+		expLabel = Localize("导出视频…")
 	}
 	m.Item(expLabel).Disabled(!asset.Available || asset.Invalid).OnClick(func() {
 		s.Dispatch(state.Event{Kind: state.GalleryExportSingle, Gallery: state.GalleryPayload{AssetID: asset.ID}})
 	})
-	m.Item("打开文件位置").Disabled(!asset.Available).OnClick(func() {
+	m.Item(Localize("打开文件位置")).Disabled(!asset.Available).OnClick(func() {
 		s.Dispatch(state.Event{Kind: state.GalleryRevealAsset, Gallery: state.GalleryPayload{AssetID: asset.ID}})
 	})
 	m.Separator()
 	if !asset.HasArchived && asset.Available && !asset.Invalid {
-		m.Item("归档副本").OnClick(func() {
+		m.Item(Localize("归档副本")).OnClick(func() {
 			s.Dispatch(state.Event{Kind: state.GalleryArchiveAsset, Gallery: state.GalleryPayload{AssetID: asset.ID}})
 		})
 	}
 	if asset.HasArchived {
-		m.Item("删除 Oddward 归档副本…").OnClick(func() {
+		m.Item(Localize("删除 Oddward 归档副本…")).OnClick(func() {
 			s.Dispatch(state.Event{Kind: state.GalleryRequestDeleteArchive, Gallery: state.GalleryPayload{AssetID: asset.ID}})
 		})
 	}

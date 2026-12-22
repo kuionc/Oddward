@@ -56,27 +56,27 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 	}
 	switch ov {
 	case state.Scenarios:
-		title = "状态预览"
+		title = Localize("状态预览")
 	case state.ConfirmQuit:
-		title = "退出启动器？"
+		title = Localize("退出启动器？")
 	case state.ConfirmDownloadCancel:
-		title = "取消当前任务？"
+		title = Localize("取消当前任务？")
 	case state.NewsDetails:
-		title = "官方公告"
+		title = Localize("官方公告")
 	case state.GameSettings, state.LocateGame:
 		if gameSettings {
-			title = "游戏设置"
+			title = Localize("游戏设置")
 		} else {
-			title = "定位游戏"
+			title = Localize("定位游戏")
 		}
 	case state.LaunchNotice:
-		title = "首次启动确认"
+		title = Localize("首次启动确认")
 	}
-	shade, tint := style.RGBA(5, 7, 14, .46), style.RGBA(12, 15, 26, .64)
+	shade := style.RGBA(5, 7, 14, .46)
 	if centered {
 		align, leftInset = style.Center, sheetInset
 		enterPose, exitPose = style.Scale(0.96), style.Scale(0.97)
-		shade, tint = style.RGBA(5, 7, 14, .42), style.RGBA(12, 15, 26, .62)
+		shade = style.RGBA(5, 7, 14, .42)
 	}
 	ui.Overlay(func() {
 		ui.Box().Key("modal-backdrop").Style(
@@ -114,6 +114,11 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 				style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -2, Color: style.RGBA(0, 0, 0, .54)}),
 			}
 			switch {
+			case gameSettings && s.stationTheme():
+				panelAttrs = append(panelAttrs,
+					style.Width(func() style.Length { return style.Px(min(stationGameWidth, c.Size().Get().Width-96)) }),
+					style.Height(func() style.Length { return style.Px(min(stationGameHeight, c.Size().Get().Height-72)) }),
+				)
 			case gameSettings:
 				panelAttrs = append(panelAttrs,
 					style.Width(func() style.Length { return style.Px(c.Size().Get().Width * gameSettingsWidthRatio) }),
@@ -128,18 +133,47 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 				panelAttrs = append(panelAttrs, style.Width(width), style.Height(style.Fill))
 			}
 			panel := ui.Column().Key("panel").Style(panelAttrs...).Role(ui.RoleDialog).Label(title).
-				Material(liquidGlass{Tint: tint, Clarity: .26, Accent: s.toneText(), OpaqueFill: s.theme.Surface}).
-				OnPressOutside(func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+				Style(style.Background(albumBase)).
+				OnPressOutside(func() {
+					if !s.Model.Library.DialogOpen() {
+						s.Dispatch(state.Event{Kind: state.Dismiss})
+					}
+				})
 
 			panel.Children(func() {
-				// Soft art-derived ambient bloom in the sheet's upper corner.
-				ui.Box().Style(style.Position(style.Absolute), style.Left(-140), style.Top(-160), style.Width(360), style.Height(320), ui.GradientFill(ui.RadialGradient{Radius: 180, Stops: []ui.GradientStop{
-					{Color: s.tone().Alpha(.14), At: 0}, {Color: style.Transparent, At: 1},
-				}})).PassThrough(true)
+				if gameSettings && s.stationTheme() {
+					canvas("game-base").PassThrough(true).Style(stationSurface(s.tone()))
+				}
+				if !s.stationTheme() {
+					ui.Box().Style(style.Position(style.Absolute), style.Left(-140), style.Top(-160), style.Width(360), style.Height(320), ui.GradientFill(ui.RadialGradient{Radius: 180, Stops: []ui.GradientStop{
+						{Color: s.tone().Alpha(.14), At: 0}, {Color: style.Transparent, At: 1},
+					}})).PassThrough(true)
 
-				ui.Row().Style(style.Height(44), style.Align(style.Center)).Children(func() {
-					ui.Text(title).Style(style.Grow(1), style.FontSize(22), style.FontWeight(700))
-					iconButton("dismiss", "关闭面板", "\uE8BB", 32, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+				}
+				heading := ui.Row().Style(style.Width(style.Fill), style.Height(44), style.Align(style.Center), style.Gap(12))
+				heading.Children(func() {
+					if gameSettings && s.stationTheme() {
+						stationTitle(Localize("游戏管理"), s.toneText())
+						ui.Box().Style(style.Grow(1))
+					} else {
+						ui.Text(title).Style(style.Grow(1), style.FontSize(22), style.FontWeight(700))
+					}
+					if gameSettings && s.stationTheme() {
+						ui.Dynamic(func() {
+							_ = sig.overlayContent.Get()
+							if ov != state.GameSettings || s.Model.VoicePack.DetailsOpen {
+								return
+							}
+							s.quietIconButton("game-network", Localize("下载与网络"), "\uE896", false).Style(style.Height(38), style.Padding(0, 24)).OnClick(func() {
+								s.Dispatch(state.Event{Kind: state.Dismiss})
+								s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+								s.selectSettingsSection(state.SettingsNetwork)
+							})
+						})
+						iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 34, func() { s.Dispatch(state.Event{Kind: state.Dismiss, Overlay: ov}) })
+						return
+					}
+					iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 32, func() { s.Dispatch(state.Event{Kind: state.Dismiss, Overlay: ov}) })
 				})
 				ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .10)))
 				switch ov {
@@ -171,9 +205,12 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 						}
 					})
 				}
+				if gameSettings && s.stationTheme() {
+					return
+				}
 				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 					mono("ESC", 10).Style(style.Padding(2, 7), style.Radius(6), style.Background(style.RGBA(255, 255, 255, .07)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .10)), style.TextColor(muted))
-					ui.Text("关闭当前面板").Style(style.FontSize(12), style.TextColor(muted))
+					ui.Text(Localize("关闭当前面板")).Style(style.FontSize(12), style.TextColor(muted))
 				})
 			})
 		})
@@ -185,14 +222,20 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 func (s *Shell) settingRow(key, icon, label, description string, on, disabled bool, event state.EventKind) {
 	var caption ui.Element
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(14)).Children(func() {
-		if icon != "" {
+		if icon != "" && !s.stationTheme() {
 			ui.Box().Style(style.Width(20), style.Height(20), style.NoShrink(true), style.Justify(style.Center), style.Align(style.Center), style.TextColor(muted.Alpha(.88))).PassThrough(true).Children(func() {
 				glyph(icon, 15)
 			})
 		}
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
 			caption = ui.Text(label).Style(style.FontSize(14.5), style.FontWeight(600), style.TextColor(paper))
-			ui.Text(description).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
+			if s.stationTheme() {
+				caption.Style(style.FontSize(16), style.FontWeight(650))
+			}
+			desc := ui.Text(description).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
+			if s.stationTheme() {
+				desc.Style(style.FontSize(13))
+			}
 		})
 		s.preferenceSwitch(key, caption, on, disabled, event)
 	})
@@ -202,63 +245,93 @@ func (s *Shell) settingRow(key, icon, label, description string, on, disabled bo
 // atmospheric canvas above a settings pane.
 func settingsSectionHeader(title, subtitle string) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Padding(0, 2, 2, 2)).Children(func() {
-		ui.Text(title).Style(style.FontSize(20), style.FontWeight(700), style.TextColor(paper))
+		ui.Text(title).Style(style.FontSize(23), style.FontWeight(700), style.TextColor(paper))
 		ui.Text(subtitle).Style(style.FontSize(12.5), style.TextColor(muted), style.LineHeight(1.45))
 	})
 }
 
-// settingsGroupCard wraps related settings inside one lightweight translucent plane.
+// 电台设置用分隔线分组，经典设置用实色卡片分组。
 func (s *Shell) settingsGroupCard(key string, fn func()) {
-	s.glassCard(key).Style(style.Padding(20, 24), style.Gap(16)).Children(fn)
+	if s.stationTheme() {
+		ui.Column().Key(key).Style(style.Width(style.Fill), style.Padding(12, 6), style.Gap(stationSettingGap)).Children(func() {
+			if key != "general-card" {
+				hairlineRule()
+			}
+			fn()
+		})
+		return
+	}
+	sectionCard(key).Style(style.Padding(20, 24), style.Gap(16)).Children(fn)
 }
 
 func (s *Shell) launcherSettingsPageMount() {
 	sig := s.ensureSignals()
 	surface := canvas("launcher-settings")
-	surface.Role(ui.RoleGroup).Label("启动器设置内容").Children(func() {
-		ui.Row().Key("launcher-settings-center").Style(style.Position(style.Absolute), style.Top(launcherSettingsTop), style.Bottom(launcherSettingsInset), style.Left(contentLeft), style.Right(launcherSettingsInset), style.Justify(style.Center), style.Align(style.Stretch)).Children(func() {
-			ui.Row().Key("launcher-settings-layout").Style(style.Grow(1), style.MaxWidth(980), style.Height(style.Fill), style.Align(style.Stretch), style.Gap(launcherSettingsColumnGap)).Children(func() {
-				ui.Dynamic(func() {
-					_ = sig.settings.Get()
-					s.launcherSettingsNav()
-				})
-				// Whisper vertical optical seam separating the open rail from the workspace.
-				ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Margin(14, 0), ui.GradientFill(ui.LinearGradient{
-					Angle: 180,
-					Stops: []ui.GradientStop{
-						{Color: style.Transparent, At: 0},
-						{Color: pureWhite.Alpha(.10), At: .16},
-						{Color: pureWhite.Alpha(.08), At: .84},
-						{Color: style.Transparent, At: 1},
-					},
-				})).PassThrough(true)
-				ui.ScrollView().Key("settings-content").Style(style.Grow(1), style.MinWidth(0), style.MaxWidth(launcherSettingsBodyWidth+60), style.Height(style.Fill)).Scrollbars(true).Children(func() {
-					ui.Column().Key("settings-section").Style(style.Width(style.Fill), style.Padding(6, 6, 20, 0), style.Gap(launcherSettingsGap)).Children(func() {
-						ui.DynamicOn(func() state.LauncherSettingsSection {
-							_ = sig.settings.Get()
-							return s.Model.SettingsSection
-						}, func(section state.LauncherSettingsSection) {
-							dir := ui.Untrack(sig.settingsSecDir.Get)
-							secAttrs := []style.Attr{style.Width(style.Fill), style.Gap(launcherSettingsGap)}
-							secAttrs = append(secAttrs, s.sectionTransitionAttrs(dir)...)
-							ui.Column().Key("settings-section-pane").Style(secAttrs...).Children(func() {
-								if section == state.SettingsNetwork {
-									s.downloadSectionMount()
-									return
+	surface.Role(ui.RoleGroup).Label(Localize("启动器设置内容")).Children(func() {
+		s.settingsWorkspace(sig)
+	})
+}
+
+func (s *Shell) settingsWorkspace(sig *shellSignals) {
+	ui.Dynamic(func() {
+		_ = sig.settings.Get()
+		ui.Row().Style(style.Position(style.Absolute), style.Left(stationLeft), style.Right(150), style.Top(stationHeadingTop), style.Height(stationHeadingHeight), style.Gap(14), style.Align(style.Center)).Children(func() {
+			stationTitle(Localize("启动器设置"), s.toneText())
+
+		})
+	})
+	ui.Box().Style(style.Position(style.Absolute), style.Left(stationLeft), style.Right(stationInset), style.Top(stationHeaderRule), style.Height(1), style.Background(hairline))
+	ui.Row().Key("launcher-settings-center").Style(style.Position(style.Absolute), style.Top(launcherSettingsTop), style.Bottom(launcherSettingsInset), style.Left(stationLeft), style.Right(launcherSettingsInset), style.Justify(style.Center), style.Align(style.Stretch)).Children(func() {
+		ui.Row().Key("launcher-settings-layout").Style(style.Grow(1), style.MaxWidth(1340), style.Height(style.Fill), style.Align(style.Stretch), style.Gap(launcherSettingsColumnGap)).Children(func() {
+			ui.Dynamic(func() {
+				_ = sig.settings.Get()
+				s.launcherSettingsNav()
+			})
+			// Whisper vertical optical seam separating the open rail from the workspace.
+			ui.Box().Style(style.Width(1), style.Height(style.Fill), style.Margin(14, 0), ui.GradientFill(ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: style.Transparent, At: 0},
+					{Color: pureWhite.Alpha(.10), At: .16},
+					{Color: pureWhite.Alpha(.08), At: .84},
+					{Color: style.Transparent, At: 1},
+				},
+			})).PassThrough(true)
+			ui.ScrollView().Key("settings-content").Style(style.Grow(1), style.MinWidth(0), style.MaxWidth(launcherSettingsBodyWidth+310), style.Height(style.Fill)).Scrollbars(true).Children(func() {
+				ui.Column().Key("settings-section").Style(style.Width(style.Fill), style.Padding(14, 6, 20, 0), style.Gap(launcherSettingsGap)).Children(func() {
+					ui.DynamicOn(func() state.LauncherSettingsSection {
+						_ = sig.settings.Get()
+						return s.Model.SettingsSection
+					}, func(section state.LauncherSettingsSection) {
+						dir := ui.Untrack(sig.settingsSecDir.Get)
+						secAttrs := []style.Attr{style.Width(style.Fill), style.Gap(launcherSettingsGap)}
+						secAttrs = append(secAttrs, s.sectionTransitionAttrs(dir)...)
+						ui.Column().Key("settings-section-pane").Style(secAttrs...).Children(func() {
+							ui.Dynamic(func() {
+								_ = sig.settings.Get()
+								if s.Model.Station.SaveFailed {
+									ui.Text(Localize("偏好保存失败，请检查数据目录后重试。")).Style(style.TextColor(warning))
 								}
-								ui.Dynamic(func() {
-									_ = sig.settings.Get()
-									switch section {
-									case state.SettingsAppearance:
-										s.appearanceSection()
-									case state.SettingsFiles:
-										s.filesSection()
-									case state.SettingsAbout:
-										s.aboutPanel()
-									default:
-										s.generalSection()
-									}
-								})
+							})
+							if section == state.SettingsNetwork {
+								s.downloadSectionMount()
+
+								return
+							}
+							ui.Dynamic(func() {
+								_ = sig.settings.Get()
+								switch section {
+								case state.SettingsAppearance:
+									s.appearanceSection()
+								case state.SettingsFiles:
+									s.filesSection()
+								case state.SettingsNotifications:
+									s.notificationSection()
+								case state.SettingsAbout:
+									s.aboutPanel()
+								default:
+									s.generalSection()
+								}
 							})
 						})
 					})
@@ -271,30 +344,37 @@ func (s *Shell) launcherSettingsPageMount() {
 func (s *Shell) launcherSettingsNav() {
 	section := s.Model.SettingsSection
 	toneText := s.toneText()
+	tabHeight, tabGap, iconSize, labelSize := launcherSettingsTabHeight, float32(3), float32(15.5), float32(14)
+	station := s.stationTheme()
+	if station {
+		tabHeight, tabGap, iconSize, labelSize = stationTabHeight, 10, 21, 16
+		if ui.Current().Size().Get().Height < 700 {
+			tabHeight, tabGap = 46, 6
+		}
+	}
 	ui.Column().Key("settings-nav").Style(style.Width(launcherSettingsNavWidth), style.Height(style.Fill), style.NoShrink(true), style.Padding(6, 0, 10, 0), style.Gap(20)).Children(func() {
-		ui.Column().Style(style.Gap(5), style.Padding(0, 6)).Children(func() {
-			ui.Text("启动器设置").Style(style.FontSize(launcherSettingsTitleSize), style.FontWeight(700))
-			ui.Text("偏好、外观、网络与本地路径").Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
-		})
-		// Open, unboxed navigation rail resting directly on the atmospheric frosted backdrop.
-		ui.Column().Key("settings-tabs").Style(style.Width(style.Fill), style.Gap(3)).Role(ui.RoleTabList).Label("设置分类").Orientation(ui.Vertical).FocusGroup(ui.Vertical).Children(func() {
+		// 分区导航直接放在页面背景上。
+		ui.Column().Key("settings-tabs").Style(style.Width(style.Fill), style.Gap(tabGap)).Role(ui.RoleTabList).Label(Localize("设置分类")).Orientation(ui.Vertical).FocusGroup(ui.Vertical).Children(func() {
 			for _, tab := range []struct {
 				label, icon string
 				section     state.LauncherSettingsSection
 			}{
-				{"常规", "\uE713", state.SettingsGeneral},
-				{"外观", "\uE790", state.SettingsAppearance},
-				{"下载与网络", "\uE774", state.SettingsNetwork},
-				{"文件", "\uE8B7", state.SettingsFiles},
-				{"关于", "\uE946", state.SettingsAbout},
+				{Localize("常规"), "\uE713", state.SettingsGeneral},
+				{Localize("外观"), "\uE790", state.SettingsAppearance},
+				{Localize("下载与网络"), "\uE774", state.SettingsNetwork},
+				{Localize("文件"), "\uE8B7", state.SettingsFiles},
+				{Localize("通知"), "\uEA8F", state.SettingsNotifications},
+				{Localize("关于"), "\uE946", state.SettingsAbout},
 			} {
 				item := tab.section
 				selected := section == item
 				attrs := []style.Attr{
-					style.Width(style.Fill), style.Height(launcherSettingsTabHeight), style.Padding(0, 14), style.Gap(11),
+					style.Width(style.Fill), style.Height(tabHeight), style.Padding(0, 14), style.Gap(11),
 					style.Radius(12), style.Justify(style.Start), style.Align(style.Center),
 				}
-				if selected {
+				if selected && station {
+					attrs = append(attrs, style.Background(s.tone().Mix(bezel, .86)), style.TextColor(toneText))
+				} else if selected {
 					attrs = append(attrs,
 						ui.GradientFill(ui.LinearGradient{
 							Angle: 90,
@@ -318,7 +398,7 @@ func (s *Shell) launcherSettingsNav() {
 				}
 				b := ui.ButtonBase().Key(tab.label).Label(tab.label).Role(ui.RoleTab).Checked(selected).Style(attrs...)
 				b.Children(func() {
-					if selected {
+					if selected && !station {
 						barAttrs := []style.Attr{
 							style.Position(style.Absolute), style.Left(2), style.Top((launcherSettingsTabHeight - 16) / 2), style.Width(3), style.Height(16), style.Radius(1.5),
 							style.Background(toneText),
@@ -337,19 +417,26 @@ func (s *Shell) launcherSettingsNav() {
 						if selected {
 							iconColor = toneText
 						}
-						ui.Box().Style(style.TextColor(iconColor)).Children(func() { glyph(tab.icon, 15.5) })
+						ui.Box().Style(style.TextColor(iconColor)).Children(func() { glyph(tab.icon, iconSize) })
 					}
 					weight := 500
 					if selected {
 						weight = 600
 					}
-					ui.Text(tab.label).Style(style.FontSize(14), style.FontWeight(style.Weight(weight)))
+					size := labelSize
+					if len([]rune(tab.label)) >= 16 {
+						size = 13
+					}
+					ui.Text(tab.label).Style(style.FontSize(size), style.Grow(1), style.MinWidth(0), style.SingleLine(true), style.FontWeight(style.Weight(weight))).Tooltip(tab.label)
+					if selected && station && len([]rune(tab.label)) <= 16 {
+						glyph("\uE76C", 16)
+					}
 				}).OnClick(func() { s.selectSettingsSection(item) })
 			}
 		})
 		ui.Box().Style(style.Grow(1))
 		// Quiet grounding signature anchoring the bottom of the open rail.
-		ver := "开发版本"
+		ver := Localize("开发版本")
 		if s.Model.Update.Current != "" {
 			ver = "v" + s.Model.Update.Current
 		}
@@ -364,20 +451,44 @@ func (s *Shell) launcherSettingsNav() {
 
 func (s *Shell) gameSettingsPanelMount() {
 	sig := s.ensureSignals()
-	ui.Column().Key("game-settings-body").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Role(ui.RoleGroup).Label("游戏设置内容").Children(func() {
-		ui.DynamicOn(func() bool {
-			return sig.overlay.Get() == state.LocateGame
-		}, func(locating bool) {
-			if locating {
+	ui.Column().Key("game-settings-body").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Role(ui.RoleGroup).Label(Localize("游戏设置内容")).Children(func() {
+		ui.DynamicOn(func() uint8 {
+			_ = sig.overlayContent.Get()
+			if sig.overlay.Get() == state.LocateGame {
+				return 1
+			}
+			if s.Model.VoicePack.DetailsOpen {
+				return 2
+			}
+			return 0
+		}, func(page uint8) {
+			if page == 1 {
 				s.managedLocationPanelMount()
+				return
+			}
+			if page == 2 {
+				s.quietIconButton("voicepack-back", Localize("返回"), "\uE72B", false).Style(style.AlignSelf(style.Start)).OnClick(func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+				ui.ScrollView().Key("voice-settings").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Scrollbars(true).Children(func() {
+					ui.Dynamic(func() { _ = sig.overlayContent.Get(); s.voicePackCard() })
+				})
 				return
 			}
 			ui.ScrollView().Key("game-settings-content").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Scrollbars(true).Children(func() {
 				ui.Dynamic(func() {
 					_ = sig.overlayContent.Get()
-					ui.Column().Style(style.Width(style.Fill), style.Padding(0, 12, 4, 0), style.Gap(14)).Children(func() {
+					ui.Column().Style(style.Width(style.Fill), style.Padding(0, 0, 4, 0), style.Gap(14)).Children(func() {
+						if s.stationTheme() {
+							ui.Box().Style(style.Height(1))
+						}
 						s.gameBasicInformation()
-						s.voicePackCard()
+						if s.stationTheme() {
+							s.voicePackCard()
+							hairlineRule()
+							s.libraryPanel()
+						} else {
+							s.libraryPanel()
+							s.voicePackCard()
+						}
 					})
 				})
 			})
@@ -388,16 +499,16 @@ func (s *Shell) gameSettingsPanelMount() {
 func (s *Shell) scenarioPanel() {
 	toneText := s.toneText()
 	ui.Column().Key("scenario-content").Style(style.Gap(10)).Children(func() {
-		ui.Text("全部 MOCK · 内存演示，不联网、不修改游戏文件。").Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
+		ui.Text(Localize("全部 MOCK · 内存演示，不联网、不修改游戏文件。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
 		ui.Row().Style(style.Width(style.Fill), style.Height(30), style.Align(style.Center)).Children(func() {
-			caption := ui.Text("冻结演示时钟").Style(style.FontSize(14), style.Grow(1))
+			caption := ui.Text(Localize("冻结演示时钟")).Style(style.FontSize(14), style.Grow(1))
 			s.preferenceSwitch("demo-clock", caption, s.Model.DemoPaused, false, state.ToggleDemoClock)
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-			s.quietButton("step-demo", "单步完成", !state.Active(s.Model.Flow)).Style(style.Height(32), style.Grow(1)).OnClick(func() {
+			s.quietButton("step-demo", Localize("单步完成"), !state.Active(s.Model.Flow)).Style(style.Height(32), style.Grow(1)).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.StepDemo})
 			})
-			s.quietButton("fail-demo", "模拟失败", !state.Active(s.Model.Flow)).Style(style.Height(32), style.Grow(1)).OnClick(func() {
+			s.quietButton("fail-demo", Localize("模拟失败"), !state.Active(s.Model.Flow)).Style(style.Height(32), style.Grow(1)).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.FailDemo})
 			})
 		})
@@ -405,9 +516,9 @@ func (s *Shell) scenarioPanel() {
 			label string
 			flow  state.Flow
 		}{
-			{"准备就绪", state.Ready}, {"尚未安装", state.NotInstalled}, {"有可用更新", state.UpdateAvailable},
-			{"正在下载", state.Downloading}, {"下载已暂停", state.Paused}, {"正在校验", state.Verifying},
-			{"正在启动", state.Launching}, {"游戏运行中", state.Running}, {"连接失败", state.Failed}, {"重新检查", state.Checking},
+			{Localize("准备就绪"), state.Ready}, {Localize("尚未安装"), state.NotInstalled}, {Localize("有可用更新"), state.UpdateAvailable},
+			{Localize("正在下载"), state.Downloading}, {Localize("下载已暂停"), state.Paused}, {Localize("正在校验"), state.Verifying},
+			{Localize("正在启动"), state.Launching}, {Localize("游戏运行中"), state.Running}, {Localize("连接失败"), state.Failed}, {Localize("重新检查"), state.Checking},
 		}
 		ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
 			for i := 0; i < len(items); i += 2 {
@@ -423,12 +534,12 @@ func (s *Shell) scenarioPanel() {
 				})
 			}
 		})
-		ui.Text("媒体状态预览 · MOCK").Style(style.FontSize(12), style.TextColor(muted))
+		ui.Text(Localize("媒体状态预览 · MOCK")).Style(style.FontSize(12), style.TextColor(muted))
 		ui.Row().Style(style.Width(style.Fill), style.Gap(6)).Children(func() {
 			for _, item := range []struct {
 				label string
 				state state.Media
-			}{{"媒体加载", state.MediaLoading}, {"媒体播放", state.MediaPlaying}, {"媒体暂停", state.MediaPaused}, {"媒体不可用", state.MediaUnavailable}} {
+			}{{Localize("媒体加载"), state.MediaLoading}, {Localize("媒体播放"), state.MediaPlaying}, {Localize("媒体暂停"), state.MediaPaused}, {Localize("媒体不可用"), state.MediaUnavailable}} {
 				row := item
 				b := s.quietButton("media-preview-"+row.label, row.label, false).Style(style.Grow(1), style.Basis(0), style.Height(30), style.Padding(0, 4))
 				if s.Model.MediaPreview && s.Model.Media == row.state {
@@ -437,7 +548,7 @@ func (s *Shell) scenarioPanel() {
 				b.OnClick(func() { s.Dispatch(state.Event{Kind: state.SelectMediaState, Media: row.state}) })
 			}
 		})
-		s.quietButton("reset-media-preview", "退出媒体预览", !s.Model.MediaPreview).Style(style.Width(style.Fill), style.Height(30)).OnClick(func() {
+		s.quietButton("reset-media-preview", Localize("退出媒体预览"), !s.Model.MediaPreview).Style(style.Width(style.Fill), style.Height(30)).OnClick(func() {
 			s.Dispatch(state.Event{Kind: state.ResetMediaPreview})
 		})
 	})
@@ -453,7 +564,7 @@ func (s *Shell) newsDetailsPanel() {
 	}
 	title, date := s.Model.DetailTitle, s.Model.DetailDate
 	if title == "" {
-		title = "官方公告"
+		title = Localize("官方公告")
 	}
 	ui.Text(title).Style(style.FontSize(20), style.FontWeight(700), style.LineHeight(1.45))
 	if date != "" {
@@ -461,13 +572,13 @@ func (s *Shell) newsDetailsPanel() {
 	}
 	switch s.Model.Detail {
 	case state.NewsPending:
-		ui.Text("正在读取公告正文…").Style(style.FontSize(14), style.LineHeight(1.8), style.TextColor(muted))
+		ui.Text(Localize("正在读取公告正文…")).Style(style.FontSize(14), style.LineHeight(1.8), style.TextColor(muted))
 	case state.NewsUnavailable:
-		ui.Text("正文获取失败").Style(style.FontSize(14), style.TextColor(paper))
+		ui.Text(Localize("正文获取失败")).Style(style.FontSize(14), style.TextColor(paper))
 		if s.Model.DetailError != "" {
-			ui.Text(s.Model.DetailError).Style(style.FontSize(12), style.LineHeight(1.6), style.TextColor(muted))
+			ui.Text(Localize(s.Model.DetailError)).Style(style.FontSize(12), style.LineHeight(1.6), style.TextColor(muted))
 		}
-		s.quietButton("detail-retry", "重新获取正文", false).Style(style.Width(style.Fill), style.Height(36)).OnClick(func() {
+		s.quietButton("detail-retry", Localize("重新获取正文"), false).Style(style.Width(style.Fill), style.Height(36)).OnClick(func() {
 			s.Dispatch(state.Event{Kind: state.DetailRequested, Index: item})
 		})
 	default:
@@ -484,18 +595,17 @@ func (s *Shell) newsDetailsPanel() {
 		}
 	}
 	if detailURL != "" && s.OpenURL != nil {
-		s.quietButton("news-open-browser", "在浏览器打开原文", false).Style(style.Width(style.Fill), style.Height(40)).OnClick(func() { s.OpenURL(detailURL) })
+		s.quietButton("news-open-browser", Localize("在浏览器打开原文"), false).Style(style.Width(style.Fill), style.Height(40)).OnClick(func() { s.OpenURL(detailURL) })
 	}
-	s.quietButton("return-from-news", "返回主页", false).Style(style.Width(style.Fill), style.Height(40)).OnClick(func() {
+	s.quietButton("return-from-news", Localize("返回主页"), false).Style(style.Width(style.Fill), style.Height(40)).OnClick(func() {
 		s.Dispatch(state.Event{Kind: state.Dismiss})
 	})
 }
 
 func (s *Shell) aboutPanel() {
-	tone := s.tone()
 	toneText := s.toneText()
-	settingsSectionHeader("关于", "版本信息、更新日志与开源许可")
-	s.auraCard("about-card", tone).Style(style.Padding(22, 24), style.Gap(18)).Children(func() {
+	settingsSectionHeader(Localize("关于"), Localize("版本、使用统计、问题上报与开源许可"))
+	sectionCard("about-card").Style(style.Padding(22, 24), style.Gap(18)).Children(func() {
 		ui.Row().Key("about-identity").Style(style.Width(style.Fill), style.Gap(16), style.Align(style.Center)).Children(func() {
 			crest := ui.Box().Style(style.Width(58), style.Height(58), style.Justify(style.Center), style.Align(style.Center)).PassThrough(true)
 			crest.DrawOver(func(pt *ui.Painter, r ui.Rect) {
@@ -504,37 +614,38 @@ func (s *Shell) aboutPanel() {
 				}
 			})
 			crest.Children(func() {
-				ui.Icon(brandSymbol()).Style(style.Width(38), style.Height(38), style.TextColor(paper)).Label("Oddward 标志")
+				ui.Icon(brandSymbol()).Style(style.Width(38), style.Height(38), style.TextColor(paper)).Label(Localize("Oddward 标志"))
 			})
 			ui.Column().Style(style.Grow(1), style.Gap(3)).Children(func() {
 				ui.Text("Oddward").Style(style.Font(monoFont), style.FontSize(26), style.FontWeight(700), style.LetterSpacing(1.0))
-				ui.Text("《异环》非官方启动器").Style(style.FontSize(13), style.TextColor(muted))
+				ui.Text(Localize("《异环》非官方启动器")).Style(style.FontSize(13), style.TextColor(muted))
 			})
 		})
 		accentHairline(toneText)
 		s.versionSetting()
 	})
+	s.diagnosticControls()
 	s.settingsGroupCard("about-license-card", func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-			ui.Text("许可与声明").Style(style.FontSize(14.5), style.FontWeight(600))
+			ui.Text(Localize("许可与声明")).Style(style.FontSize(14.5), style.FontWeight(600))
 			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 				mono("GPL-3.0-or-later", 12).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.90)))
 				ui.Text("·").Style(style.FontSize(12), style.TextColor(muted))
 				mono("MyGo · MIT License", 12).Style(style.TextColor(muted))
 			})
-			ui.Text("游戏素材及塔吉多物品图标的版权归各自权利人所有。").Style(style.FontSize(12), style.LineHeight(1.6), style.TextColor(muted))
+			ui.Text(Localize("游戏素材及塔吉多物品图标的版权归各自权利人所有。")).Style(style.FontSize(12), style.LineHeight(1.6), style.TextColor(muted))
 		})
 		if s.OpenURL != nil {
 			hairlineRule()
 			links := []struct{ key, label, url string }{
-				{"about-home", "项目主页", "https://github.com/nerv-base/Oddward"},
-				{"about-issues", "问题反馈", "https://github.com/nerv-base/Oddward/issues"},
-				{"about-releases", "更新记录", "https://github.com/nerv-base/Oddward/releases"},
+				{"about-home", Localize("项目主页"), "https://github.com/nerv-base/Oddward"},
+				{"about-issues", Localize("问题反馈"), "https://github.com/nerv-base/Oddward/issues"},
+				{"about-releases", Localize("更新记录"), "https://github.com/nerv-base/Oddward/releases"},
 			}
 			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 				for _, link := range links {
 					url := link.url
-					s.quietButton(link.key, link.label+" ↗", false).Label(link.label).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() { s.OpenURL(url) })
+					s.quietButton(link.key, link.label+" ↗", false).Label(link.label).Style(style.Height(34), style.Radius(stationButtonRadius), style.Padding(0, 14)).OnClick(func() { s.OpenURL(url) })
 				}
 			})
 		}
@@ -542,17 +653,40 @@ func (s *Shell) aboutPanel() {
 }
 
 func (s *Shell) quitPanel() {
-	title, detail := "当前演示流程尚未结束。", "退出将结束本次演示，进度不会保存。你的游戏文件不会被修改。"
+	title, detail := Localize("当前演示流程尚未结束。"), Localize("退出将结束本次演示，进度不会保存。你的游戏文件不会被修改。")
 	if s.Model.NormalMode {
-		title, detail = "当前启动流程尚未结束。", "退出只取消准备或停止观察，不终止已经创建的登录组件与游戏。"
+		title, detail = Localize("当前启动流程尚未结束。"), Localize("退出只取消准备或停止观察，不终止已经创建的登录组件与游戏。")
 	}
 	ui.Text(title).Style(style.FontSize(17), style.FontWeight(600), style.Margin(6, 0, 0, 0))
 	ui.Text(detail).Style(style.FontSize(13), style.LineHeight(1.75), style.TextColor(muted))
 	ui.Box().Style(style.Height(10))
-	s.accentButton("stay", "继续留在这里").Style(style.Height(44), style.Radius(22), style.Width(style.Fill)).AutoFocus().OnClick(func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
-	exitLabel := "退出演示"
+	s.accentButton("stay", Localize("继续留在这里")).Style(style.Height(44), style.Radius(stationButtonRadius), style.Width(style.Fill)).AutoFocus().OnClick(func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+	exitLabel := Localize("退出演示")
 	if s.Model.NormalMode {
-		exitLabel = "退出启动器"
+		exitLabel = Localize("退出启动器")
 	}
-	s.quietButton("confirm-exit", exitLabel, false).Style(style.Height(42), style.Radius(21), style.Width(style.Fill)).OnClick(func() { s.Dispatch(state.Event{Kind: state.ConfirmExit}) })
+	s.quietButton("confirm-exit", exitLabel, false).Style(style.Height(42), style.Radius(stationButtonRadius), style.Width(style.Fill)).OnClick(func() { s.Dispatch(state.Event{Kind: state.ConfirmExit}) })
+}
+
+// 二级弹窗独占焦点，取消只关闭当前层。
+func (s *Shell) secondaryDialog(title string, role ui.AccessRole, cancel func(), body func()) {
+	ui.Overlay(func() {
+		canvas("secondary-shade").Style(style.Background(ink.Alpha(.72)))
+		wrap := canvas("secondary-wrap").Style(style.Align(style.Center), style.Justify(style.Center)).Modal()
+		wrap.OverlayShortcut(0, ui.KeyEscape, cancel)
+		wrap.Children(func() {
+			ui.Column().Key("secondary-panel").Role(role).Label(title).Style(style.Width(stationModalWidth), style.Padding(26), style.Gap(18), style.Background(albumBase), style.Radius(sheetRadius), style.TextColor(paper)).Children(func() {
+				ui.Text(title).Style(style.FontSize(21), style.FontWeight(700))
+				hairlineRule()
+				body()
+			})
+		})
+	})
+}
+
+func (s *Shell) confirmActions(label string, cancel, confirm func()) {
+	ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Align(style.Center), style.Gap(12)).Children(func() {
+		s.quietButton("cancel-confirmation", Localize("取消"), false).Style(style.Background(bezel)).AutoFocus().OnClick(cancel)
+		s.accentButton("accept-confirmation", label).OnClick(confirm)
+	})
 }

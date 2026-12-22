@@ -493,9 +493,6 @@ func (b *VoicePackBackend) buildSnapshot(ctx context.Context, root string, langF
 			item.Status = state.VoiceStatusNotInstalled
 		default:
 			item.Status = state.VoiceStatusNeedsUpdate
-			if plan.CorruptCount > 0 || plan.OutdatedCount > 0 {
-				item.Note = fmt.Sprintf("缺失 %d 个，需更新或修复 %d 个。", plan.MissingCount, plan.CorruptCount+plan.OutdatedCount)
-			}
 		}
 
 		// 更新数据库索引（仅作缓存记录，不作为权威依据）；存在待恢复事务或无法取锁时跳过写入，避免记录中间态。

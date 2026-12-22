@@ -42,60 +42,59 @@ const (
 	BannerFadeOut = 380 * time.Millisecond
 	BannerTotal   = BannerFadeIn + BannerHold + BannerFadeOut
 
-	loginFont    = "Microsoft YaHei UI"
 	wordmarkFont = "Bahnschrift"
 )
 
 var (
-	colHeader        = s.Hex("#1E1F22")
-	colBody          = s.Hex("#E3E3E3")
-	colStatus        = s.Hex("#2B2C30")
-	colInputBg       = s.Hex("#FFFFFF")
-	colInputBorder   = s.Hex("#D0D1D3")
-	colInputFocus    = s.Hex("#55575C")
-	colText          = s.Hex("#2A2B2E")
-	colMutedText     = s.Hex("#8A8C90")
-	colBezelTop      = s.Hex("#4B4C51")
-	colBezelBottom   = s.Hex("#2A2B2F")
+	colHeader        = s.Hex("#101A26")
+	colBody          = s.Hex("#1B2431")
+	colStatus        = s.Hex("#101721")
+	colInputBg       = s.Hex("#111924")
+	colInputBorder   = s.Hex("#394A5B")
+	colInputFocus    = s.Hex("#78E8C5")
+	colText          = s.Hex("#F0EFE5")
+	colMutedText     = s.Hex("#AFBDCB")
+	colBezelTop      = s.Hex("#344D52")
+	colBezelBottom   = s.Hex("#18212E")
 	colBezelBorder   = s.RGBA(0x7A, 0x7B, 0x80, 0.40)
-	colBannerBezel   = s.Hex("#3A3B3F")
-	colSeam          = s.Hex("#B4B5B8")
+	colBannerBezel   = s.Hex("#1B2431")
+	colSeam          = s.Hex("#2D424B")
 	colWhite         = s.Hex("#FFFFFF")
 	colBlack         = s.Hex("#000000")
 	colTransparent   = s.RGBA(0, 0, 0, 0)
-	colPrimaryRingBg = s.Hex("#F6F6F6")
-	colPrimaryRingBd = s.Hex("#D3D4D6")
-	colPrimaryTop    = s.Hex("#FDFDFD")
-	colPrimaryBot    = s.Hex("#EDEDED")
-	colPrimaryBorder = s.Hex("#8E9094")
-	colPrimaryText   = s.Hex("#1F2023")
-	colPrimaryPress  = s.Hex("#E2E2E2")
-	colPrimaryDisBg  = s.Hex("#D3D3D4")
-	colPrimaryDisTxt = s.Hex("#8B8C90")
-	colSecondBg      = s.Hex("#D4D4D5")
-	colSecondHover   = s.Hex("#CACACC")
-	colSecondPress   = s.Hex("#BEBFC1")
-	colSecondText    = s.Hex("#46484C")
-	colLinkText      = s.Hex("#3A3B3F")
-	colLinkHoverBg   = s.RGBA(0, 0, 0, 0.06)
-	colLinkDisText   = s.Hex("#75777B")
+	colPrimaryRingBg = s.Hex("#1B2431")
+	colPrimaryRingBd = s.Hex("#1B2431")
+	colPrimaryTop    = s.Hex("#84EECD")
+	colPrimaryBot    = s.Hex("#6AD9BC")
+	colPrimaryBorder = s.Hex("#78E8C5")
+	colPrimaryText   = s.Hex("#101923")
+	colPrimaryPress  = s.Hex("#5EC6A9")
+	colPrimaryDisBg  = s.Hex("#324F50")
+	colPrimaryDisTxt = s.Hex("#B6C8CA")
+	colSecondBg      = s.Hex("#2A3746")
+	colSecondHover   = s.Hex("#36485A")
+	colSecondPress   = s.Hex("#202D3D")
+	colSecondText    = s.Hex("#DCE5E8")
+	colLinkText      = s.Hex("#78E8C5")
+	colLinkHoverBg   = s.RGBA(255, 255, 255, 0.10)
+	colLinkDisText   = s.Hex("#A3AEBF")
 	colGhostHover    = s.RGBA(255, 255, 255, 0.12)
 	colGhostPress    = s.RGBA(255, 255, 255, 0.20)
 	colGhostFocus    = s.RGBA(255, 255, 255, 0.80)
-	colCheckRing     = s.Hex("#9C9EA2")
-	colCheckLabel    = s.Hex("#5F6165")
-	colAccBg         = s.Hex("#26272B")
-	colAccHover      = s.Hex("#34353A")
-	colAccSelText    = s.Hex("#4A4C50")
-	colAccAvatarBg   = s.Hex("#3B3C41")
+	colCheckRing     = s.Hex("#91A3BA")
+	colCheckLabel    = s.Hex("#D3DDE3")
+	colAccBg         = s.Hex("#28574F")
+	colAccHover      = s.Hex("#34495B")
+	colAccSelText    = s.Hex("#F0EFE5")
+	colAccAvatarBg   = s.Hex("#172230")
 	colTagBorder     = s.RGBA(255, 255, 255, 0.50)
 	colTagText       = s.RGBA(255, 255, 255, 0.80)
-	colScrollbar     = s.Hex("#A2A4A8")
-	colSelection     = s.Hex("#8E9094")
-	colTabTrackBg    = s.Hex("#D4D5D8")
-	colTabActiveBg   = s.Hex("#FFFFFF")
-	colTabActiveText = s.Hex("#1F2023")
-	colTabIdleText   = s.Hex("#5F6165")
+	colScrollbar     = s.Hex("#708A9B")
+	colSelection     = s.Hex("#376860")
+	colTabTrackBg    = s.Hex("#111924")
+	colTabActiveBg   = s.Hex("#2B494A")
+	colTabActiveText = s.Hex("#78E8C5")
+	colTabIdleText   = s.Hex("#D2DBE6")
 )
 
 var (
@@ -125,9 +124,9 @@ func BannerColors(highContrast, transparencyEnabled bool) (bg, border, fg s.Colo
 		return colBlack, colWhite, colWhite
 	}
 	if !transparencyEnabled {
-		return s.RGB(0xE3, 0xE3, 0xE3), colBannerBezel, colText
+		return colBody, colBannerBezel, colText
 	}
-	return s.Hex("#E3E3E3EB"), colBannerBezel, colText
+	return s.Hex("#1B2431EB"), colBannerBezel, colText
 }
 
 // OverlayCardScale computes the uniform zoom factor that fits the 420×520 card

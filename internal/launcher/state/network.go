@@ -30,6 +30,7 @@ const (
 	SettingsAppearance
 	SettingsNetwork
 	SettingsFiles
+	SettingsNotifications
 	SettingsAbout
 )
 
@@ -53,6 +54,7 @@ func reduceNetwork(m Model, e Event) (Model, []Effect, bool) {
 	case SelectLauncherSettingsSection:
 		section := LauncherSettingsSection(e.Index)
 		if m.Page == LauncherSettings && m.Overlay == NoOverlay && section.Valid() {
+			m.ShowMaintenance = section == SettingsNetwork && e.ShowMaintenance
 			m.SettingsSection = section
 		}
 	case NetworkApply:

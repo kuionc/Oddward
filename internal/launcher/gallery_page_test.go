@@ -619,6 +619,15 @@ func TestGalleryEmptyScanningFailedAndMultiUIDFlows(t *testing.T) {
 	if _, ok := ttMulti.AccessByRole(ui.RoleButton, "相册设置"); !ok {
 		t.Fatal("missing accessible 相册设置 button")
 	}
+	if clickFailed(ttMulti, "底片") || sMulti.Model.Gallery.ViewMode != state.GalleryViewFilm {
+		t.Fatal("缺少底片入口")
+	}
+	ttMulti.Frame()
+	ttMulti.Key(0, ui.KeyRight)
+	ttMulti.Frame()
+	if sMulti.Model.Gallery.FocusedID != sMulti.gallery.assets[1].ID {
+		t.Fatal("底片方向键未切换")
+	}
 	// Switch to 日期列表 and verify date headers render cleanly.
 	if clickFailed(ttMulti, "日期列表") || sMulti.Model.Gallery.ViewMode != state.GalleryViewTimeline {
 		t.Fatal("failed to switch to 日期列表 view")

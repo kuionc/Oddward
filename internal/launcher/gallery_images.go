@@ -438,7 +438,7 @@ func (s *Shell) startGalleryViewerLoad(asset GalleryAsset) {
 		return
 	}
 	if asset.Invalid || !asset.Available || asset.PrimaryPath == "" {
-		img.viewerErr = "源文件不可用或已损坏"
+		img.viewerErr = Localize("源文件不可用或已损坏")
 		return
 	}
 	if s.GalleryBackend == nil {

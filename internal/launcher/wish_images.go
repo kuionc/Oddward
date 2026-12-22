@@ -181,12 +181,18 @@ type wishIconMedia struct {
 }
 
 func (s *Shell) wishIconsEnabled() bool {
+	return (s.Model.Page == state.WishAnalysis || s.Model.Page == state.GameData) && s.artworkEnabled()
+}
+func (s *Shell) artworkEnabled() bool {
 	return s.ctx != nil && s.ctx.Err() == nil && !s.Model.Closed &&
-		(s.Model.Page == state.WishAnalysis || s.Model.Page == state.GameData) &&
+		(s.Model.Page == state.WishAnalysis || s.Model.Page == state.GameData || s.radioHome()) &&
 		s.Model.Overlay == state.NoOverlay && s.WishImages != nil
 }
 
 func (s *Shell) wishIconGeneration() uint64 {
+	if s.radioHome() {
+		return 1 << 61
+	}
 	if s.Model.Page == state.GameData {
 		return (uint64(state.GameData) << 56) ^ s.Model.CheckIn.StatusToken
 	}
@@ -208,7 +214,7 @@ func (s *Shell) wishThumbCache() *gamemedia.ThumbCache {
 // loads in paint order. No I/O, decode or SQL runs here.
 func (s *Shell) syncWishImages() {
 	b := &s.wishIcons
-	enabled := s.wishIconsEnabled()
+	enabled := s.artworkEnabled()
 	generation := s.wishIconGeneration()
 	if !b.generationInit {
 		b.generation = generation
@@ -224,7 +230,9 @@ func (s *Shell) syncWishImages() {
 		b.pinned = nil
 	}
 	delivered := b.drain(enabled)
-	if delivered {
+	if delivered && s.radioHome() {
+		s.markDirty(dirtyHomeHero)
+	} else if delivered {
 		if s.Model.Page == state.GameData {
 			s.markDirty(dirtyGameData)
 		} else {
@@ -393,9 +401,13 @@ func (s *Shell) startWishIconWorker(head wishIconJob, tail *wishIconTailQueue) {
 			startedAt := time.Now()
 			var pixels *image.RGBA
 			var err error
+			edge := wishIconDecodeEdge
+			if key, err := gamemedia.KeyFor(job.id); err == nil && key.Kind == "detail" {
+				edge = 1024
+			}
 			thumbHit := false
-			if ctx.Err() == nil && thumbs != nil {
-				pixels = thumbs.Load(job.id, wishIconDecodeEdge)
+			if ctx.Err() == nil && thumbs != nil && edge == wishIconDecodeEdge {
+				pixels = thumbs.Load(job.id, edge)
 				thumbHit = pixels != nil
 			}
 			loadedAt := time.Now()
@@ -405,11 +417,15 @@ func (s *Shell) startWishIconWorker(head wishIconJob, tail *wishIconTailQueue) {
 				data, err = source.Image(ctx, job.id)
 				loadedAt = time.Now()
 				if err == nil && ctx.Err() == nil {
-					pixels, err = decodeWishIcon(data)
+					if edge == wishIconDecodeEdge {
+						pixels, err = decodeWishIcon(data)
+					} else {
+						pixels, err = decodeArtwork(data, edge)
+					}
 				}
 				decodedAt = time.Now()
-				if err == nil && thumbs != nil {
-					_ = thumbs.Save(job.id, wishIconDecodeEdge, pixels)
+				if err == nil && thumbs != nil && edge == wishIconDecodeEdge {
+					_ = thumbs.Save(job.id, edge, pixels)
 				}
 			}
 			cancelled := ctx.Err() != nil
@@ -516,7 +532,7 @@ func (s *Shell) requestWishIcon(id string, pinned bool) *ui.Bitmap {
 		b.remember(id, bitmap)
 		return bitmap
 	}
-	if !s.wishIconsEnabled() {
+	if !s.artworkEnabled() {
 		return nil
 	}
 	gen := s.wishIconGeneration()
@@ -581,6 +597,22 @@ func (b *wishIconMedia) remember(id string, bitmap *ui.Bitmap) {
 		b.cache = make(map[string]*ui.Bitmap)
 		b.lruNodes = make(map[string]*list.Element)
 	}
+	if key, err := gamemedia.KeyFor(id); err == nil && key.Kind == "detail" {
+		// 大图另外限制为四张，避免角色轮换占满常驻内存。
+		count := 0
+		for node := b.lruList.Back(); node != nil; node = node.Prev() {
+			old := node.Value.(string)
+			if k, err := gamemedia.KeyFor(old); err == nil && k.Kind == "detail" && old != id {
+				count++
+				if count >= 4 {
+					delete(b.cache, old)
+					delete(b.lruNodes, old)
+					b.lruList.Remove(node)
+					break
+				}
+			}
+		}
+	}
 	b.cache[id] = bitmap
 	if node, ok := b.lruNodes[id]; ok {
 		b.lruList.MoveToBack(node)
@@ -599,6 +631,9 @@ func (b *wishIconMedia) remember(id string, bitmap *ui.Bitmap) {
 // Decode only on the worker, with byte, header and pixel budgets before allocating
 // the source image. Preserve aspect ratio; the view places the result with contain.
 func decodeWishIcon(data []byte) (*image.RGBA, error) {
+	return decodeArtwork(data, wishIconDecodeEdge)
+}
+func decodeArtwork(data []byte, edge int) (*image.RGBA, error) {
 	if len(data) == 0 || len(data) > 2<<20 {
 		return nil, errors.New("wish icon exceeds byte budget or is empty")
 	}
@@ -614,7 +649,7 @@ func decodeWishIcon(data []byte) (*image.RGBA, error) {
 		return nil, err
 	}
 	w, h := config.Width, config.Height
-	if w <= wishIconDecodeEdge && h <= wishIconDecodeEdge {
+	if w <= edge && h <= edge {
 		if rgba, ok := picture.(*image.RGBA); ok && rgba.Bounds().Min == (image.Point{}) {
 			return rgba, nil
 		}
@@ -623,11 +658,11 @@ func decodeWishIcon(data []byte) (*image.RGBA, error) {
 		return pixels, nil
 	}
 	if w >= h {
-		h = max(1, h*wishIconDecodeEdge/w)
-		w = wishIconDecodeEdge
+		h = max(1, h*edge/w)
+		w = edge
 	} else {
-		w = max(1, w*wishIconDecodeEdge/h)
-		h = wishIconDecodeEdge
+		w = max(1, w*edge/h)
+		h = edge
 	}
 	return scaleWishIconToRGBA(picture, w, h), nil
 }

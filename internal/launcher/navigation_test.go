@@ -127,7 +127,7 @@ func TestNativeSpineCellsKeepAccessibleTargets(t *testing.T) {
 
 		for _, label := range []string{"游戏主页", "抽卡分析", "每日签到", "游戏数据", "相册"} {
 			a, ok := tt.AccessByRole(ui.RoleButton, label)
-			if !ok || a.Bounds.H != skyNavTabH || a.Bounds.W < 58 || !a.Focusable {
+			if !ok || a.Bounds.H != railTileHeight || a.Bounds.W < 58 || !a.Focusable {
 				t.Fatalf("top sky nav island must retain accessible icon+label targets: %s %+v", label, a)
 			}
 			if a.Description != label {
@@ -135,7 +135,7 @@ func TestNativeSpineCellsKeepAccessibleTargets(t *testing.T) {
 			}
 		}
 		settings, ok := tt.AccessByRole(ui.RoleButton, "启动器设置")
-		if !ok || settings.Bounds.W != captionSize || settings.Bounds.H != captionSize || settings.Bounds.Y > skyBarTop+skyBarHeight {
+		if !ok || settings.Bounds.X+settings.Bounds.W > railWidth || settings.Bounds.H != railTileHeight || settings.Bounds.Y < float32(size[1])-80 {
 			t.Fatalf("settings orb must sit inside the top-right system capsule: %+v", settings)
 		}
 		for _, tc := range []struct {
@@ -166,12 +166,10 @@ func TestNativeSpineIsFullHeightAndMarksSelectionWithQuietFill(t *testing.T) {
 				s.navigation()
 			})
 		})
-	}, 1024, 160)
-	// The sky bar floats cleanly off the window edges so full-bleed art shines around it.
-	for _, pt := range [][2]int{{2, 2}, {2, 120}, {1020, 120}} {
-		px := tt.Image().RGBAAt(pt[0], pt[1])
-		if px.R < 55 || px.G < 55 || px.B < 55 {
-			t.Fatalf("sky nav must float without a flush bezel at %v: %+v", pt, px)
+	}, 1024, 631)
+	for _, y := range []int{2, 120, 620} {
+		if px := tt.Image().RGBAAt(2, y); px.R != bezel.R || px.G != bezel.G || px.B != bezel.B {
+			t.Fatalf("导航栏未覆盖 y=%d: %v", y, px)
 		}
 	}
 	for _, tc := range []struct {

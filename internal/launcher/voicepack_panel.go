@@ -31,7 +31,7 @@ func (s *Shell) voicePackCard() {
 		cardBorder = muted
 	}
 
-	ui.Column().Key("voicepack-card").Role(ui.RoleGroup).Label("语音包管理").Style(
+	card := ui.Column().Key("voicepack-card").Role(ui.RoleGroup).Label(Localize("语音包管理")).Style(
 		style.Width(style.Fill),
 		style.Padding(voicePackCardPadY, voicePackCardPadX),
 		style.Radius(voicePackCardRadius),
@@ -39,25 +39,40 @@ func (s *Shell) voicePackCard() {
 		style.BorderWidth(1),
 		style.BorderColor(cardBorder),
 		style.Gap(voicePackCardGap),
-	).Children(func() {
+	)
+	if s.stationTheme() {
+		card.Style(style.Padding(10, 0), style.Background(style.Transparent), style.BorderWidth(0))
+	}
+	card.Children(func() {
+		if s.stationTheme() {
+			hairlineRule()
+		}
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(downloadGap)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-				ui.Text("语音包").Style(style.FontSize(gameSettingsHeadingSize), style.FontWeight(600), style.TextColor(paper))
-				sub := "读取中…"
+				if s.stationTheme() {
+					stationSection(Localize("语音包"), "\uE8A5", toneText)
+				} else {
+					ui.Text(Localize("语音包")).Style(style.FontSize(gameSettingsHeadingSize), style.FontWeight(600), style.TextColor(paper))
+				}
+				sub := Localize("读取中…")
 				switch {
 				case vp.Loading:
-					sub = "正在核对本地语音文件与游戏设置…"
+					sub = Localize("正在核对本地语音文件与游戏设置…")
 				case vp.Loaded && p.CurrentCulture != "":
-					sub = "当前游戏语音设置：" + p.CurrentCulture
+					sub = Localize("当前游戏语音设置：") + p.CurrentCulture
 				case vp.Loaded:
-					sub = "未能读取当前语音设置"
+					sub = Localize("未能读取当前语音设置")
 				case s.VoicePackBackend == nil:
-					sub = "当前模式不读取本地语音包状态。"
+					sub = Localize("当前模式不读取本地语音包状态。")
 				}
 				ui.Text(sub).Style(style.FontSize(downloadCaptionSize), style.TextColor(muted), style.SingleLine(true))
 			})
-			s.quietButton("voicepack-refresh", "刷新", s.VoicePackBackend == nil || vp.Loading || vp.Busy).
-				Label("刷新语音包状态").
+			if !vp.DetailsOpen {
+				s.quietIconButton("voicepack-details", Localize("管理语音包"), "\uE76C", false).Style(style.MinWidth(stationActionWidth)).OnClick(func() { s.Dispatch(state.Event{Kind: state.VoicePackToggleDetails}) })
+				return
+			}
+			s.quietButton("voicepack-refresh", Localize("刷新"), s.VoicePackBackend == nil || vp.Loading || vp.Busy).
+				Label(Localize("刷新语音包状态")).
 				Style(style.NoShrink(true), style.Height(voicePackButtonHeight), style.Radius(voicePackButtonRadius), style.Padding(0, voicePackButtonPadX)).
 				OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.VoicePackLoad, Path: root})
@@ -65,16 +80,19 @@ func (s *Shell) voicePackCard() {
 		})
 
 		if p.BlockedReason != "" {
-			ui.Text(p.BlockedReason).Style(style.FontSize(downloadCaptionSize), style.TextColor(warning), style.LineHeight(1.5))
+			ui.Text(localizedFeedback(p.BlockedReason)).Style(style.FontSize(downloadCaptionSize), style.TextColor(warning), style.LineHeight(1.5))
 		} else if p.SettingsNotice != "" {
-			ui.Text(p.SettingsNotice+"（可先下载语音文件，切换请在游戏内完成。）").Style(style.FontSize(downloadCaptionSize), style.TextColor(warning), style.LineHeight(1.5))
+			ui.Text(localizedFeedback(p.SettingsNotice)+Localize("（可先下载语音文件，切换请在游戏内完成。）")).Style(style.FontSize(downloadCaptionSize), style.TextColor(warning), style.LineHeight(1.5))
 		}
 		if vp.Error != "" {
-			ui.Text(vp.Error).Style(style.FontSize(downloadCaptionSize), style.TextColor(warning), style.LineHeight(1.5))
+			ui.Text(localizedFeedback(vp.Error)).Style(style.FontSize(downloadCaptionSize), style.TextColor(warning), style.LineHeight(1.5))
 		} else if vp.Notice != "" {
-			ui.Text(vp.Notice).Style(style.FontSize(downloadCaptionSize), style.TextColor(toneText), style.LineHeight(1.5))
+			ui.Text(Localize(vp.Notice)).Style(style.FontSize(downloadCaptionSize), style.TextColor(toneText), style.LineHeight(1.5))
 		}
 
+		if !vp.DetailsOpen {
+			return
+		}
 		hairlineRule()
 
 		for i, item := range p.Items {
@@ -85,12 +103,13 @@ func (s *Shell) voicePackCard() {
 		}
 
 		hairlineRule()
-		ui.Text("语音文件仅在游戏关闭后提交与切换；暂不提供删除语音包功能，如需清理请使用游戏内资源管理。").
+		ui.Text(Localize("语音文件仅在游戏关闭后提交与切换；暂不提供删除语音包功能，如需清理请使用游戏内资源管理。")).
 			Style(style.FontSize(voicePackFootSize), style.TextColor(muted), style.LineHeight(1.5))
 	})
 }
 
 func (s *Shell) voicePackRow(item state.VoicePackItemView, vp state.VoicePackState, tone, toneText style.Color, opaque bool) {
+	item.Name = Localize(item.Name)
 	badgeColor := muted
 	switch item.Status {
 	case state.VoiceStatusActive:
@@ -125,22 +144,25 @@ func (s *Shell) voicePackRow(item state.VoicePackItemView, vp state.VoicePackSta
 						style.BorderWidth(1),
 						style.BorderColor(pillBorder),
 					).Children(func() {
-						ui.Text(item.StatusText).Style(style.FontSize(voicePackBadgeFontSize), style.FontWeight(600), style.TextColor(badgeColor), style.SingleLine(true))
+						ui.Text(Localize(item.StatusText)).Style(style.FontSize(voicePackBadgeFontSize), style.FontWeight(600), style.TextColor(badgeColor), style.SingleLine(true))
 					})
 				})
 				meta := voicePackMetaText(item, vp, isCurrentTask)
 				if meta != "" {
 					ui.Text(meta).Style(style.FontSize(downloadCaptionSize), style.TextColor(muted), style.SingleLine(true))
 				}
+				if item.Status == state.VoiceStatusNeedsUpdate && item.CorruptFiles > 0 && item.Note == "" {
+					item.Note = fmt.Sprintf(Localize("缺失 %d 个，需更新或修复 %d 个。"), item.MissingFiles, item.CorruptFiles)
+				}
 				if item.Note != "" {
-					ui.Text(item.Note).Style(style.FontSize(voicePackFootSize), style.TextColor(muted), style.LineHeight(1.4))
+					ui.Text(localizedFeedback(item.Note)).Style(style.FontSize(voicePackFootSize), style.TextColor(muted), style.LineHeight(1.4))
 				}
 			})
 
 			ui.Row().Style(style.Align(style.Center), style.Gap(voicePackActionGap), style.NoShrink(true)).Children(func() {
 				if item.CanSwitch {
-					s.quietButton("voicepack-switch-"+item.Language, "切换", false).
-						Label("切换到"+item.Name+"语音").
+					s.quietButton("voicepack-switch-"+item.Language, Localize("切换"), false).
+						Label(fmt.Sprintf(Localize("切换到%s语音"), item.Name)).
 						Style(style.Height(voicePackButtonHeight), style.Radius(voicePackButtonRadius), style.Padding(0, voicePackButtonPadX), style.BorderColor(toneText.Alpha(.55)), style.TextColor(toneText)).
 						OnClick(func() {
 							s.Dispatch(state.Event{
@@ -150,12 +172,12 @@ func (s *Shell) voicePackRow(item state.VoicePackItemView, vp state.VoicePackSta
 						})
 				}
 				if item.CanDownload {
-					label := item.DownloadLabel
+					label := Localize(item.DownloadLabel)
 					if label == "" {
-						label = "下载"
+						label = Localize("下载")
 					}
 					s.quietButton("voicepack-dl-"+item.Language, label, false).
-						Label(label+item.Name+"语音包").
+						Label(fmt.Sprintf(Localize("%s%s语音包"), label, item.Name)).
 						Style(style.Height(voicePackButtonHeight), style.Radius(voicePackButtonRadius), style.Padding(0, voicePackButtonPadX)).
 						OnClick(func() {
 							s.Dispatch(state.Event{
@@ -165,8 +187,8 @@ func (s *Shell) voicePackRow(item state.VoicePackItemView, vp state.VoicePackSta
 						})
 				}
 				if item.CanDownloadAndSwitch {
-					s.quietButton("voicepack-dl-switch-"+item.Language, "下载并切换", false).
-						Label("下载并切换到"+item.Name+"语音").
+					s.quietButton("voicepack-dl-switch-"+item.Language, Localize("下载并切换"), false).
+						Label(fmt.Sprintf(Localize("下载并切换到%s语音"), item.Name)).
 						Style(style.Height(voicePackButtonHeight), style.Radius(voicePackButtonRadius), style.Padding(0, voicePackButtonPadX), style.BorderColor(toneText.Alpha(.55)), style.TextColor(toneText)).
 						OnClick(func() {
 							s.Dispatch(state.Event{
@@ -176,16 +198,16 @@ func (s *Shell) voicePackRow(item state.VoicePackItemView, vp state.VoicePackSta
 						})
 				}
 				if item.CanPause {
-					s.quietButton("voicepack-pause-"+item.Language, "暂停", false).
-						Label("暂停下载"+item.Name+"语音包").
+					s.quietButton("voicepack-pause-"+item.Language, Localize("暂停"), false).
+						Label(fmt.Sprintf(Localize("暂停下载%s语音包"), item.Name)).
 						Style(style.Height(voicePackButtonHeight), style.Radius(voicePackButtonRadius), style.Padding(0, voicePackButtonPadX)).
 						OnClick(func() {
 							s.Dispatch(state.Event{Kind: state.VoicePackPause})
 						})
 				}
 				if item.CanResume {
-					s.quietButton("voicepack-resume-"+item.Language, "继续", false).
-						Label("继续下载"+item.Name+"语音包").
+					s.quietButton("voicepack-resume-"+item.Language, Localize("继续"), false).
+						Label(fmt.Sprintf(Localize("继续下载%s语音包"), item.Name)).
 						Style(style.Height(voicePackButtonHeight), style.Radius(voicePackButtonRadius), style.Padding(0, voicePackButtonPadX)).
 						OnClick(func() {
 							s.Dispatch(state.Event{
@@ -195,8 +217,8 @@ func (s *Shell) voicePackRow(item state.VoicePackItemView, vp state.VoicePackSta
 						})
 				}
 				if item.CanCancel {
-					s.quietButton("voicepack-cancel-"+item.Language, "取消", false).
-						Label("取消"+item.Name+"语音包任务").
+					s.quietButton("voicepack-cancel-"+item.Language, Localize("取消"), false).
+						Label(fmt.Sprintf(Localize("取消%s语音包任务"), item.Name)).
 						Style(style.Height(voicePackButtonHeight), style.Radius(voicePackButtonRadius), style.Padding(0, voicePackButtonPadX), style.TextColor(warning)).
 						OnClick(func() {
 							s.Dispatch(state.Event{Kind: state.VoicePackCancel})
@@ -214,14 +236,14 @@ func (s *Shell) voicePackRow(item state.VoicePackItemView, vp state.VoicePackSta
 func voicePackMetaText(item state.VoicePackItemView, vp state.VoicePackState, isCurrentTask bool) string {
 	if isCurrentTask && (vp.Phase == state.VoicePhaseDownloading || vp.Phase == state.VoicePhasePaused) {
 		if vp.Total <= 0 {
-			return "正在准备下载…"
+			return Localize("正在准备下载…")
 		}
-		text := fmt.Sprintf("已下载 %s / %s", formatVoiceBytes(vp.Downloaded), formatVoiceBytes(vp.Total))
+		text := fmt.Sprintf(Localize("已下载 %s / %s"), formatVoiceBytes(vp.Downloaded), formatVoiceBytes(vp.Total))
 		if vp.Phase == state.VoicePhaseDownloading && vp.Rate > 0 {
 			text += " · " + formatVoiceBytes(vp.Rate) + "/s"
 		}
 		if vp.Phase == state.VoicePhaseDownloading && vp.ETASecs > 0 {
-			text += fmt.Sprintf(" · 剩余 %ds", vp.ETASecs)
+			text += fmt.Sprintf(Localize(" · 剩余 %ds"), vp.ETASecs)
 		}
 		return text
 	}
@@ -229,12 +251,12 @@ func voicePackMetaText(item state.VoicePackItemView, vp state.VoicePackState, is
 		return ""
 	}
 	if item.DownloadBytes > 0 && item.InstalledBytes > 0 {
-		return fmt.Sprintf("已安装 %s · 需下载 %s（共 %s）", formatVoiceBytes(item.InstalledBytes), formatVoiceBytes(item.DownloadBytes), formatVoiceBytes(item.TotalBytes))
+		return fmt.Sprintf(Localize("已安装 %s · 需下载 %s（共 %s）"), formatVoiceBytes(item.InstalledBytes), formatVoiceBytes(item.DownloadBytes), formatVoiceBytes(item.TotalBytes))
 	}
 	if item.DownloadBytes > 0 {
-		return fmt.Sprintf("需下载 %s", formatVoiceBytes(item.DownloadBytes))
+		return fmt.Sprintf(Localize("需下载 %s"), formatVoiceBytes(item.DownloadBytes))
 	}
-	return fmt.Sprintf("已安装 %s", formatVoiceBytes(item.TotalBytes))
+	return fmt.Sprintf(Localize("已安装 %s"), formatVoiceBytes(item.TotalBytes))
 }
 
 func formatVoiceBytes(b int64) string {

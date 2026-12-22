@@ -40,6 +40,7 @@ type GalleryViewMode uint8
 const (
 	GalleryViewCanvas GalleryViewMode = iota
 	GalleryViewTimeline
+	GalleryViewFilm
 )
 
 // GalleryUIDUnknown filters assets whose UID cannot be confirmed (for example
@@ -1121,7 +1122,7 @@ func reduceGallery(m Model, e Event) (Model, []Effect, bool) {
 		return m, nil, true
 
 	case GallerySetViewMode:
-		if m.Page != Gallery || m.Overlay != NoOverlay || e.Gallery.ViewMode > GalleryViewTimeline {
+		if m.Page != Gallery || m.Overlay != NoOverlay || e.Gallery.ViewMode > GalleryViewFilm {
 			return m, nil, true
 		}
 		g.ViewMode = e.Gallery.ViewMode

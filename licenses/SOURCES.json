@@ -3,6 +3,15 @@
   "note": "Unmodified upstream text. sha256 hashes original bytes; sha256Lf hashes UTF-8 text without BOM with CRLF normalized to LF for Git checkout portability.",
   "files": [
     {
+      "file": "kubai/kubai-icons.txt",
+      "component": "github.com/kubai087/kubai-icons",
+      "version": "packages/mygo/v0.28.2",
+      "source": "https://raw.githubusercontent.com/kubai087/kubai-icons/fafae2d25182d45076f64ebd2a4e7994e7406f54/packages/mygo/licenses/kubai-icons.txt",
+      "upstreamPath": "packages/mygo/licenses/kubai-icons.txt",
+      "sha256": "4aeaf0b30c6141ae681812b6816c57a450a42d67706e3f55d6723740d0151757",
+      "sha256Lf": "4aeaf0b30c6141ae681812b6816c57a450a42d67706e3f55d6723740d0151757"
+    },
+    {
       "file": "mygo/LICENSE.txt",
       "component": "github.com/egoist/mygo",
       "version": "v1.0.0-beta.13",

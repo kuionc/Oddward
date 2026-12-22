@@ -35,3 +35,24 @@ func TestNetworkPanelSavesThroughTheShell(t *testing.T) {
 		t.Fatal("accepted an unknown proxy mode")
 	}
 }
+
+func TestNetworkMaintenanceShortcut(t *testing.T) {
+	m := InitialNormal()
+	jump := Event{Kind: SelectLauncherSettingsSection, Index: uint8(SettingsNetwork), ShowMaintenance: true}
+	if next, _ := Reduce(m, jump); next.ShowMaintenance {
+		t.Fatal("设置未打开")
+	}
+	m, _ = Reduce(m, Event{Kind: Navigate, Page: LauncherSettings})
+	next, fx := Reduce(m, jump)
+	if !next.ShowMaintenance || next.Network != m.Network || next.Download != m.Download || len(fx) != 0 {
+		t.Fatal("跳转到维护操作不应保存表单")
+	}
+	next, _ = Reduce(next, Event{Kind: SelectLauncherSettingsSection, Index: uint8(SettingsAbout)})
+	if next.ShowMaintenance {
+		t.Fatal("离开网络设置后应清除定位状态")
+	}
+	next, _ = Reduce(next, Event{Kind: Dismiss})
+	if next.Page != Home {
+		t.Fatal("关于应直接返回主页")
+	}
+}

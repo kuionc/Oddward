@@ -120,3 +120,22 @@ func TestStorageRejectsInvalidKind(t *testing.T) {
 		t.Fatalf("invalid cache kind must be ignored: %+v fx=%+v", next.Storage, fx)
 	}
 }
+
+func TestStoragePreviewCancel(t *testing.T) {
+	m := InitialNormal()
+	m.Page = LauncherSettings
+	m.SettingsSection = SettingsFiles
+	m.Storage.Loaded = true
+	m.Storage.Usage.CacheBytes[StorageCacheLogs] = 42
+	next, fx := Reduce(m, Event{Kind: StoragePreviewClear, Storage: StoragePayload{Kind: StorageCacheLogs}})
+	if len(fx) != 0 || !next.Storage.Confirming {
+		t.Fatal("应先展示清理确认")
+	}
+	next, fx = Reduce(next, Event{Kind: Dismiss})
+	if len(fx) != 0 || next != m {
+		t.Fatal("取消清理应返回文件设置")
+	}
+	if next, fx = Reduce(next, Event{Kind: StorageConfirmClear}); len(fx) != 0 || next != m {
+		t.Fatal("已取消的确认不能清理缓存")
+	}
+}

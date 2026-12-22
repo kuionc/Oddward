@@ -52,6 +52,7 @@ const (
 	VoicePackSwitchRequest
 	VoicePackCompleted
 	VoicePackFailed
+	VoicePackToggleDetails
 )
 
 // 语音包副作用编号段（540+）。
@@ -114,6 +115,7 @@ type VoicePackEffectData struct {
 
 // VoicePackState 保存「游戏设置 → 语音包」子状态。
 type VoicePackState struct {
+	DetailsOpen      bool
 	Root             string
 	Loading          bool
 	Loaded           bool
@@ -154,22 +156,23 @@ func InitialVoicePackState() VoicePackState {
 
 // VoicePackItemView 为单个语言行的只读展示投影。
 type VoicePackItemView struct {
-	Language             string
-	Name                 string
-	Status               VoicePackStatus
-	StatusText           string
-	TotalBytes           int64
-	InstalledBytes       int64
-	DownloadBytes        int64
-	Active               bool
-	CanDownload          bool
-	CanDownloadAndSwitch bool
-	CanSwitch            bool
-	CanPause             bool
-	CanResume            bool
-	CanCancel            bool
-	DownloadLabel        string
-	Note                 string
+	Language                   string
+	Name                       string
+	Status                     VoicePackStatus
+	StatusText                 string
+	TotalBytes                 int64
+	InstalledBytes             int64
+	DownloadBytes              int64
+	Active                     bool
+	CanDownload                bool
+	CanDownloadAndSwitch       bool
+	CanSwitch                  bool
+	CanPause                   bool
+	CanResume                  bool
+	CanCancel                  bool
+	DownloadLabel              string
+	MissingFiles, CorruptFiles int
+	Note                       string
 }
 
 // VoicePackPresentation 汇总整个语音包卡片的只读展示投影。
@@ -227,6 +230,11 @@ func voicePackCanMutate(s VoicePackState) (bool, string) {
 func reduceVoicePack(m Model, e Event) (Model, []Effect, bool) {
 	s := &m.VoicePack
 	switch e.Kind {
+	case VoicePackToggleDetails:
+		if m.Overlay == GameSettings && m.Managed.Root != "" && (!s.Busy || !s.DetailsOpen) {
+			s.DetailsOpen = !s.DetailsOpen
+		}
+		return m, nil, true
 	case VoicePackLoad:
 		root := e.Path
 		if root == "" {
@@ -452,6 +460,8 @@ func PresentVoicePack(m Model) VoicePackPresentation {
 			InstalledBytes: item.InstalledBytes,
 			DownloadBytes:  item.DownloadBytes,
 			Active:         item.Active,
+			MissingFiles:   item.MissingFiles,
+			CorruptFiles:   item.CorruptFiles,
 			Note:           item.Note,
 		}
 		isPausedTarget := s.Phase == VoicePhasePaused && s.ActiveLang == item.Language && !s.Busy

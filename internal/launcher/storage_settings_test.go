@@ -111,6 +111,9 @@ func TestSettingsFilesScansUsageAndClearsCaches(t *testing.T) {
 	if err := tt.Click("清理运行日志"); err != nil {
 		t.Fatalf("could not click logs clear button: %v", err)
 	}
+	if _, ok := tt.AccessByRole(ui.RoleAlertDialog, "确认清理"); !ok || clickFailed(tt, "确认清理缓存") {
+		t.Fatal("清理前必须确认")
+	}
 	waitCheckIn(t, tt, func() bool {
 		_, clears := fake.snapshot()
 		return len(clears) == 1 && s.Model.Storage.Phase == state.StorageReady
@@ -123,6 +126,9 @@ func TestSettingsFilesScansUsageAndClearsCaches(t *testing.T) {
 	// Clear only background media cache.
 	if err := tt.Click("清理背景媒体缓存"); err != nil {
 		t.Fatalf("could not click media cache clear button: %v", err)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleAlertDialog, "确认清理"); !ok || clickFailed(tt, "确认清理缓存") {
+		t.Fatal("清理前必须确认")
 	}
 	waitCheckIn(t, tt, func() bool {
 		_, clears := fake.snapshot()
@@ -139,6 +145,9 @@ func TestSettingsFilesScansUsageAndClearsCaches(t *testing.T) {
 	// Clear all remaining caches; memory icon cache must also be flushed.
 	if err := tt.Click("清理全部缓存"); err != nil {
 		t.Fatalf("could not click clear-all button: %v", err)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleAlertDialog, "确认清理"); !ok || clickFailed(tt, "确认清理缓存") {
+		t.Fatal("清理前必须确认")
 	}
 	waitCheckIn(t, tt, func() bool {
 		_, clears := fake.snapshot()
@@ -225,6 +234,9 @@ func TestSettingsFilesPartialClearFailureUpdatesDisplayedUsage(t *testing.T) {
 	fake.mu.Unlock()
 	if err := tt.Click("清理背景媒体缓存"); err != nil {
 		t.Fatal(err)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleAlertDialog, "确认清理"); !ok || clickFailed(tt, "确认清理缓存") {
+		t.Fatal("清理前必须确认")
 	}
 	waitCheckIn(t, tt, func() bool {
 		return s.Model.Storage.Phase == state.StorageFailed

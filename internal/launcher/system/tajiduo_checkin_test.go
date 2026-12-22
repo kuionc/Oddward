@@ -558,10 +558,10 @@ func TestCheckInRoleStatusMapsEveryServerField(t *testing.T) {
 		details.Characters[0].Quality != "ITEM_QUALITY_ORANGE" {
 		t.Fatalf("character details = %+v", details.Characters)
 	}
-	if details.RealEstate != (state.CheckInCollection{Own: 3, Total: 9, ShowName: "小屋"}) {
+	if details.RealEstate != (state.CheckInCollection{Own: 3, Total: 9, ShowID: "house-1", ShowName: "小屋"}) {
 		t.Fatalf("real estate = %+v", details.RealEstate)
 	}
-	if details.Vehicle != (state.CheckInCollection{Own: 2, Total: 5, ShowName: "载具"}) {
+	if details.Vehicle != (state.CheckInCollection{Own: 2, Total: 5, ShowID: "car-1", ShowName: "载具"}) {
 		t.Fatalf("vehicle = %+v", details.Vehicle)
 	}
 }

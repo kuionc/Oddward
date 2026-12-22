@@ -140,3 +140,17 @@ func TestAggregateOverviewRecentMonthAndHeatmap(t *testing.T) {
 		t.Fatal("highest-duration day 2026-11-20 did not receive heatmap level 4")
 	}
 }
+
+func TestHourlyAcrossMidnight(t *testing.T) {
+	loc := time.FixedZone("Asia", 8*3600)
+	start := time.Date(2026, 12, 15, 23, 45, 0, 0, loc)
+	now := start.Add(95 * time.Minute)
+	snap := Aggregate([]Session{
+		{StartedAt: start.UTC(), Duration: 30 * time.Minute, EndedAt: start.Add(30 * time.Minute), Status: StatusInterrupted},
+		{StartedAt: start.Add(30 * time.Minute), Status: StatusRunning},
+	}, now, loc)
+	h := snap.Summary.Hourly
+	if h[23] != 15*time.Minute || h[0] != time.Hour || h[1] != 20*time.Minute {
+		t.Fatal(h)
+	}
+}

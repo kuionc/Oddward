@@ -83,8 +83,7 @@ func (b *PlayTimeBackend) Close() {
 	}
 }
 
-// Changes returns a coalesced signal channel that fires whenever a tracked game
-// session starts, finishes, or is deleted.
+// Changes 返回合并后的变更信号，在会话开始、结束、软删除、撤销删除或物理删除后触发。
 func (b *PlayTimeBackend) Changes() <-chan struct{} {
 	if b == nil {
 		return nil
@@ -108,6 +107,10 @@ func (b *PlayTimeBackend) Load(ctx context.Context, query launcher.PlayTimeQuery
 	if err != nil {
 		return launcher.PlayTimeSnapshot{}, err
 	}
+	undoID, until, err := b.store.PendingUndo(ctx)
+	if err != nil {
+		return launcher.PlayTimeSnapshot{}, err
+	}
 	now := b.now()
 	nowLocal := now.In(b.loc)
 	year := query.Year
@@ -120,9 +123,10 @@ func (b *PlayTimeBackend) Load(ctx context.Context, query launcher.PlayTimeQuery
 	}
 
 	snap := playtime.Aggregate(sessions, now, b.loc)
-	out := launcher.PlayTimeSnapshot{
+	out := launcher.PlayTimeSnapshot{UndoID: undoID, UndoUntil: until,
 		FetchedAt: now,
 		Summary: launcher.PlayTimeSummary{
+			Hourly:         snap.Summary.Hourly,
 			TotalDuration:  snap.Summary.TotalDuration,
 			TodayDuration:  snap.Summary.TodayDuration,
 			WeekDuration:   snap.Summary.WeekDuration,
@@ -168,16 +172,44 @@ func (b *PlayTimeBackend) Load(ctx context.Context, query launcher.PlayTimeQuery
 // Delete removes one finished session from SQLite.
 func (b *PlayTimeBackend) Delete(ctx context.Context, id int64) error {
 	if err := b.store.DeleteSession(ctx, id); err != nil {
-		if errors.Is(err, playtime.ErrSessionRunning) {
-			return errors.New("游戏正在运行，无法删除当前进行中的记录")
+		return playTimeDeleteError(err)
+	}
+	b.notify()
+	return nil
+}
+
+// SoftDelete 软删除一条已结束记录，并在撤销窗口内保留恢复能力。
+func (b *PlayTimeBackend) SoftDelete(ctx context.Context, id int64) error {
+	if err := b.store.SoftDeleteSession(ctx, id); err != nil {
+		return playTimeDeleteError(err)
+	}
+	b.notify()
+	return nil
+}
+
+// UndoDelete 在撤销窗口内恢复一条软删除记录。
+func (b *PlayTimeBackend) UndoDelete(ctx context.Context, id int64) error {
+	if err := b.store.UndoDeleteSession(ctx, id); err != nil {
+		if errors.Is(err, playtime.ErrUndoExpired) {
+			return errors.New("撤销时间已过，该条游玩记录已删除")
 		}
 		if errors.Is(err, playtime.ErrNotFound) {
-			return errors.New("该条游玩记录已不存在")
+			return errors.New("该条游玩记录已不存在或无法撤销")
 		}
 		return err
 	}
 	b.notify()
 	return nil
+}
+
+func playTimeDeleteError(err error) error {
+	if errors.Is(err, playtime.ErrSessionRunning) {
+		return errors.New("游戏正在运行，无法删除当前进行中的记录")
+	}
+	if errors.Is(err, playtime.ErrNotFound) {
+		return errors.New("该条游玩记录已不存在")
+	}
+	return err
 }
 
 // Export writes all recorded sessions to path in the requested format.

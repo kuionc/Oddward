@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nerv-base/Oddward/internal/database"
 	"github.com/nerv-base/Oddward/internal/gamedl"
@@ -23,6 +24,11 @@ import (
 
 // GameDownloadBackend connects the native launcher to verified game-resource storage.
 type GameDownloadBackend struct {
+	preloadPolicy struct {
+		sync.RWMutex
+		limit int64
+		pause bool
+	}
 	DB             *database.DB
 	StateRoot      string
 	Settings       *launchsettings.Store
@@ -35,6 +41,8 @@ type GameDownloadBackend struct {
 	preloadQuery   func(context.Context, string, string) (gameDelivery, error)
 	mu             sync.Mutex
 	plans          map[string]*downloadPlan
+	worldKey       worldPreviewKey
+	worldPlan      worldPreview
 	availability   cachedDownloadAvailability
 }
 
@@ -306,6 +314,7 @@ func (b *GameDownloadBackend) handleDownloadOperation(ctx context.Context, req l
 		if len(result.Mismatches) > 0 {
 			return event, errors.New("校验发现不一致的游戏文件，可重新检查并修复")
 		}
+		event.Now = time.Now()
 		event.Kind, event.Message, event.Branch = state.InstallVerified, result.Record.Version, result.Record.Branch
 		return event, nil
 	default:

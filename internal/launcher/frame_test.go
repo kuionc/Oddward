@@ -77,8 +77,7 @@ func TestLaunchButtonWearsTheArtTone(t *testing.T) {
 		cta, _ := tt.Find("启动游戏")
 		img := tt.Image()
 		got := img.RGBAAt(int(cta.X+cta.W-30), int(cta.Y+cta.H/2))
-		// Blown-glass jewel capsule shades smoothly around the art tone with a
-		// luminous top meniscus and rich depth gradient.
+		// 启动按钮使用当前强调色。
 		if !near(float32(got.R), float32(tc.want.R), 40) || !near(float32(got.G), float32(tc.want.G), 40) || !near(float32(got.B), float32(tc.want.B), 40) {
 			t.Fatalf("launch pill must wear the art tone %+v, got %+v", tc.want, got)
 		}
@@ -97,7 +96,7 @@ func TestFrameInsetsTheArtInARoundedCanvas(t *testing.T) {
 	tt := ui.NewTester(s.View, 1280, 720)
 	img := tt.Image()
 	// Full-bleed stage: artwork extends edge-to-edge without a solid dark bezel.
-	for _, p := range [][2]int{{1280 - 3, 360}, {640, 2}, {640, 360}, {4, 480}} {
+	for _, p := range [][2]int{{1280 - 3, 360}, {640, 2}, {640, 360}, {84, 480}} {
 		c := img.RGBAAt(p[0], p[1])
 		if c.R < 100 || c.G < 80 || c.B < 60 {
 			t.Fatalf("full-bleed key art blocked by dark bezel at %v: %+v", p, c)
@@ -204,23 +203,22 @@ func TestRailHoldsRoundedPageTiles(t *testing.T) {
 		var first, previous ui.Rect
 		for i, label := range []string{"游戏主页", "抽卡分析", "每日签到", "游戏数据", "相册"} {
 			b, ok := tt.AccessByRole(ui.RoleButton, label)
-			if !ok || b.Bounds.H != skyNavTabH || b.Bounds.Y < skyBarTop || b.Bounds.Y+b.Bounds.H > skyBarTop+skyBarHeight {
-				t.Fatalf("%s must sit inside the centered top sky nav island: %+v", label, b.Bounds)
+			if !ok || b.Bounds.H < 54 || b.Bounds.X < 0 || b.Bounds.X+b.Bounds.W > 76 {
+				t.Fatalf("%s 须位于左侧导航栏内: %+v", label, b.Bounds)
 			}
 			if i == 0 {
 				first = b.Bounds
-			} else if !near(b.Bounds.Y, previous.Y, .5) || b.Bounds.X <= previous.X+previous.W {
-				t.Fatalf("sky nav tabs must align left-to-right on one row: %+v after %+v", b.Bounds, previous)
+			} else if !near(b.Bounds.X, previous.X, .5) || b.Bounds.Y <= previous.Y+previous.H {
+				t.Fatalf("导航项目应垂直排列: %+v after %+v", b.Bounds, previous)
 			}
 			previous = b.Bounds
 		}
-		mid := (first.X + previous.X + previous.W) / 2
-		if !near(mid, float32(size[0])/2, 4) {
-			t.Fatalf("sky nav island must stay horizontally centered at %v: mid=%v", size[0], mid)
+		if !near(first.X+first.W/2, 38, 1) {
+			t.Fatalf("导航未居中: %+v", first)
 		}
 		settings, ok := tt.AccessByRole(ui.RoleButton, "启动器设置")
-		if !ok || settings.Bounds.W != captionSize || settings.Bounds.Y < skyBarTop || settings.Bounds.X < float32(size[0])/2 {
-			t.Fatalf("settings orb must live inside the top-right utility capsule: %+v", settings.Bounds)
+		if !ok || settings.Bounds.Y < previous.Y+previous.H || settings.Bounds.Y+settings.Bounds.H > float32(size[1]) || !near(settings.Bounds.X+settings.Bounds.W/2, 38, 1) {
+			t.Fatalf("设置按钮须固定于左下: %+v", settings.Bounds)
 		}
 		s.Dispose()
 	}
@@ -240,7 +238,7 @@ func TestRailMarksCurrentPageWithQuietFill(t *testing.T) {
 	}
 }
 
-func TestCaptionButtonsAreRoundGlassInsideTheCanvas(t *testing.T) {
+func TestCaptionButtonsStayInsideTheCanvas(t *testing.T) {
 	for _, size := range frameSizes {
 		s := NewShell(settled(state.Ready))
 		tt := ui.NewTester(s.View, float32(size[0]), float32(size[1]))
@@ -251,7 +249,7 @@ func TestCaptionButtonsAreRoundGlassInsideTheCanvas(t *testing.T) {
 		}
 		c, m := closeButton.Bounds, minimize.Bounds
 		if c.W != captionSize || c.H != captionSize || !near(c.X+c.W, float32(size[0])-25, 2) || !near(c.Y, skyBarTop+(captionPillHeight-captionSize)/2, 1.5) {
-			t.Fatalf("close must sit inside the upper-right Liquid Glass caption pill: %+v", c)
+			t.Fatalf("close must sit inside the upper-right caption controls: %+v", c)
 		}
 		if m.W != captionSize || !near(m.Y, c.Y, .5) || m.X >= c.X {
 			t.Fatalf("caption buttons must share one row: min=%+v close=%+v", m, c)

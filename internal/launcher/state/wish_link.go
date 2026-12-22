@@ -231,6 +231,10 @@ func reduceWishLink(m Model, e Event) (Model, []Effect, bool) {
 			l.Keepalive, l.KeepaliveSaved, l.KeepaliveError = false, false, false
 			l.AutoRecoverToken++
 			l.KeepaliveToken++
+			if a := m.alertSlot(l.AccountID); a != nil && a.Percent > 0 {
+				*a = EnergyAlert{}
+				return m, []Effect{{Kind: PersistStation}}, true
+			}
 		case WishFetchDone:
 			l.Fetch, l.Failure, l.RoleID = WishFetchIdle, WishLinkFailureNone, e.WishRoleID
 			m.Wish.RoleID, m.Wish.Phase = e.WishRoleID, WishReady

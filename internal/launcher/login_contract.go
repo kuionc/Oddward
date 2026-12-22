@@ -50,7 +50,7 @@ func (s *Shell) applyLoginEffect(f state.Effect) bool {
 		phone := s.LoginForm.Phone
 		s.startWork(s.workOut, func(ctx context.Context) state.Event {
 			if b == nil {
-				return state.Event{Kind: state.LoginCodeFailed, Token: f.Token, Message: "登录服务不可用"}
+				return state.Event{Kind: state.LoginCodeFailed, Token: f.Token, Message: Localize("登录服务不可用")}
 			}
 			if err := b.SendCode(ctx, phone); err != nil {
 				return fail(state.LoginCodeFailed, err)
@@ -62,7 +62,7 @@ func (s *Shell) applyLoginEffect(f state.Effect) bool {
 		phone := f.Kind == state.SubmitPhoneLogin
 		s.startWork(s.workOut, func(ctx context.Context) state.Event {
 			if b == nil {
-				return state.Event{Kind: state.LoginFailed, Token: f.Token, Message: "登录服务不可用"}
+				return state.Event{Kind: state.LoginFailed, Token: f.Token, Message: Localize("登录服务不可用")}
 			}
 			var err error
 			if phone {

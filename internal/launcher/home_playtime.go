@@ -15,6 +15,9 @@ import (
 // homePlayTimeAvailable reports whether the compact playtime pill should appear
 // in the Home command deck's telemetry ribbon.
 func (s *Shell) homePlayTimeAvailable() bool {
+	if s.Model.Station.HideTime || s.Model.Station.Privacy {
+		return false
+	}
 	if !s.Model.PlayTime.Loaded {
 		return false
 	}
@@ -24,9 +27,7 @@ func (s *Shell) homePlayTimeAvailable() bool {
 	return true
 }
 
-// homePlayTimePillMount mounts the compact Liquid Glass playtime pill and its
-// quick-overview popover stably so 1-second running updates refresh in place
-// without closing or re-animating the open popover.
+// 每秒更新游玩时长，保持已打开的概览浮层挂载。
 func (s *Shell) homePlayTimePillMount() {
 	sig := s.ensureSignals()
 	ui.Watch(sig.playtimeOpen.Get, func(open, _ bool) {
@@ -43,19 +44,19 @@ func (s *Shell) homePlayTimePillMount() {
 	})
 	toneText := s.toneText()
 
-	anchor := ui.ButtonBase().Key("home-playtime-toggle").Label("查看游戏时长").
+	anchor := ui.ButtonBase().Key("home-playtime-toggle").Label(Localize("查看游戏时长")).
 		Tooltip(func() string {
 			_ = sig.homeDock.Get()
 			sum, live := s.playTimeLiveSummary()
 			if sum.ActiveRunning {
-				return fmt.Sprintf("游戏运行中 · 本次 %s · 累计 %s（点击查看统计）",
-					state.FormatPlayTimeLive(live), state.FormatPlayTimeFull(sum.TotalDuration))
+				return fmt.Sprintf(Localize("游戏运行中 · 本次 %s · 累计 %s（点击查看统计）"),
+					state.FormatPlayTimeLive(live), state.FormatPlayTimeFull(sum.TotalDuration, Localize))
 			}
 			if sum.LaunchCount == 0 {
-				return "游戏时长 · 尚无记录（点击展开统计）"
+				return Localize("游戏时长 · 尚无记录（点击展开统计）")
 			}
-			return fmt.Sprintf("累计游玩 %s · 今日 %s（点击展开统计）",
-				state.FormatPlayTimeFull(sum.TotalDuration), state.FormatPlayTimeFull(sum.TodayDuration))
+			return fmt.Sprintf(Localize("累计游玩 %s · 今日 %s（点击展开统计）"),
+				state.FormatPlayTimeFull(sum.TotalDuration, Localize), state.FormatPlayTimeFull(sum.TodayDuration, Localize))
 		}).
 		Style(
 			style.Height(homePlayTimePillHeight), style.Padding(0, 12, 0, 5), style.Radius(homePlayTimePillHeight/2),
@@ -71,42 +72,30 @@ func (s *Shell) homePlayTimePillMount() {
 				}
 				return style.Attr{}
 			}),
-		).
-		Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .28), Interactive: s.motion(), Accent: toneText, OpaqueFill: style.Hex("#161922")})
+		)
+	if s.radioHome() {
+		anchor.Style(style.Radius(6), style.Padding(0, 5), style.Shadow(style.BoxShadow{}), style.FocusVisible(style.Of(style.BorderWidth(1), style.BorderColor(toneText))), style.Hover(style.Background(hairline)))
+	} else {
+		anchor.Style(style.Background(albumBase))
+	}
 
 	anchor.Children(func() {
 		ui.Dynamic(func() {
 			_ = sig.homeDock.Get()
 			sum, live := s.playTimeLiveSummary()
-			tText := s.toneText()
-			ringColor := tText
-			ringFrac := float32(0)
-			if sum.ActiveRunning {
-				ringColor = wishPityGreen
-				ringFrac = 1
-			} else if sum.TodayDuration > 0 {
-				// Subtle visual cue against a 2h daily reference ring; never claims a goal.
-				ringFrac = min(max(float32(sum.TodayDuration)/float32(2*time.Hour), 0.12), 1)
-			}
 			ui.Row().Style(style.Gap(7), style.Align(style.Center)).PassThrough(true).Children(func() {
-				ui.Row().Style(style.Width(26), style.Height(26), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true).DrawOver(func(pt *ui.Painter, r ui.Rect) {
-					paintOrbitalGauge(pt, r, ringFrac, 2.0, style.RGBA(255, 255, 255, .14), ringColor, sum.ActiveRunning)
-				}).Children(func() {
-					iconColor := paper.Alpha(.90)
-					if sum.ActiveRunning {
-						iconColor = wishPityGreen
-					}
-					if icon := lookupLauncherIcon("\uE895"); icon != nil {
-						ui.Icon(icon).Style(style.FontSize(13), style.TextColor(iconColor)).PassThrough(true)
-					}
-				})
+				iconColor := paper
+				if sum.ActiveRunning {
+					iconColor = wishPityGreen
+				}
+				ui.Box().Style(style.TextColor(iconColor)).Children(func() { glyph("\uE895", 18) })
 				if sum.ActiveRunning {
 					ui.Row().Style(style.Gap(5), style.Align(style.Center)).PassThrough(true).Children(func() {
 						ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(wishPityGreen)).PassThrough(true)
 						mono(state.FormatPlayTimeLive(live), 12.5).Style(style.FontWeight(700), style.TextColor(paper))
 					})
 				} else {
-					mono(state.FormatPlayTimePill(sum.TotalDuration), 12.5).Style(style.FontWeight(700), style.TextColor(paper))
+					mono(state.FormatPlayTimePill(sum.TotalDuration, Localize), 12.5).Style(style.FontWeight(700), style.TextColor(paper))
 				}
 			})
 		})
@@ -136,8 +125,8 @@ func (s *Shell) homePlayTimePillMount() {
 			)
 		}
 		panel.Style(panelAttrs...).
-			Material(liquidGlass{Tint: style.RGBA(12, 15, 26, .64), Clarity: .26, Accent: s.toneText(), OpaqueFill: style.Hex("#161922")}).
-			Label("游戏时长概览")
+			Style(style.Background(albumBase)).
+			Label(Localize("游戏时长概览"))
 		panel.Children(func() {
 			ui.Dynamic(func() {
 				_ = sig.homeDock.Get()
@@ -149,7 +138,7 @@ func (s *Shell) homePlayTimePillMount() {
 					s.homePlayTimePopoverTiles(sum)
 					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .09)))
 					s.homePlayTimeMiniChart(tText)
-					ui.Text("仅统计通过 Oddward 启动的会话").Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true))
+					ui.Text(Localize("仅统计通过 Oddward 启动的会话")).Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true))
 				})
 			})
 		})
@@ -164,14 +153,14 @@ func (s *Shell) homePlayTimePopoverHeader(sum PlayTimeSummary, live time.Duratio
 			}
 		})
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-			ui.Text("游戏时长").Style(style.FontSize(14), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
-			sub := fmt.Sprintf("共启动 %d 次", sum.LaunchCount)
+			ui.Text(Localize("游戏时长")).Style(style.FontSize(14), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
+			sub := fmt.Sprintf(Localize("共启动 %d 次"), sum.LaunchCount)
 			subColor := muted
 			if sum.ActiveRunning {
-				sub = "游玩中 · 本次 " + state.FormatPlayTimeLive(live)
+				sub = Localize("游玩中 · 本次 ") + state.FormatPlayTimeLive(live)
 				subColor = wishPityGreen
 			} else if sum.LaunchCount == 0 {
-				sub = "尚无记录"
+				sub = Localize("尚无记录")
 			}
 			ui.Text(sub).Style(style.FontSize(11), style.TextColor(subColor), style.SingleLine(true), style.Shrink(1))
 		})
@@ -188,9 +177,9 @@ func (s *Shell) homePlayTimePopoverHeader(sum PlayTimeSummary, live time.Duratio
 		if tr := s.colorTransition(); tr != (style.Attr{}) {
 			detailAttrs = append(detailAttrs, tr)
 		}
-		detailBtn := ui.ButtonBase().Key("home-playtime-detail").Label("详细统计").Tooltip("打开完整游戏时长统计面板").Style(detailAttrs...)
+		detailBtn := ui.ButtonBase().Key("home-playtime-detail").Label(Localize("详细统计")).Tooltip(Localize("打开完整游戏时长统计面板")).Style(detailAttrs...)
 		detailBtn.Children(func() {
-			ui.Text("详细统计").Style(style.FontSize(11.5), style.FontWeight(600), style.SingleLine(true)).PassThrough(true)
+			ui.Text(Localize("详细统计")).Style(style.FontSize(11.5), style.FontWeight(600), style.SingleLine(true)).PassThrough(true)
 			if icon := lookupLauncherIcon("\uE76C"); icon != nil {
 				ui.Icon(icon).Style(style.FontSize(11)).PassThrough(true)
 			}
@@ -205,11 +194,11 @@ func (s *Shell) homePlayTimePopoverHeader(sum PlayTimeSummary, live time.Duratio
 func (s *Shell) homePlayTimePopoverHero(sum PlayTimeSummary, toneText style.Color) {
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.End), style.Gap(8)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-			ui.Text("累计游玩").Style(style.FontSize(10.5), style.TextColor(muted), style.SingleLine(true))
-			mono(state.FormatPlayTimeFull(sum.TotalDuration), 21).Style(style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
+			ui.Text(Localize("累计游玩")).Style(style.FontSize(10.5), style.TextColor(muted), style.SingleLine(true))
+			mono(state.FormatPlayTimeFull(sum.TotalDuration, Localize), 21).Style(style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
 		})
 		ui.Column().Style(style.Align(style.End), style.Gap(2)).Children(func() {
-			ui.Text("上次游玩").Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true))
+			ui.Text(Localize("上次游玩")).Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true))
 			ui.Text(formatPlayTimeRelative(sum.LastPlayedAt, sum.ActiveRunning, s.playTimeRefNow())).
 				Style(style.FontSize(11), style.FontWeight(600), style.TextColor(toneText), style.SingleLine(true))
 		})
@@ -224,9 +213,9 @@ func (s *Shell) homePlayTimePopoverTiles(sum PlayTimeSummary) {
 		})
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-		tile("今日", state.FormatPlayTimeShort(sum.TodayDuration))
-		tile("本周", state.FormatPlayTimeShort(sum.WeekDuration))
-		tile("本月", state.FormatPlayTimeShort(sum.MonthDuration))
+		tile(Localize("今日"), state.FormatPlayTimeShort(sum.TodayDuration))
+		tile(Localize("本周"), state.FormatPlayTimeShort(sum.WeekDuration))
+		tile(Localize("本月"), state.FormatPlayTimeShort(sum.MonthDuration))
 	})
 }
 
@@ -242,7 +231,7 @@ func (s *Shell) homePlayTimeMiniChart(toneText style.Color) {
 	}
 	ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Gap(5)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Text("近 7 天趋势").Style(style.FontSize(10.5), style.TextColor(muted), style.Grow(1), style.SingleLine(true))
+			ui.Text(Localize("近 7 天趋势")).Style(style.FontSize(10.5), style.TextColor(muted), style.Grow(1), style.SingleLine(true))
 			mono(state.FormatPlayTimeShort(weekTotal), 11).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.84)))
 		})
 		chart := ui.Box().Key("home-playtime-mini-bars").Style(style.Width(style.Fill), style.Height(homePlayTimeChartH)).PassThrough(true)
@@ -288,7 +277,7 @@ func (s *Shell) homePlayTimeMiniChart(toneText style.Color) {
 		ui.Row().Style(style.Width(style.Fill), style.Height(14), style.Align(style.Center)).PassThrough(true).Children(func() {
 			n := len(days)
 			if n == 0 {
-				for _, lbl := range []string{"一", "二", "三", "四", "五", "六", "日"} {
+				for _, lbl := range []string{Localize("一"), Localize("二"), Localize("三"), Localize("四"), Localize("五"), Localize("六"), Localize("日")} {
 					ui.Row().Style(style.Grow(1), style.Basis(0), style.Justify(style.Center)).Children(func() {
 						ui.Text(lbl).Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true))
 					})
@@ -299,7 +288,7 @@ func (s *Shell) homePlayTimeMiniChart(toneText style.Color) {
 				lbl := weekdayShortCN(d.Weekday)
 				col := muted
 				if i == n-1 {
-					lbl = "今"
+					lbl = Localize("今")
 					col = toneText
 				}
 				ui.Row().Style(style.Grow(1), style.Basis(0), style.Justify(style.Center)).Children(func() {
@@ -313,28 +302,28 @@ func (s *Shell) homePlayTimeMiniChart(toneText style.Color) {
 func weekdayShortCN(w time.Weekday) string {
 	switch w {
 	case time.Monday:
-		return "一"
+		return Localize("一")
 	case time.Tuesday:
-		return "二"
+		return Localize("二")
 	case time.Wednesday:
-		return "三"
+		return Localize("三")
 	case time.Thursday:
-		return "四"
+		return Localize("四")
 	case time.Friday:
-		return "五"
+		return Localize("五")
 	case time.Saturday:
-		return "六"
+		return Localize("六")
 	default:
-		return "日"
+		return Localize("日")
 	}
 }
 
 func formatPlayTimeRelative(t time.Time, active bool, now time.Time) string {
 	if active {
-		return "当前游玩中"
+		return Localize("当前游玩中")
 	}
 	if t.IsZero() {
-		return "尚无记录"
+		return Localize("尚无记录")
 	}
 	if now.IsZero() {
 		now = time.Now()
@@ -344,11 +333,11 @@ func formatPlayTimeRelative(t time.Time, active bool, now time.Time) string {
 	y1, m1, d1 := localT.Date()
 	y2, m2, d2 := localNow.Date()
 	if y1 == y2 && m1 == m2 && d1 == d2 {
-		return "今天 " + localT.Format("15:04")
+		return Localize("今天 ") + localT.Format("15:04")
 	}
 	yest := localNow.AddDate(0, 0, -1)
 	if y1 == yest.Year() && m1 == yest.Month() && d1 == yest.Day() {
-		return "昨天 " + localT.Format("15:04")
+		return Localize("昨天 ") + localT.Format("15:04")
 	}
 	if y1 == y2 {
 		return localT.Format("01-02 15:04")

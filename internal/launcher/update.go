@@ -170,7 +170,7 @@ func (s *Shell) applyUpdateEffect(f state.Effect) bool {
 			s.Dispatch(state.Event{
 				Kind:    state.UpdateNotesFailed,
 				Token:   f.Token,
-				Message: "当前环境未连接更新公告源，请在 GitHub 查看发布说明。",
+				Message: Localize("当前环境未连接更新公告源，请在 GitHub 查看发布说明。"),
 			})
 		}
 	case state.SaveLastSeenVersion:
@@ -276,12 +276,12 @@ func (s *Shell) updatePill() {
 	if !state.UpdateOffered(u.Phase) {
 		return
 	}
-	label, icon := "Oddward 新版本 v"+u.Version, "\uE896"
+	label, icon := Localize("Oddward 新版本 v")+u.Version, "\uE896"
 	switch u.Phase {
 	case state.SelfUpdateDownloading:
-		label = fmt.Sprintf("正在下载 %d%%", updatePercent(u))
+		label = fmt.Sprintf(Localize("正在下载 %d%%"), updatePercent(u))
 	case state.SelfUpdateReady:
-		label, icon = "重启以更新", "\uE72C"
+		label, icon = Localize("重启以更新"), "\uE72C"
 	}
 	display := func() string {
 		width := c.Size().Get().Width
@@ -296,7 +296,7 @@ func (s *Shell) updatePill() {
 		style.Background(tone.Mix(pureWhite, .16)),
 		style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 22, Spread: 0, Color: tone.Alpha(.55)}),
 	)
-	b := ui.ButtonBase().Key("update-pill").Label(label).Tooltip("查看 Oddward 更新").
+	b := ui.ButtonBase().Key("update-pill").Label(label).Tooltip(Localize("查看 Oddward 更新")).
 		Style(
 			style.Height(captionPillHeight), style.Radius(captionPillHeight/2), style.Padding(0, 13), style.Gap(6), style.Align(style.Center),
 			style.Background(tone), style.TextColor(fg), style.BorderWidth(1), style.BorderColor(pureWhite.Alpha(.28)),
@@ -310,10 +310,7 @@ func (s *Shell) updatePill() {
 	}).OnClick(func() { s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.UpdateDetails}) })
 }
 
-// updateDialogMount renders the Starward-inspired centered Liquid Glass modal
-// for both the dual-pane update offer and the single-pane changelog / post-update
-// announcement view. The Markdown ScrollView stays stably mounted across download
-// progress ticks so scrolling is never interrupted.
+// 双栏更新提示和单栏更新日志复用弹窗，进度刷新时保留正文滚动位置。
 func (s *Shell) updateDialogMount() {
 	c := ui.Current()
 	sig := s.ensureSignals()
@@ -395,8 +392,8 @@ func (s *Shell) updateOfferModal(c *ui.Context) {
 		}),
 		style.Padding(0), style.Gap(0), style.Radius(updateDialogRadius), style.Overflow(style.Clip),
 		style.Shadow(style.BoxShadow{X: 0, Y: 28, Blur: 70, Spread: -4, Color: style.RGBA(0, 0, 0, .66)}),
-	).Role(ui.RoleDialog).Label("Oddward 更新").
-		Material(liquidGlass{Tint: style.RGBA(18, 21, 29, .88), Clarity: .18, OpaqueFill: s.theme.Surface}).
+	).Role(ui.RoleDialog).Label(Localize("Oddward 更新")).
+		Style(style.Background(albumBase)).
 		OnPressOutside(func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 
 	panel.Children(func() {
@@ -423,7 +420,7 @@ func (s *Shell) updateOfferModal(c *ui.Context) {
 		})
 
 		ui.Box().Style(style.Position(style.Absolute), style.Top(14), style.Right(14)).Children(func() {
-			iconButton("dismiss", "关闭面板", "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+			iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 		})
 	})
 }
@@ -443,8 +440,8 @@ func (s *Shell) updateOfferLeftPane(c *ui.Context, hero releaseHeroCover) {
 		// Compact version + metadata strip right above actions.
 		ui.Column().Key("update-version-card").Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(7)).Children(func() {
-				ui.Icon(brandSymbol()).Style(style.Width(16), style.Height(16), style.TextColor(muted)).Label("Oddward 标志")
-				ui.Text("发现新版本").Style(style.FontSize(14), style.FontWeight(700), style.TextColor(paper))
+				ui.Icon(brandSymbol()).Style(style.Width(16), style.Height(16), style.TextColor(muted)).Label(Localize("Oddward 标志"))
+				ui.Text(Localize("发现新版本")).Style(style.FontSize(14), style.FontWeight(700), style.TextColor(paper))
 				ui.Box().Style(style.Grow(1))
 				if u.Current != "" {
 					mono("v"+u.Current, 11.5).Style(style.TextColor(muted))
@@ -461,7 +458,7 @@ func (s *Shell) updateOfferLeftPane(c *ui.Context, hero releaseHeroCover) {
 					meta = append(meta, megabytes(u.Size))
 				}
 				if u.NotesVersions > 1 {
-					meta = append(meta, fmt.Sprintf("已合并 %d 个版本", u.NotesVersions))
+					meta = append(meta, fmt.Sprintf(Localize("已合并 %d 个版本"), u.NotesVersions))
 				}
 				if len(meta) > 0 {
 					ui.Text(strings.Join(meta, " · ")).Style(style.Font(monoFont), style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true))
@@ -469,7 +466,7 @@ func (s *Shell) updateOfferLeftPane(c *ui.Context, hero releaseHeroCover) {
 				ui.Box().Style(style.Grow(1))
 				if s.OpenURL != nil {
 					url := releaseTagURL(u.Version)
-					b := ui.ButtonBase().Key("update-open-github").Label("在 GitHub 查看 Release").
+					b := ui.ButtonBase().Key("update-open-github").Label(Localize("在 GitHub 查看 Release")).
 						Style(
 							style.Padding(0), style.Gap(3), style.Align(style.Center),
 							style.Background(style.Transparent), style.TextColor(muted),
@@ -486,11 +483,11 @@ func (s *Shell) updateOfferLeftPane(c *ui.Context, hero releaseHeroCover) {
 	} else {
 		// Graceful fallback when a release has no cover artwork: clean Starward-style spec rail.
 		ui.Row().Style(style.Align(style.Center), style.Gap(7)).Children(func() {
-			ui.Icon(brandSymbol()).Style(style.Width(18), style.Height(18), style.TextColor(muted)).Label("Oddward 标志")
+			ui.Icon(brandSymbol()).Style(style.Width(18), style.Height(18), style.TextColor(muted)).Label(Localize("Oddward 标志"))
 			ui.Text("Oddward").Style(style.Font(monoFont), style.FontSize(12.5), style.TextColor(muted))
 		})
 		ui.Box().Style(style.Height(8))
-		ui.Text("发现新版本").Style(style.FontSize(22), style.FontWeight(700), style.TextColor(paper))
+		ui.Text(Localize("发现新版本")).Style(style.FontSize(22), style.FontWeight(700), style.TextColor(paper))
 		ui.Box().Style(style.Height(10))
 		ui.Row().Key("update-version-card").Style(style.Align(style.Center), style.Gap(7)).Children(func() {
 			if u.Current != "" {
@@ -501,7 +498,7 @@ func (s *Shell) updateOfferLeftPane(c *ui.Context, hero releaseHeroCover) {
 		})
 		if u.NotesVersions > 1 {
 			ui.Box().Style(style.Height(6))
-			ui.Text(fmt.Sprintf("已合并 %d 个版本说明", u.NotesVersions)).Style(style.FontSize(12), style.TextColor(muted))
+			ui.Text(fmt.Sprintf(Localize("已合并 %d 个版本说明"), u.NotesVersions)).Style(style.FontSize(12), style.TextColor(muted))
 		}
 		ui.Box().Style(style.Height(18))
 		ui.Column().Style(style.Width(style.Fill), style.Gap(9)).Children(func() {
@@ -514,15 +511,15 @@ func (s *Shell) updateOfferLeftPane(c *ui.Context, hero releaseHeroCover) {
 					ui.Text(value).Style(style.Font(monoFont), style.FontSize(12), style.TextColor(paper), style.SingleLine(true))
 				})
 			}
-			specRow("发布日期", formatReleaseShortDate(u.Published))
+			specRow(Localize("发布日期"), formatReleaseShortDate(u.Published))
 			if u.Size > 0 {
-				specRow("更新体积", megabytes(u.Size))
+				specRow(Localize("更新体积"), megabytes(u.Size))
 			}
 			if s.OpenURL != nil {
 				url := releaseTagURL(u.Version)
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
-					ui.Text("相关链接").Style(style.Width(56), style.NoShrink(true), style.FontSize(12), style.TextColor(muted))
-					b := ui.ButtonBase().Key("update-open-github").Label("在 GitHub 查看 Release").
+					ui.Text(Localize("相关链接")).Style(style.Width(56), style.NoShrink(true), style.FontSize(12), style.TextColor(muted))
+					b := ui.ButtonBase().Key("update-open-github").Label(Localize("在 GitHub 查看 Release")).
 						Style(
 							style.Padding(0), style.Gap(4), style.Align(style.Center),
 							style.Background(style.Transparent), style.TextColor(toneText),
@@ -542,38 +539,38 @@ func (s *Shell) updateOfferLeftPane(c *ui.Context, hero releaseHeroCover) {
 	case state.SelfUpdateDownloading:
 		ui.Column().Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill)).Children(func() {
-				ui.Text("正在下载并校验").Style(style.FontSize(12), style.TextColor(paper), style.Grow(1))
+				ui.Text(Localize("正在下载并校验")).Style(style.FontSize(12), style.TextColor(paper), style.Grow(1))
 				mono(fmt.Sprintf("%d%%", updatePercent(u)), 12).Style(style.TextColor(toneText))
 			})
-			ui.ProgressBar(float64(updatePercent(u))/100).Key("update-progress").Label("更新下载进度").Style(style.Width(style.Fill), style.Height(4), style.MinHeight(4))
+			ui.ProgressBar(float64(updatePercent(u))/100).Key("update-progress").Label(Localize("更新下载进度")).Style(style.Width(style.Fill), style.Height(4), style.MinHeight(4))
 			ui.Text(megabytes(u.Downloaded)+" / "+megabytes(u.Size)).Style(style.Font(monoFont), style.FontSize(11.5), style.TextColor(muted))
 		})
 		ui.Box().Style(style.Height(10))
 	case state.SelfUpdateReady:
-		ui.Text("新版本已就绪，重启后生效。").Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
+		ui.Text(Localize("新版本已就绪，重启后生效。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
 		ui.Box().Style(style.Height(8))
 	}
 	if u.Error != "" {
-		ui.Text(u.Error).Style(style.FontSize(12), style.TextColor(warning), style.LineHeight(1.5))
+		ui.Text(localizedFeedback(u.Error)).Style(style.FontSize(12), style.TextColor(warning), style.LineHeight(1.5))
 		ui.Box().Style(style.Height(8))
 	}
 	blocked := state.UpdateBlocked(s.Model)
 	if u.Phase == state.SelfUpdateReady && blocked {
-		ui.Text("游戏或登录组件仍在运行，结束后再重启更新。").Style(style.FontSize(12), style.TextColor(warning), style.LineHeight(1.5))
+		ui.Text(Localize("游戏或登录组件仍在运行，结束后再重启更新。")).Style(style.FontSize(12), style.TextColor(warning), style.LineHeight(1.5))
 		ui.Box().Style(style.Height(8))
 	}
 
 	switch u.Phase {
 	case state.SelfUpdateAvailable:
-		s.accentButton("update-now", "立即更新").Style(style.Height(38), style.Radius(19), style.Width(style.Fill)).AutoFocus().OnClick(func() {
+		s.accentButton("update-now", Localize("立即更新")).Style(style.Height(38), style.Radius(19), style.Width(style.Fill)).AutoFocus().OnClick(func() {
 			s.Dispatch(state.Event{Kind: state.UpdateDownload})
 		})
 		ui.Box().Style(style.Height(8))
 	case state.SelfUpdateReady:
 		if blocked {
-			s.quietButton("update-restart", "重启并更新", true).Style(style.Height(38), style.Radius(19), style.Width(style.Fill))
+			s.quietButton("update-restart", Localize("重启并更新"), true).Style(style.Height(38), style.Radius(19), style.Width(style.Fill))
 		} else {
-			s.accentButton("update-restart", "重启并更新").Style(style.Height(38), style.Radius(19), style.Width(style.Fill)).OnClick(func() {
+			s.accentButton("update-restart", Localize("重启并更新")).Style(style.Height(38), style.Radius(19), style.Width(style.Fill)).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.UpdateRestart})
 			})
 		}
@@ -581,23 +578,23 @@ func (s *Shell) updateOfferLeftPane(c *ui.Context, hero releaseHeroCover) {
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 		if u.Phase == state.SelfUpdateAvailable {
-			s.quietButton("update-later", "稍后", false).Style(style.Width(74), style.NoShrink(true), style.Height(34), style.Radius(17), style.Padding(0, 12)).OnClick(func() {
+			s.quietButton("update-later", Localize("稍后"), false).Style(style.Width(74), style.NoShrink(true), style.Height(34), style.Radius(17), style.Padding(0, 12)).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.Dismiss})
 			})
-			s.quietButton("update-skip", "忽略此版本更新", false).Style(style.Grow(1), style.Height(34), style.Radius(17), style.Padding(0, 12)).
-				Tooltip("不再自动提示 v" + u.Version + " 更新，可在「关于」页手动检查").
+			s.quietButton("update-skip", Localize("忽略此版本更新"), false).Style(style.Grow(1), style.Height(34), style.Radius(17), style.Padding(0, 12)).
+				Tooltip(Localize("不再自动提示 v") + u.Version + Localize(" 更新，可在「关于」页手动检查")).
 				OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.UpdateSkip})
 				})
 		} else {
-			s.quietButton("update-later", "稍后", false).Style(style.Grow(1), style.Height(34), style.Radius(17)).OnClick(func() {
+			s.quietButton("update-later", Localize("稍后"), false).Style(style.Grow(1), style.Height(34), style.Radius(17)).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.Dismiss})
 			})
 		}
 	})
 
 	ui.Box().Style(style.Height(12))
-	s.updateQuietCheckbox("update-show-after-switch", "重启后显示更新内容", u.ShowNotesAfterUpdate, state.ToggleShowUpdateNotes)
+	s.updateQuietCheckbox("update-show-after-switch", Localize("重启后显示更新内容"), u.ShowNotesAfterUpdate, state.ToggleShowUpdateNotes)
 }
 
 func (s *Shell) updateChangelogModal(c *ui.Context) {
@@ -629,8 +626,8 @@ func (s *Shell) updatePosterChangelogModal(c *ui.Context) {
 		}),
 		style.Padding(0), style.Gap(0), style.Radius(updateDialogRadius), style.Overflow(style.Clip),
 		style.Shadow(style.BoxShadow{X: 0, Y: 28, Blur: 70, Spread: -4, Color: style.RGBA(0, 0, 0, .66)}),
-	).Role(ui.RoleDialog).Label("最近更新内容").
-		Material(liquidGlass{Tint: style.RGBA(18, 21, 29, .88), Clarity: .18, OpaqueFill: s.theme.Surface}).
+	).Role(ui.RoleDialog).Label(Localize("最近更新内容")).
+		Style(style.Background(albumBase)).
 		OnPressOutside(func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 
 	panel.Children(func() {
@@ -647,21 +644,21 @@ func (s *Shell) updatePosterChangelogModal(c *ui.Context) {
 
 				ui.Column().Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(7)).Children(func() {
-						ui.Icon(brandSymbol()).Style(style.Width(16), style.Height(16), style.TextColor(muted)).Label("Oddward 标志")
-						ui.Text("最近更新内容").Style(style.FontSize(14), style.FontWeight(700), style.TextColor(paper))
+						ui.Icon(brandSymbol()).Style(style.Width(16), style.Height(16), style.TextColor(muted)).Label(Localize("Oddward 标志"))
+						ui.Text(Localize("最近更新内容")).Style(style.FontSize(14), style.FontWeight(700), style.TextColor(paper))
 					})
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(6)).Children(func() {
 						if badge := changelogRangeBadge(u); badge != "" {
 							mono(badge, 12.5).Style(style.FontWeight(600), style.TextColor(s.toneText()))
 						}
 						if u.NotesVersions > 1 {
-							ui.Text(fmt.Sprintf("· 已合并 %d 个版本", u.NotesVersions)).Style(style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true))
+							ui.Text(fmt.Sprintf(Localize("· 已合并 %d 个版本"), u.NotesVersions)).Style(style.FontSize(11.5), style.TextColor(muted), style.SingleLine(true))
 						}
 					})
 				})
 
 				ui.Box().Style(style.Height(14))
-				s.accentButton("changelog-ack", "我知道了").Style(style.Height(38), style.Radius(19), style.Width(style.Fill)).AutoFocus().OnClick(func() {
+				s.accentButton("changelog-ack", Localize("我知道了")).Style(style.Height(38), style.Radius(19), style.Width(style.Fill)).AutoFocus().OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.Dismiss})
 				})
 				if s.OpenURL != nil {
@@ -670,12 +667,12 @@ func (s *Shell) updatePosterChangelogModal(c *ui.Context) {
 					if u.NotesTo != "" {
 						targetURL = releaseTagURL(u.NotesTo)
 					}
-					s.quietButton("changelog-open-github", "在 GitHub 查看", false).Style(style.Width(style.Fill), style.Height(34), style.Radius(17)).OnClick(func() {
+					s.quietButton("changelog-open-github", Localize("在 GitHub 查看"), false).Style(style.Width(style.Fill), style.Height(34), style.Radius(17)).OnClick(func() {
 						s.OpenURL(targetURL)
 					})
 				}
 				ui.Box().Style(style.Height(12))
-				s.updateQuietCheckbox("changelog-show-after-switch", "更新后自动显示", u.ShowNotesAfterUpdate, state.ToggleShowUpdateNotes)
+				s.updateQuietCheckbox("changelog-show-after-switch", Localize("更新后自动显示"), u.ShowNotesAfterUpdate, state.ToggleShowUpdateNotes)
 			})
 		})
 
@@ -688,16 +685,16 @@ func (s *Shell) updatePosterChangelogModal(c *ui.Context) {
 		})
 
 		ui.Box().Style(style.Position(style.Absolute), style.Top(14), style.Right(14)).Children(func() {
-			iconButton("dismiss", "关闭面板", "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+			iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 		})
 	})
 }
 
 func (s *Shell) updateSinglePaneChangelogModal(c *ui.Context) {
 	sig := s.ensureSignals()
-	dialogLabel := "更新日志"
+	dialogLabel := Localize("更新日志")
 	if !s.Model.Update.NotesIncludeHistory {
-		dialogLabel = "最近更新内容"
+		dialogLabel = Localize("最近更新内容")
 	}
 	panel := ui.Column().Key("panel").Style(
 		style.Width(func() style.Length {
@@ -709,34 +706,34 @@ func (s *Shell) updateSinglePaneChangelogModal(c *ui.Context) {
 		style.Padding(0), style.Gap(0), style.Radius(updateDialogRadius), style.Overflow(style.Clip),
 		style.Shadow(style.BoxShadow{X: 0, Y: 28, Blur: 70, Spread: -4, Color: style.RGBA(0, 0, 0, .66)}),
 	).Role(ui.RoleDialog).Label(dialogLabel).
-		Material(liquidGlass{Tint: style.RGBA(18, 21, 29, .88), Clarity: .18, OpaqueFill: s.theme.Surface}).
+		Style(style.Background(albumBase)).
 		OnPressOutside(func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 
 	panel.Children(func() {
 		ui.Dynamic(func() {
 			_ = sig.overlayContent.Get()
 			u := s.Model.Update
-			title := "更新日志"
+			title := Localize("更新日志")
 			if !u.NotesIncludeHistory {
-				title = "最近更新内容"
+				title = Localize("最近更新内容")
 			}
 			ui.Row().Style(
 				style.Width(style.Fill), style.Height(56), style.NoShrink(true),
 				style.Padding(0, 16, 0, 28), style.Align(style.Center), style.Gap(10),
 			).Children(func() {
-				ui.Icon(brandSymbol()).Style(style.Width(20), style.Height(20), style.TextColor(muted)).Label("Oddward 标志")
+				ui.Icon(brandSymbol()).Style(style.Width(20), style.Height(20), style.TextColor(muted)).Label(Localize("Oddward 标志"))
 				ui.Text(title).Style(style.FontSize(16), style.FontWeight(700), style.TextColor(paper))
 				if badge := changelogRangeBadge(u); badge != "" {
 					mono(badge, 12.5).Style(style.FontWeight(600), style.TextColor(s.toneText()))
 				}
 				if u.NotesVersions > 1 {
-					ui.Text(fmt.Sprintf("· %d 个版本", u.NotesVersions)).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
+					ui.Text(fmt.Sprintf(Localize("· %d 个版本"), u.NotesVersions)).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 				}
 				ui.Box().Style(style.Grow(1))
 				if u.NotesStatus == state.UpdateNotesLoading {
-					ui.Text("正在加载…").Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
+					ui.Text(Localize("正在加载…")).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 				}
-				iconButton("dismiss", "关闭面板", "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
+				iconButton("dismiss", Localize("关闭面板"), "\uE8BB", 28, func() { s.Dispatch(state.Event{Kind: state.Dismiss}) })
 			})
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(style.RGBA(255, 255, 255, .07)))
@@ -752,18 +749,18 @@ func (s *Shell) updateSinglePaneChangelogModal(c *ui.Context) {
 				style.Width(style.Fill), style.Height(54), style.NoShrink(true),
 				style.Padding(0, 24, 0, 28), style.Align(style.Center), style.Gap(10),
 			).Children(func() {
-				s.updateQuietCheckbox("changelog-show-after-switch", "更新后自动显示", u.ShowNotesAfterUpdate, state.ToggleShowUpdateNotes)
+				s.updateQuietCheckbox("changelog-show-after-switch", Localize("更新后自动显示"), u.ShowNotesAfterUpdate, state.ToggleShowUpdateNotes)
 				ui.Box().Style(style.Grow(1))
 				if s.OpenURL != nil {
 					targetURL := oddwardReleasesBaseURL
 					if !u.NotesIncludeHistory && u.NotesTo != "" {
 						targetURL = releaseTagURL(u.NotesTo)
 					}
-					s.quietButton("changelog-open-github", "在 GitHub 查看", false).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
+					s.quietButton("changelog-open-github", Localize("在 GitHub 查看"), false).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
 						s.OpenURL(targetURL)
 					})
 				}
-				s.accentButton("changelog-ack", "我知道了").Style(style.Height(34), style.Radius(17), style.Padding(0, 20)).AutoFocus().OnClick(func() {
+				s.accentButton("changelog-ack", Localize("我知道了")).Style(style.Height(34), style.Radius(17), style.Padding(0, 20)).AutoFocus().OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.Dismiss})
 				})
 			})
@@ -845,25 +842,25 @@ func (s *Shell) updateMarkdownSurface(c *ui.Context, coverMaxH float32, stripHer
 					u := s.Model.Update
 					switch u.NotesStatus {
 					case state.UpdateNotesLoading:
-						ui.Text("正在加载更新公告…").Style(style.FontSize(13.5), style.TextColor(muted))
+						ui.Text(Localize("正在加载更新公告…")).Style(style.FontSize(13.5), style.TextColor(muted))
 					case state.UpdateNotesError:
-						msg := u.NotesError
+						msg := localizedFeedback(u.NotesError)
 						if msg == "" {
-							msg = "加载更新公告失败。"
+							msg = Localize("加载更新公告失败。")
 						}
 						ui.Text(msg).Style(style.FontSize(13.5), style.TextColor(muted), style.LineHeight(1.6))
 						ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-							s.accentButton("update-notes-retry", "重试").Style(style.Height(34), style.Radius(17), style.Padding(0, 18)).OnClick(func() {
+							s.accentButton("update-notes-retry", Localize("重试")).Style(style.Height(34), style.Radius(17), style.Padding(0, 18)).OnClick(func() {
 								s.Dispatch(state.Event{Kind: state.UpdateNotesRetry})
 							})
 							if s.OpenURL != nil {
-								s.quietButton("update-notes-open-web", "在浏览器查看", false).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
+								s.quietButton("update-notes-open-web", Localize("在浏览器查看"), false).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
 									s.OpenURL(releaseTagURL(u.NotesTo))
 								})
 							}
 						})
 					default:
-						ui.Text("这个版本没有附带说明。").Style(style.FontSize(13.5), style.TextColor(muted))
+						ui.Text(Localize("这个版本没有附带说明。")).Style(style.FontSize(13.5), style.TextColor(muted))
 					}
 				})
 			})
@@ -874,30 +871,30 @@ func (s *Shell) updateMarkdownSurface(c *ui.Context, coverMaxH float32, stripHer
 // versionSetting is the settings row with the version and a manual check.
 func (s *Shell) versionSetting() {
 	u := s.Model.Update
-	version, status := "开发版本", ""
+	version, status := Localize("开发版本"), ""
 	if u.Current != "" {
 		version = "v" + u.Current
 	}
 	switch u.Phase {
 	case state.SelfUpdateIdle:
-		status = "尚未检查更新"
+		status = Localize("尚未检查更新")
 	case state.SelfUpdateChecking:
-		status = "正在检查更新…"
+		status = Localize("正在检查更新…")
 	case state.SelfUpdateCurrent:
 		if u.Skipped != "" && u.Skipped != u.Current {
-			status = "已忽略 v" + u.Skipped + " 更新"
+			status = Localize("已忽略 v") + u.Skipped + Localize(" 更新")
 		} else {
-			status = "已是最新版本"
+			status = Localize("已是最新版本")
 		}
 	case state.SelfUpdateFailed:
-		status = u.Error
+		status = localizedFeedback(u.Error)
 	case state.SelfUpdateAvailable, state.SelfUpdateDownloading, state.SelfUpdateReady:
-		status = "发现新版本 v" + u.Version
+		status = Localize("发现新版本 v") + u.Version
 	}
 	ui.Row().Key("version-setting").Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
 			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-				ui.Text("当前版本").Style(style.FontSize(14), style.FontWeight(500), style.TextColor(muted))
+				ui.Text(Localize("当前版本")).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(muted))
 				mono(version, 13.5).Style(style.FontWeight(700), style.TextColor(paper))
 			})
 			if status != "" {
@@ -905,16 +902,16 @@ func (s *Shell) versionSetting() {
 			}
 		})
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			s.quietButton("open-changelog", "更新日志", false).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
+			s.quietButton("open-changelog", Localize("更新日志"), false).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.UpdateOpenChangelog, Message: u.Current})
 			})
 			if state.UpdateOffered(u.Phase) {
-				s.accentButton("open-update", "查看更新").Style(style.Height(34), style.Radius(17), style.Padding(0, 16)).OnClick(func() {
+				s.accentButton("open-update", Localize("查看更新")).Style(style.Height(34), style.Radius(17), style.Padding(0, 16)).OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.UpdateDetails})
 				})
 			} else {
 				busy := u.Phase == state.SelfUpdateUnsupported || u.Phase == state.SelfUpdateChecking
-				s.quietButton("check-update", "检查更新", busy).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
+				s.quietButton("check-update", Localize("检查更新"), busy).Style(style.Height(34), style.Radius(17), style.Padding(0, 14)).OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.UpdateCheck, Enabled: true})
 				})
 			}
