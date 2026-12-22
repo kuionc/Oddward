@@ -2,7 +2,10 @@
 
 package state
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 const (
 	StationPrivacy EventKind = 1200 + iota
@@ -148,6 +151,14 @@ func reduceStation(m Model, e Event) (Model, []Effect) {
 		}
 		return m, nil
 	}
+	if e.Kind == StationRead && m.Overlay == NotificationCenter {
+		for i := range s.Notices {
+			if s.Notices[i].Title != "" && (e.StationIndex == -1 || e.StationIndex == i) {
+				s.Notices[i].Read = true
+			}
+		}
+		return m, nil
+	}
 	if m.Overlay != NoOverlay {
 		return m, nil
 	}
@@ -247,13 +258,6 @@ func reduceStation(m Model, e Event) (Model, []Effect) {
 		s.GameQuiet = !s.GameQuiet
 	case StationNight:
 		s.NightQuiet = !s.NightQuiet
-	case StationRead:
-		for i := range s.Notices {
-			if e.StationIndex < 0 || e.StationIndex == i {
-				s.Notices[i].Read = true
-			}
-		}
-		return m, nil
 	case StationClassic:
 		s.Classic = !s.Classic
 	case StationPrivacy:
@@ -330,46 +334,61 @@ func (m Model) CoverID() string {
 	return ids[0]
 }
 
+const (
+	NoticeEnergy         = "本性像素已达到提醒阈值"
+	NoticeDownloadDone   = "游戏资源任务已完成"
+	NoticeDownloadFailed = "游戏资源任务失败"
+	NoticeUpdate         = "有新的 Oddward 版本"
+	NoticeGameFailed     = "游戏启动或运行异常"
+	NoticeRelink         = "塔吉多需要重新关联"
+)
+
 type StationNotice struct {
+	At    time.Time
 	Title string
 	Page  Page
 	Read  bool
 }
 
-func (s Station) Unread() bool {
+func (s *Station) UnreadCount() int {
+	count := 0
 	for _, n := range s.Notices {
 		if n.Title != "" && !n.Read {
-			return true
+			count++
 		}
 	}
-	return false
+	return count
 }
 
+func (s *Station) Unread() bool { return s.UnreadCount() > 0 }
+
 // 只记录状态变化，不复制可能包含账号、安装路径或服务端文本的错误详情。
-func (m *Model) CollectNotice(previous *Model, hour int) (Effect, bool) {
+func (m *Model) CollectNotice(previous *Model, now time.Time) (Effect, bool) {
 	var n StationNotice
 	switch {
 	case m.energyCrossed(previous):
-		n.Title = "本性像素已达到提醒阈值"
+		n.Title = NoticeEnergy
 		n.Page = GameData
 	case m.Download.Phase != previous.Download.Phase && m.Download.Phase == DownloadDone:
-		n.Title = "游戏资源任务已完成"
+		n.Title = NoticeDownloadDone
 	case m.Download.Phase != previous.Download.Phase && m.Download.Phase == DownloadError:
-		n.Title = "游戏资源任务失败"
+		n.Title = NoticeDownloadFailed
 	case m.Update.Phase != previous.Update.Phase && m.Update.Phase == SelfUpdateAvailable:
-		n.Title = "有新的 Oddward 版本"
+		n.Title = NoticeUpdate
 		n.Page = LauncherSettings
 	case m.Managed.Phase != previous.Managed.Phase && m.Managed.Phase == ManagedFailed:
-		n.Title = "游戏启动或运行异常"
+		n.Title = NoticeGameFailed
 	case m.CheckIn.NeedsRelink && !previous.CheckIn.NeedsRelink:
-		n.Title = "塔吉多需要重新关联"
+		n.Title = NoticeRelink
 		n.Page = WishAnalysis
 	default:
 		return Effect{}, false
 	}
 	s := &m.Station
 	copy(s.Notices[1:], s.Notices[:len(s.Notices)-1])
+	n.At = now
 	s.Notices[0] = n
+	hour := now.Hour()
 	quiet := s.GameQuiet && (m.Managed.Phase == ManagedRunning || m.Download.GameRunning) || s.NightQuiet && (hour >= 22 || hour < 8)
 	return Effect{Kind: ShowStationNotification}, s.Notifications && !s.Privacy && !quiet
 }

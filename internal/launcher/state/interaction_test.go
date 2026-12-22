@@ -47,7 +47,7 @@ func TestEnergyThresholdOnFreshSample(t *testing.T) {
 		prev := m
 		role := CheckInRole{RoleID: "role", Stamina: value, StaminaMax: 200, FetchedAt: time.Unix(stamp, 0)}
 		m, _ = Reduce(m, Event{Kind: CheckInStatusLoaded, Token: m.CheckIn.StatusToken, Check: CheckInPayload{Role: role}})
-		m.CollectNotice(&prev, 12)
+		m.CollectNotice(&prev, role.FetchedAt)
 		return m.Station.Notices != prev.Station.Notices
 	}
 	if sample(100, 1) || !sample(185, 2) || sample(190, 3) || sample(80, 1) || sample(191, 4) {
@@ -83,4 +83,27 @@ func TestVerificationBelongsToRoot(t *testing.T) {
 		}
 	}
 	t.Fatal("未记录本次成功校验")
+}
+
+func TestNoticeTimeAndReadState(t *testing.T) {
+	m := InitialNormal()
+	m.Station.Notifications = true
+	m.Station.NightQuiet = true
+	now := time.Date(2026, 12, 22, 23, 45, 0, 0, time.Local)
+	before := m
+	m.Download.Phase = DownloadDone
+	if _, show := m.CollectNotice(&before, now); show {
+		t.Fatal("夜间通知应静默")
+	}
+	before = m
+	m.Managed.Phase = ManagedFailed
+	m.CollectNotice(&before, now.Add(time.Hour))
+	if m.Station.UnreadCount() != 2 || m.Station.Notices[1].At != now {
+		t.Fatal("跨日后未保留通知时间或顺序")
+	}
+	m.Overlay = NotificationCenter
+	m, _ = Reduce(m, Event{Kind: StationRead, StationIndex: 1})
+	if m.Station.UnreadCount() != 1 || m.Station.Notices[0].Read {
+		t.Fatal("单条已读误改其他通知")
+	}
 }

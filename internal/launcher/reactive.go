@@ -355,7 +355,7 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 		mask |= dirtyAll
 	}
 	if prev.Station.Notices != next.Station.Notices {
-		mask |= dirtyChrome
+		mask |= dirtyChrome | dirtyOverlay
 	}
 	if prev.Station.Welcome != next.Station.Welcome {
 		mask |= dirtyOverlay

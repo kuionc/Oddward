@@ -175,7 +175,7 @@ func main() {
 	}
 	uitext.Register()
 	mygo.App.WhenReady(func() {
-		s := newApplicationShell(*demo)
+		s := newApplicationShell(*demo, db, buildinfo.Version)
 		s.SetLanguage = mygo.App.SetLocale
 		s.Model.Station.Language = mygo.App.ChosenLocale()
 		tajiduoBackend := system.NewTajiduoBackend(db, accountStore, tajiduoClient, wishArchives, checkInRecords)
@@ -194,7 +194,6 @@ func main() {
 		s.OpenGalleryVideo = video.Open
 		s.GameDownloads = downloads
 		s.MigrateGame = downloads.MigrateGame
-		s.WorldInstall = downloads.WorldInstall
 		s.GameUsage = downloads.GameUsage
 		s.ScreenshotFolder = system.ScreenshotFolder
 		s.CheckConnectivity = func(ctx context.Context) [4]bool {

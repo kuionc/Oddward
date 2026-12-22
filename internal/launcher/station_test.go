@@ -4,6 +4,8 @@ package launcher
 
 import (
 	"context"
+	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -82,6 +84,7 @@ func stationPortraits(t *testing.T, s *Shell) {
 	for _, id := range []string{"1078", "1004", "1052", "1055"} {
 		if img := stationBitmap(t, "avatar-"+id+".png"); img != nil {
 			s.wishIcons.remember(id, img)
+			s.wishIcons.remember(portraitKeyPrefix+id, img)
 		}
 		if img := stationBitmap(t, "detail-"+id+".png"); img != nil {
 			s.wishIcons.remember(gamemedia.DetailKey(id), img)
@@ -136,13 +139,24 @@ func TestRenderStation(t *testing.T) {
 	}
 	s.wishIcons.remember(ch.Fork.ID, stationBitmap(t, "fork-"+ch.Fork.ID+".png"))
 	stationPortraits(t, s)
-	tt := ui.NewTesterWith(s.View, 1280, 720, ui.TesterOptions{Now: time.Now()})
+	now := time.Date(2026, 12, 22, 19, 0, 0, 0, time.Local)
+	s.Model.Station.Notices[0] = state.StationNotice{Title: state.NoticeDownloadDone, At: now.Add(-28 * time.Minute)}
+	s.Model.Station.Notices[1] = state.StationNotice{Title: state.NoticeRelink, Page: state.WishAnalysis, At: now.Add(-172 * time.Minute)}
+	s.Model.Station.Notices[2] = state.StationNotice{Title: state.NoticeEnergy, Page: state.GameData, At: now.Add(-410 * time.Minute), Read: true}
+	s.Model.Station.Notices[3] = state.StationNotice{Title: state.NoticeUpdate, Page: state.LauncherSettings, At: now.Add(-22 * time.Hour), Read: true}
+	tt := ui.NewTesterWith(s.View, 1280, 720, ui.TesterOptions{Now: now})
 	for _, step := range []struct {
 		name    string
 		buttons []string
 	}{
-		{"home", nil}, {"checkin", []string{"每日签到"}}, {"data", []string{"游戏数据"}}, {"record", []string{"角色 妮夏", "查看第 2 件装备 传说驱动块"}}, {"about", []string{"启动器设置", "关于"}},
+		{"home", nil}, {"notifications", []string{"通知中心"}},
+		{"notices-read", []string{"全部已读"}},
+		{"notices-empty", []string{"关闭通知", "通知中心"}},
+		{"checkin", []string{"关闭通知", "每日签到"}}, {"data", []string{"游戏数据"}}, {"record", []string{"角色 妮夏", "查看第 2 件装备 传说驱动块"}}, {"about", []string{"启动器设置", "关于"}},
 	} {
+		if step.name == "notices-empty" {
+			clear(s.Model.Station.Notices[:])
+		}
 		for _, b := range step.buttons {
 			if clickFailed(tt, b) {
 				t.Fatal(b)
@@ -236,6 +250,40 @@ func TestStationReportPreview(t *testing.T) {
 	}
 }
 
+func TestNoticeTimeline(t *testing.T) {
+	now := time.Date(2026, 12, 22, 18, 40, 0, 0, time.Local)
+	m := gameDataFixtureModel()
+	m.AccentFollow = false
+	m.Station.Notices[0] = state.StationNotice{Title: state.NoticeDownloadDone, At: now.Add(-8 * time.Minute)}
+	m.Station.Notices[1] = state.StationNotice{Title: state.NoticeRelink, Page: state.WishAnalysis, At: now.AddDate(0, 0, -1), Read: true}
+	s := NewShell(m)
+	defer s.Dispose()
+	tt := ui.NewTesterWith(s.View, 1280, 720, ui.TesterOptions{Now: now})
+	if err := tt.Click("通知中心"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	closeRect, _ := tt.Find("关闭通知")
+	for _, label := range []string{"通知设置", "全部已读"} {
+		r, ok := tt.Find(label)
+		if !ok || !near(r.Y+r.H/2, closeRect.Y+closeRect.H/2, 4) {
+			t.Errorf("%s 应在标题行，实际 %v", label, r)
+		}
+	}
+	for _, text := range []string{"今天", "昨天", "18:32", "18:40", "游戏主页", "查看抽卡档案"} {
+		if !tt.HasText(text) {
+			t.Errorf("缺少通知信息 %s", text)
+		}
+	}
+	if err := tt.Click("全部已读"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if _, ok := tt.Find("全部已读"); ok {
+		t.Error("没有未读消息时应隐藏批量操作")
+	}
+}
+
 func TestStationNotifications(t *testing.T) {
 	m := gameDataFixtureModel()
 	s := NewShell(m)
@@ -243,6 +291,28 @@ func TestStationNotifications(t *testing.T) {
 	tt := ui.NewTester(s.View, 1280, 720)
 	if clickFailed(tt, "通知中心") || !tt.HasText("暂无新通知") {
 		t.Fatal("通知中心入口不可用")
+	}
+	tt.Advance(time.Second)
+	if s.Model.Page != m.Page || s.Model.Overlay == state.NoOverlay {
+		t.Fatal("通知中心应在当前页打开侧栏")
+	}
+	if r, ok := tt.Find("关闭通知"); !ok || r.X < 1100 {
+		t.Fatalf("通知关闭按钮位置错误：%v", r)
+	}
+	if clickFailed(tt, "关闭通知") || s.Model.Overlay != state.NoOverlay || s.Model.Page != m.Page {
+		t.Fatal("未返回原页面")
+	}
+	tt.Advance(time.Second)
+	s.Model.Station.Notices[0] = state.StationNotice{Title: "游戏资源任务已完成"}
+	if clickFailed(tt, "通知中心") || clickFailed(tt, "全部已读") || s.Model.Station.Unread() || !tt.HasText("游戏资源任务已完成") {
+		t.Fatal("标记已读后应保留通知")
+	}
+	if clickFailed(tt, "游戏资源任务已完成") || s.Model.Overlay != state.NoOverlay || s.Model.Page != state.Home {
+		t.Fatal("通知没有返回对应页面")
+	}
+	tt.Advance(time.Second)
+	if clickFailed(tt, "通知中心") || clickFailed(tt, "通知设置") || s.Model.Page != state.LauncherSettings || s.Model.SettingsSection != state.SettingsNotifications {
+		t.Fatal("未进入通知偏好")
 	}
 }
 
@@ -267,7 +337,7 @@ func TestRenderLibrary(t *testing.T) {
 	if out == "" {
 		t.Skip("指定预览目录")
 	}
-	for _, name := range []string{"film", "playtime", "world", "usage", "trend", "network", "game", "general"} {
+	for _, name := range []string{"film", "playtime", "usage", "trend", "network", "game", "general"} {
 		s := NewShell(normalFixture(state.ManagedReady))
 		s.Model.ReducedMotion = true
 		s.Model.AccentFollow = false
@@ -321,15 +391,8 @@ func TestRenderLibrary(t *testing.T) {
 			s.Model.Download.Current = "1.6.8"
 			s.Model.Download.Preload = state.PreloadStateAvailable
 			s.Model.Download.Branch = state.GameEditionFHD
-			s.WorldInstall = func(context.Context, string, string, bool, func(int64, int64)) (int64, int64, error) {
-				return 0, 0, nil
-			}
 			s.GameUsage = func(context.Context, string) ([5]int64, [5]int64, error) { return [5]int64{}, [5]int64{}, nil }
 			s.MigrateGame = func(context.Context, string, string, func(int64, int64)) error { return nil }
-			s.Model.Library = state.LibraryState{Task: state.LibraryWorld, Source: s.Model.Managed.Root, Target: "E:/Games/NTE Global", Confirm: true, Result: state.LibraryResult{Download: 59228000000, Reuse: 17526000000}}
-			if name == "game" {
-				s.Model.Library = state.LibraryState{}
-			}
 			if name == "usage" {
 				sizes := [5]int64{65 << 30, 13 << 30, 3 << 30, 4 << 30, 2 << 30}
 				s.Model.Library = state.LibraryState{Task: state.LibraryUsage, Source: s.Model.Managed.Root, Completed: true, Result: state.LibraryResult{Logical: sizes, Allocated: sizes}}
@@ -341,7 +404,7 @@ func TestRenderLibrary(t *testing.T) {
 		if name == "network" {
 			tt.MoveTo(ui.Point{X: 900, Y: 10})
 		}
-		if name == "world" || name == "usage" {
+		if name == "usage" {
 			tt.Scroll(ui.Point{X: 640, Y: 410}, 0, 250)
 		}
 		tt.Frame()
@@ -366,40 +429,40 @@ func TestLibraryActions(t *testing.T) {
 	s.Model.ReducedMotion = true
 	s.Model.Overlay = state.GameSettings
 	s.PickLibraryTarget = func(context.Context) (string, error) { return "target", nil }
-	calls := make(chan bool, 3)
+	calls := make(chan struct{}, 3)
 	s.ScreenshotFolder = func(context.Context, string) (string, error) { return "photos", nil }
 	s.OpenFolder = func(string) {}
-	s.WorldInstall = func(ctx context.Context, source, target string, apply bool, progress func(int64, int64)) (int64, int64, error) {
+	s.MigrateGame = func(ctx context.Context, source, target string, progress func(int64, int64)) error {
 		if source != "source" || target != "target" {
 			t.Errorf("路径错误 %s %s", source, target)
 		}
-		calls <- apply
+		calls <- struct{}{}
 		progress(1024, 2048)
-		return 1024, 2048, nil
+		return nil
 	}
 	tt := ui.NewTester(s.View, 1280, 720)
 	tt.Frame()
 	if _, ok := tt.Find("截图目录"); !ok {
 		t.Fatal("截图目录入口缺失")
 	}
-	if err := tt.Click("国际服资源"); err != nil {
+	if err := tt.Click("迁移目录"); err != nil {
 		t.Fatal(err)
 	}
 	settleGallery(t, tt, func() bool { return s.Model.Library.Confirm })
 	if _, ok := tt.AccessByRole(ui.RoleAlertDialog, "游戏资源"); !ok {
-		t.Error("国际服资源应弹窗确认")
+		t.Error("迁移目录应弹窗确认")
 	}
-	if len(calls) != 1 || <-calls {
+	if len(calls) != 0 {
 		t.Fatal("预览期间写入")
 	}
 	tt.Scroll(ui.Point{X: 640, Y: 410}, 0, 260)
 	tt.Frame()
-	if err := tt.Click("确认下载"); err != nil {
+	if err := tt.Click("确认迁移"); err != nil {
 		t.Fatal(err)
 	}
 	settleGallery(t, tt, func() bool { return !s.Model.Library.Busy })
-	if len(calls) != 1 || !<-calls || s.Model.Managed.Root != "source" || !s.Model.Library.Completed {
-		t.Fatalf("国际服确认后状态 %+v calls=%d overlay=%d", s.Model.Library, len(calls), s.Model.Overlay)
+	if len(calls) != 1 || s.Model.Managed.Root != "target" || !s.Model.Library.Completed {
+		t.Fatalf("迁移确认后状态 %+v calls=%d overlay=%d", s.Model.Library, len(calls), s.Model.Overlay)
 	}
 }
 
@@ -865,5 +928,31 @@ func TestVoiceMenuClosePanel(t *testing.T) {
 	tt := ui.NewTester(s.View, 1024, 631)
 	if clickFailed(tt, "管理语音包") || clickFailed(tt, "关闭面板") || s.Model.Overlay != state.NoOverlay || s.Model.VoicePack.DetailsOpen {
 		t.Fatal("关闭面板应同时退出语音包二级页面和游戏管理")
+	}
+}
+
+func TestStationManagementArtwork(t *testing.T) {
+	sample := func(withPoster bool) color.Color {
+		m := normalFixture(state.ManagedReady)
+		m.AccentFollow = false
+		m.Managed.Root = "D:/Games/NTE"
+		m.Overlay = state.GameSettings
+		s := NewShell(m)
+		defer s.Dispose()
+		if withPoster {
+			img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+			for y := range 32 {
+				for x := range 32 {
+					img.SetRGBA(x, y, color.RGBA{255, 0, 0, 255})
+				}
+			}
+			s.Poster = ui.NewBitmap(img)
+		}
+		tt := ui.NewTester(s.View, 1280, 720)
+		tt.Advance(time.Second)
+		return tt.Image().At(940, 200)
+	}
+	if sample(true) != sample(false) {
+		t.Fatal("游戏管理唱片被主视觉覆盖")
 	}
 }

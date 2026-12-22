@@ -56,6 +56,7 @@ const (
 	LaunchNotice
 	GameSettings
 	ConfirmDownloadCancel
+	NotificationCenter
 )
 
 type Media uint8
@@ -685,7 +686,8 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 		}
 	case OpenOverlay:
 		gameSettings := e.Overlay == GameSettings && m.NormalMode && m.Page == Home && m.Overlay == NoOverlay
-		if (e.Overlay == Scenarios || e.Overlay == LocateGame || gameSettings) && m.Overlay != ConfirmQuit {
+		notifications := e.Overlay == NotificationCenter && m.Overlay == NoOverlay
+		if (e.Overlay == Scenarios || e.Overlay == LocateGame || gameSettings || notifications) && m.Overlay != ConfirmQuit {
 			m.locateFromSettings = e.Overlay == LocateGame && m.Overlay == GameSettings
 			m.Overlay = e.Overlay
 		}

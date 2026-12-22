@@ -224,7 +224,15 @@ func (s *Shell) syncUpdate() {
 		}
 		break
 	}
-	if s.PostUpdatePromptPending && !s.postUpdatePrompted && s.Model.Update.ShowNotesAfterUpdate &&
+	s.promptAfterUpdate()
+	if s.UpdateBackend != nil && s.Model.CheckUpdates && !s.updateAutoChecked && s.Model.Update.Phase == state.SelfUpdateIdle {
+		s.updateAutoChecked = true
+		s.Dispatch(state.Event{Kind: state.UpdateCheck})
+	}
+}
+
+func (s *Shell) promptAfterUpdate() {
+	if !s.PlayOpening && s.PostUpdatePromptPending && !s.postUpdatePrompted && s.Model.Update.ShowNotesAfterUpdate &&
 		s.Model.Update.Current != "" && s.Model.Overlay == state.NoOverlay && s.Model.Page == state.Home {
 		s.postUpdatePrompted = true
 		s.PostUpdatePromptPending = false
@@ -234,10 +242,6 @@ func (s *Shell) syncUpdate() {
 			Message: s.Model.Update.Current,
 			Enabled: true,
 		})
-	}
-	if s.UpdateBackend != nil && s.Model.CheckUpdates && !s.updateAutoChecked && s.Model.Update.Phase == state.SelfUpdateIdle {
-		s.updateAutoChecked = true
-		s.Dispatch(state.Event{Kind: state.UpdateCheck})
 	}
 }
 

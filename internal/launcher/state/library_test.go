@@ -34,32 +34,22 @@ func TestLibraryMigrationConfirmation(t *testing.T) {
 	}
 }
 
-func TestWorldPlanAndCancel(t *testing.T) {
+func TestLibraryCancelMigration(t *testing.T) {
 	m := InitialNormal()
 	m.Overlay = GameSettings
-	m.Managed.Phase = ManagedUnlocated
-	m, fx := Reduce(m, Event{Kind: LibraryWorld})
-	if len(fx) != 1 {
-		t.Fatal("独立下载应允许无来源")
+	if _, fx := Reduce(m, Event{Kind: LibraryMigrate}); len(fx) != 0 {
+		t.Fatal("无源目录时不应开始迁移")
 	}
-	m, fx = Reduce(m, Event{Kind: LibraryPicked, Token: fx[0].Token, Path: "target"})
-	if len(fx) != 1 || fx[0].Confirmed {
-		t.Fatal("没有预览")
-	}
-	m, fx = Reduce(m, Event{Kind: LibraryFinished, Token: fx[0].Token, LibraryResult: LibraryResult{Download: 123}})
-	if len(fx) != 0 || !m.Library.Confirm || m.Library.Result.Download != 123 {
-		t.Fatal("没有确认")
-	}
-	m, fx = Reduce(m, Event{Kind: LibraryConfirm})
-	if len(fx) != 1 || !fx[0].Confirmed {
-		t.Fatal("未执行")
-	}
+	m.Managed = ManagedState{Root: "source", Phase: ManagedReady}
+	m, fx := Reduce(m, Event{Kind: LibraryMigrate})
+	m, _ = Reduce(m, Event{Kind: LibraryPicked, Token: fx[0].Token, Path: "target"})
+	m, _ = Reduce(m, Event{Kind: LibraryConfirm})
 	m, fx = Reduce(m, Event{Kind: LibraryCancel})
 	if !m.Library.Busy || fx[0].Kind != StopLibraryTask {
 		t.Fatal("取消应等待结果")
 	}
 	m, _ = Reduce(m, Event{Kind: LibraryFinished, Token: m.Library.Token, Message: "已取消"})
-	if m.Library.Busy || m.Managed.Root != "" {
+	if m.Library.Busy || m.Managed.Root != "source" {
 		t.Fatal("取消后目录错误")
 	}
 }

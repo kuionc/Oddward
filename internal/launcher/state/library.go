@@ -4,7 +4,6 @@ package state
 
 const (
 	LibraryMigrate EventKind = 1300 + iota
-	LibraryWorld
 	LibraryUsage
 	LibraryProbe
 	LibraryPicked
@@ -25,7 +24,6 @@ const (
 type LibraryResult struct {
 	Logical, Allocated [5]int64
 	Services           [4]bool
-	Reuse, Download    int64
 }
 
 type LibraryState struct {
@@ -67,7 +65,7 @@ func LibraryAvailable(m Model, task EventKind) bool {
 	if task == LibraryProbe {
 		return m.Page == LauncherSettings && m.SettingsSection == SettingsNetwork
 	}
-	if m.Overlay != GameSettings || !m.NormalMode || task != LibraryWorld && m.Managed.Root == "" {
+	if m.Overlay != GameSettings || !m.NormalMode || m.Managed.Root == "" {
 		return false
 	}
 	if task == LibraryUsage || task == LibraryScreenshots {
@@ -85,15 +83,15 @@ func reduceLibrary(m Model, e Event) (Model, []Effect) {
 		l.Completed = false
 		l.Done, l.Total = 0, 0
 		l.Message = ""
-		return m, []Effect{{Kind: kind, Token: l.Token, Path: l.Target, Confirmed: l.Applying, LibraryTask: l.Task, Source: l.Source}}
+		return m, []Effect{{Kind: kind, Token: l.Token, Path: l.Target, LibraryTask: l.Task, Source: l.Source}}
 	}
 	switch e.Kind {
-	case LibraryMigrate, LibraryWorld, LibraryUsage, LibraryProbe, LibraryScreenshots:
+	case LibraryMigrate, LibraryUsage, LibraryProbe, LibraryScreenshots:
 		if !LibraryAvailable(m, e.Kind) {
 			break
 		}
 		*l = LibraryState{Task: e.Kind, Token: l.Token, Source: m.Managed.Root}
-		if e.Kind == LibraryMigrate || e.Kind == LibraryWorld {
+		if e.Kind == LibraryMigrate {
 			l.Picking = true
 			return start(PickLibraryTarget)
 		}
@@ -112,9 +110,6 @@ func reduceLibrary(m Model, e Event) (Model, []Effect) {
 			break
 		}
 		l.Target = e.Path
-		if l.Task == LibraryWorld {
-			return start(RunLibraryTask)
-		}
 		l.Confirm = true
 	case LibraryConfirm:
 		if !l.Confirm || !LibraryAvailable(m, l.Task) || l.Source != m.Managed.Root {
@@ -167,12 +162,6 @@ func reduceLibrary(m Model, e Event) (Model, []Effect) {
 			m.Download.operation = downloadOperationRecover
 			l.Message = "已切换到新目录，原安装已保留。"
 			return m, []Effect{{Kind: EffectRecoverScan, Token: m.Download.Request, Path: l.Target}}
-		case LibraryWorld:
-			if l.Applying {
-				l.Message = "国际服资源已就绪。"
-			} else if !l.Stopping && l.Source == m.Managed.Root && m.Overlay == GameSettings {
-				l.Confirm = true
-			}
 		case LibraryScreenshots:
 			if e.Path != "" && l.Source == m.Managed.Root && !l.Stopping && m.Overlay == GameSettings {
 				return m, []Effect{{Kind: ShowScreenshotFolder, Path: e.Path}}

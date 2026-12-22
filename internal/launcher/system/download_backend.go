@@ -41,8 +41,6 @@ type GameDownloadBackend struct {
 	preloadQuery   func(context.Context, string, string) (gameDelivery, error)
 	mu             sync.Mutex
 	plans          map[string]*downloadPlan
-	worldKey       worldPreviewKey
-	worldPlan      worldPreview
 	availability   cachedDownloadAvailability
 }
 

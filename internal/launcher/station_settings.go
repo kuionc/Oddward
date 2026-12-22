@@ -121,31 +121,6 @@ func (s *Shell) diagnosticControls() {
 
 func (s *Shell) notificationSection() {
 	p := s.Model.Station
-	settingsSectionHeader(Localize("通知中心"), Localize("本次运行的最近 8 条通知"))
-	s.settingsGroupCard("notices-list", func() {
-		if p.Notices[0].Title == "" {
-			ui.Text(Localize("暂无新通知")).Style(style.TextColor(muted))
-			return
-		}
-		for i, n := range p.Notices {
-			if n.Title == "" {
-				break
-			}
-			label := Localize(n.Title)
-			if !n.Read {
-				label = "●  " + label
-			}
-			s.quietButton(fmt.Sprintf("notice-%d", i), label, false).OnClick(func() {
-				s.Dispatch(state.Event{Kind: state.StationRead, StationIndex: i})
-				if n.Page == state.LauncherSettings {
-					s.selectSettingsSection(state.SettingsAbout)
-				} else {
-					s.Dispatch(state.Event{Kind: state.Navigate, Page: n.Page})
-				}
-			})
-		}
-		s.stationOption(state.StationRead, -1, Localize("全部已读"), false, !p.Unread())
-	})
 	if c := s.Model.CheckIn; c.Linked && !c.NeedsRelink && c.AccountID != "" && c.RoleID != "" {
 		s.settingsGroupCard("energy-threshold", func() {
 			ui.Text(Localize("本性像素提醒 · 当前账号")).Style(style.FontSize(16), style.FontWeight(600))

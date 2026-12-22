@@ -173,7 +173,7 @@ func TestLocalizedStatusFeedback(t *testing.T) {
 			t.Errorf("%s => %s", source, got)
 		}
 	}
-	for _, source := range []string{"代理地址不能包含账号密码", "统计服务未确认接收", "服务器显示今日已签到", "游戏正在运行，无法删除当前进行中的记录", "磁盘空间不足，请释放空间后重试", "国际服资源或下载需求已变化，请重新预览后确认", "无法确认游戏进程状态，请稍后重试。"} {
+	for _, source := range []string{"代理地址不能包含账号密码", "统计服务未确认接收", "服务器显示今日已签到", "游戏正在运行，无法删除当前进行中的记录", "磁盘空间不足，请释放空间后重试", "无法确认游戏进程状态，请稍后重试。"} {
 		if Localize(source) == source {
 			t.Error(source)
 		}

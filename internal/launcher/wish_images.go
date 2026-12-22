@@ -9,6 +9,7 @@ import (
 	"errors"
 	"image"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -186,7 +187,7 @@ func (s *Shell) wishIconsEnabled() bool {
 func (s *Shell) artworkEnabled() bool {
 	return s.ctx != nil && s.ctx.Err() == nil && !s.Model.Closed &&
 		(s.Model.Page == state.WishAnalysis || s.Model.Page == state.GameData || s.radioHome()) &&
-		s.Model.Overlay == state.NoOverlay && s.WishImages != nil
+		(s.Model.Overlay == state.NoOverlay || s.Model.Overlay == state.NotificationCenter) && s.WishImages != nil
 }
 
 func (s *Shell) wishIconGeneration() uint64 {
@@ -402,7 +403,10 @@ func (s *Shell) startWishIconWorker(head wishIconJob, tail *wishIconTailQueue) {
 			var pixels *image.RGBA
 			var err error
 			edge := wishIconDecodeEdge
-			if key, err := gamemedia.KeyFor(job.id); err == nil && key.Kind == "detail" {
+			sourceID, portrait := strings.CutPrefix(job.id, portraitKeyPrefix)
+			if portrait {
+				edge = portraitDecodeEdge
+			} else if key, err := gamemedia.KeyFor(job.id); err == nil && key.Kind == "detail" {
 				edge = 1024
 			}
 			thumbHit := false
@@ -414,7 +418,7 @@ func (s *Shell) startWishIconWorker(head wishIconJob, tail *wishIconTailQueue) {
 			decodedAt := loadedAt
 			if !thumbHit && ctx.Err() == nil {
 				var data []byte
-				data, err = source.Image(ctx, job.id)
+				data, err = source.Image(ctx, sourceID)
 				loadedAt = time.Now()
 				if err == nil && ctx.Err() == nil {
 					if edge == wishIconDecodeEdge {
@@ -507,6 +511,16 @@ func (s *Shell) clearWishIconMemoryCache() {
 	clear(b.lruNodes)
 	b.lruList.Init()
 	clear(b.failures)
+}
+
+// 数据页头像与抽卡图标共享原始文件，分别缓存不同尺寸的位图。
+const portraitKeyPrefix = "portrait:"
+
+func (s *Shell) gameDataImage(id string) *ui.Bitmap {
+	if key, err := gamemedia.KeyFor(id); err == nil && key.Kind == "avatar" {
+		return s.wishIcon(portraitKeyPrefix + id)
+	}
+	return s.wishIcon(id)
 }
 
 // wishIcon is called by the paint in viewport order. It returns a cached bitmap

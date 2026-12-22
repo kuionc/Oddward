@@ -18,7 +18,7 @@ func (s *Shell) libraryButton(kind state.EventKind, label string, disabled bool)
 }
 
 func (s *Shell) libraryPanel() {
-	if s.MigrateGame == nil && s.GameUsage == nil && s.WorldInstall == nil {
+	if s.MigrateGame == nil && s.GameUsage == nil {
 		return
 	}
 	l := s.Model.Library
@@ -43,9 +43,6 @@ func (s *Shell) libraryPanel() {
 			if s.MigrateGame != nil {
 				s.libraryButton(state.LibraryMigrate, Localize("迁移目录"), !state.LibraryAvailable(s.Model, state.LibraryMigrate))
 			}
-			if s.WorldInstall != nil {
-				s.libraryButton(state.LibraryWorld, Localize("国际服资源"), !state.LibraryAvailable(s.Model, state.LibraryWorld))
-			}
 		})
 		if l.Task == 0 || l.Task == state.LibraryProbe || l.Source != s.Model.Managed.Root && !l.Applying {
 			return
@@ -68,10 +65,6 @@ func (s *Shell) libraryPanel() {
 				label = Localize("请选择目标目录")
 			case l.Task == state.LibraryMigrate:
 				label = Localize("正在复制并校验游戏文件")
-			case l.Task == state.LibraryWorld && l.Applying:
-				label = Localize("正在准备国际服资源")
-			case l.Task == state.LibraryWorld:
-				label = Localize("正在核对国际服清单与本地文件")
 			}
 			if l.Total > 0 {
 				label += "  " + installSize(l.Done) + " / " + installSize(l.Total)
@@ -106,16 +99,8 @@ func (s *Shell) libraryDialog(l state.LibraryState) {
 	}
 	label := Localize("确认迁移")
 	hint := Localize("复制并校验后切换游戏目录。原目录保留，可选回同一目标继续中断的迁移。")
-	if l.Task == state.LibraryWorld {
-		label = Localize("确认下载")
-		hint = Localize("资源独立存放，需为缓存和安装文件同时预留空间。登录和启动请使用国际服官方启动器。")
-	}
 	s.secondaryDialog(Localize("游戏资源"), ui.RoleAlertDialog, cancel, func() {
 		ui.Text(Localize("目标目录  ")+l.Target).Style(style.Width(style.Fill), style.SingleLine(true)).Tooltip(l.Target)
-		if l.Task == state.LibraryWorld {
-			s.settingLine(Localize("可复用"), installSize(l.Result.Reuse))
-			s.settingLine(Localize("预计下载量"), installSize(l.Result.Download))
-		}
 		ui.Text(hint).Style(style.TextColor(muted), style.Width(style.Fill))
 		ui.Row().Style(style.Justify(style.End), style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
 			s.quietButton("library-back", Localize("返回"), false).Style(style.Background(bezel)).AutoFocus().OnClick(cancel)

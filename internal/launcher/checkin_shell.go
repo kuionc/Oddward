@@ -280,7 +280,7 @@ func (s *Shell) gameDataProjection() gameDataPageData {
 		StatusFailure: m.StatusFailure,
 		Role:          m.Role,
 		CanLaunch:     s.Model.NormalMode,
-		Image:         s.wishIcon,
+		Image:         s.gameDataImage,
 		OnLoad: func() {
 			s.Dispatch(state.Event{Kind: state.CheckInStateRequested, Check: state.CheckInPayload{Enabled: true}})
 		},

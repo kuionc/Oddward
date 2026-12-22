@@ -47,12 +47,12 @@ func CheckMigrationRoots(source, target, stateRoot string) error {
 		if kind := windows.GetDriveType(drive); kind != windows.DRIVE_FIXED && kind != windows.DRIVE_REMOVABLE {
 			return ErrUnsafeTarget
 		}
-		resolved, err := reuseResolveSafePath(name)
+		resolved, err := resolveMigrationPath(name)
 		if err != nil {
 			return err
 		}
 		for _, prev := range paths {
-			if reusePathsOverlap(prev, resolved) {
+			if migrationPathsOverlap(prev, resolved) {
 				return ErrUnsafeTarget
 			}
 		}
@@ -402,4 +402,62 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 		return s.writeInstall(ctx, record)
 	}
 	return nil
+}
+
+// migrationPathsOverlap 按 Windows 大写序语义判断两个路径是否相同或存在包含关系。
+func migrationPathsOverlap(a, b string) bool {
+	return txnPathsOverlap(strings.ToUpper(filepath.Clean(a)), strings.ToUpper(filepath.Clean(b)))
+}
+
+// resolveMigrationPath 校验绝对本地盘符路径所有已存在前缀均非重解析点且为目录，
+// 并返回基于已打开句柄解析出的卷 GUID 规范路径（保留尚不存在的尾部段）。
+func resolveMigrationPath(name string) (string, error) {
+	if !filepath.IsAbs(name) {
+		return "", ErrUnsafeTarget
+	}
+	clean := filepath.Clean(name)
+	volume := filepath.VolumeName(clean)
+	if len(volume) != 2 || strings.HasPrefix(clean, `\\`) {
+		return "", ErrUnsafeTarget
+	}
+	current := volume + string(filepath.Separator)
+	parts := strings.Split(strings.TrimPrefix(clean, current), string(filepath.Separator))
+	existing := current
+	var missing []string
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		if len(missing) > 0 {
+			missing = append(missing, part)
+			continue
+		}
+		next := filepath.Join(current, part)
+		st, err := os.Lstat(next)
+		if errors.Is(err, os.ErrNotExist) {
+			missing = append(missing, part)
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if txnReparse(st) || !st.IsDir() {
+			return "", ErrUnsafeTarget
+		}
+		current = next
+		existing = next
+	}
+	root, err := os.OpenRoot(existing)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	guid, err := txnGUIDRootPath(root)
+	if err != nil {
+		return "", err
+	}
+	if len(missing) == 0 {
+		return guid, nil
+	}
+	return filepath.Join(append([]string{guid}, missing...)...), nil
 }

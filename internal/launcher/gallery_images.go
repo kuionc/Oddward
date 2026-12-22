@@ -204,7 +204,7 @@ func (c *galleryImageCache) releaseViewerBitmap() {
 }
 
 func (s *Shell) galleryImagesEnabled() bool {
-	return s.ctx != nil && s.ctx.Err() == nil && !s.Model.Closed && s.Model.Page == state.Gallery && s.Model.Overlay == state.NoOverlay && s.GalleryBackend != nil
+	return s.ctx != nil && s.ctx.Err() == nil && !s.Model.Closed && s.Model.Page == state.Gallery && (s.Model.Overlay == state.NoOverlay || s.Model.Overlay == state.NotificationCenter) && s.GalleryBackend != nil
 }
 
 // galleryThumbEdge picks the thumbnail tier based on display scale.

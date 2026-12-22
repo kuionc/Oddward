@@ -68,3 +68,19 @@ func TestMigrationInterruptedPublication(t *testing.T) {
 		})
 	}
 }
+
+func TestMigrationRejectsNestedRoots(t *testing.T) {
+	source, target, storage := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := CheckMigrationRoots(source, target, storage); err != nil {
+		t.Fatal(err)
+	}
+	for _, child := range []string{source, filepath.Join(source, "new"), filepath.Join(storage, "new")} {
+		// 目录选择器只返回已存在的目录。
+		if err := os.MkdirAll(child, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckMigrationRoots(source, child, storage); !errors.Is(err, ErrUnsafeTarget) {
+			t.Fatalf("未阻止目录重叠 %s: %v", child, err)
+		}
+	}
+}

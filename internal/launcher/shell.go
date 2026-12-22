@@ -106,6 +106,7 @@ func decodeImageRGBA(data []byte) image.Image {
 // Shell owns UI-thread state. No element or build context escapes a frame.
 // The mock clock is advanced by the UI, not goroutines or wall-clock tests.
 type Shell struct {
+	PlayOpening bool
 	SetLanguage func(string)
 	StationServices
 	LibraryServices
@@ -348,7 +349,7 @@ func (s *Shell) Dispatch(e state.Event) {
 	if previous.Download.Phase != s.Model.Download.Phase || previous.Managed.Phase != s.Model.Managed.Phase {
 		s.station.feedback.remember(s.Model.Download.Phase, s.Model.Managed.Phase)
 	}
-	if effect, show := s.Model.CollectNotice(&previous, s.now.Hour()); show {
+	if effect, show := s.Model.CollectNotice(&previous, s.now); show {
 		fx = append(fx, effect)
 	}
 	if s.Model.Page == state.LauncherSettings && previous.Page != state.LauncherSettings {
@@ -1048,7 +1049,7 @@ func (s *Shell) View() {
 		})
 	})
 	s.overlayMount()
-	s.welcomeMount()
+	s.openingMount()
 	c.Post(func() {
 		s.pump()
 		if !s.shownDone {

@@ -153,6 +153,19 @@ const (
 	coverWidth                 float32 = 200
 	coverHeight                        = newsHeight
 	homeBottom                 float32 = 72
+	openingRadius              float32 = 158
+	openingLabelRadius         float32 = 82
+	openingMarkSize            float32 = 122
+	openingTickCount                   = 96
+	openingBarCount                    = 49
+	noticeWidth                float32 = 410
+	noticeTop                  float32 = 60
+	noticeInset                float32 = 22
+	noticePadding              float32 = 18
+	noticeIconSize             float32 = 40
+	noticeHeaderHeight         float32 = 80
+	noticeRowHeight            float32 = 114
+	noticeDiscSize             float32 = 160
 	sheetInset                 float32 = 16
 	sheetEnterDistance         float32 = 24
 	sheetExitDistance          float32 = 16
@@ -249,6 +262,7 @@ const (
 	wishPoolSectionHeight      float32 = 24
 	wishMonospace                      = "Consolas"
 	wishIconCacheSize                  = 128
+	portraitDecodeEdge                 = 256
 	wishIconDecodeEdge                 = 96
 	wishTextFootnote           float32 = 11
 	wishTextIndex              float32 = 11
@@ -601,8 +615,7 @@ func (s *Shell) topbarMount() {
 			s.updatePill()
 			ui.Box().Style(style.Width(36), style.Height(36), style.Radius(18), style.Background(bezel.Alpha(.82))).Children(func() {
 				s.iconButton("notices", Localize("通知中心"), "\uEA8F", 36, func() {
-					s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
-					s.selectSettingsSection(state.SettingsNotifications)
+					s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.NotificationCenter})
 				})
 				if s.Model.Station.Unread() {
 					ui.Box().Style(style.Position(style.Absolute), style.Right(3), style.Top(3), style.Width(7), style.Height(7), style.Radius(4), style.Background(s.tone())).PassThrough(true)

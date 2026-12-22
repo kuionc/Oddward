@@ -57,9 +57,7 @@ func (s *Shell) gameBasicInformation() {
 				} else {
 					cityDisc(-74, -54, stationCoverDisc, s.tone())
 				}
-				if s.Poster != nil {
-					ui.Image(s.Poster).Fit(ui.Contain).Style(style.Position(style.Absolute), style.Right(0), style.Width(style.Percent(77)), style.Height(style.Fill))
-				}
+
 			})
 			ui.Column().Style(style.Width(style.Percent(57)), style.Padding(16, 20), style.Gap(10)).Children(func() {
 				ui.Row().Style(style.Align(style.Center), style.Gap(14)).Children(func() {

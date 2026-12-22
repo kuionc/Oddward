@@ -16,7 +16,6 @@ type LibraryServices struct {
 	ScreenshotFolder  func(context.Context, string) (string, error)
 	PickLibraryTarget func(context.Context) (string, error)
 	MigrateGame       func(context.Context, string, string, func(int64, int64)) error
-	WorldInstall      func(context.Context, string, string, bool, func(int64, int64)) (int64, int64, error)
 	GameUsage         func(context.Context, string) ([5]int64, [5]int64, error)
 	CheckConnectivity func(context.Context) [4]bool
 }
@@ -72,8 +71,6 @@ func (s *Shell) applyLibrary(f state.Effect) {
 			} else {
 				err = services.MigrateGame(ctx, f.Source, f.Path, progress)
 			}
-		case f.LibraryTask == state.LibraryWorld && services.WorldInstall != nil:
-			ev.LibraryResult.Reuse, ev.LibraryResult.Download, err = services.WorldInstall(ctx, f.Source, f.Path, f.Confirmed, progress)
 		case f.LibraryTask == state.LibraryScreenshots && services.ScreenshotFolder != nil:
 			ev.Path, err = services.ScreenshotFolder(ctx, f.Source)
 		case f.LibraryTask == state.LibraryUsage && services.GameUsage != nil:

@@ -56,6 +56,8 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 		enterPose, exitPose = style.X(-sheetEnterDistance), style.X(-sheetExitDistance)
 	}
 	switch ov {
+	case state.NotificationCenter:
+		title = Localize("通知中心")
 	case state.Scenarios:
 		title = Localize("状态预览")
 	case state.ConfirmQuit:
@@ -93,6 +95,9 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Justify(align), style.Padding(sheetInset, sheetInset, sheetInset, leftInset),
 		}
+		if ov == state.NotificationCenter {
+			wrapAttrs = append(wrapAttrs, style.Padding(noticeTop, noticeInset, noticeInset, noticeInset))
+		}
 		if centered {
 			wrapAttrs = append(wrapAttrs, style.Align(style.Center))
 			wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
@@ -117,6 +122,12 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 				style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: -2, Color: style.RGBA(0, 0, 0, .54)}),
 			}
 			switch {
+			case ov == state.NotificationCenter:
+				edge := hairline
+				if c.Preferences().HighContrast {
+					edge = paper
+				}
+				panelAttrs = append(panelAttrs, style.Width(noticeWidth), style.Height(style.Fill), style.Padding(0, noticePadding), style.Gap(0), style.BorderWidth(1), style.BorderColor(edge), style.Radius(20))
 			case gameSettings && s.stationTheme():
 				panelAttrs = append(panelAttrs,
 					style.Width(func() style.Length { return style.Px(min(stationGameWidth, c.Size().Get().Width-96)) }),
@@ -144,6 +155,10 @@ func (s *Shell) overlaySheet(ov state.Overlay) {
 				})
 
 			panel.Children(func() {
+				if ov == state.NotificationCenter {
+					s.notificationDrawer()
+					return
+				}
 				if gameSettings && s.stationTheme() {
 					canvas("game-base").PassThrough(true).Style(stationSurface(s.tone()))
 				}

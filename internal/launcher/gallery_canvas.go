@@ -908,15 +908,16 @@ func (s *Shell) galleryInfiniteCanvasMount(opaque bool) {
 			return tiles
 		}
 		ui.For[visibleTile](visible, func(t visibleTile) int64 { return t.id }, func(t visibleTile) {
+			// 部分移出视口的图片仍需保留负坐标，由画布裁剪。Px 会把负值截到零。
 			left := func() style.Length {
 				_ = sig.galleryCanvas.Get()
 				viewW := max(c.Size().Get().Width-railWidth, 480)
-				return style.Px(float32(math.Round(float64(viewW/2 + (t.x-st.camX)*st.zoom))))
+				return style.Offset(float32(math.Round(float64(viewW/2 + (t.x-st.camX)*st.zoom))))
 			}
 			top := func() style.Length {
 				_ = sig.galleryCanvas.Get()
 				viewH := max(c.Size().Get().Height, 360)
-				return style.Px(float32(math.Round(float64(viewH/2 + (t.y-st.camY)*st.zoom))))
+				return style.Offset(float32(math.Round(float64(viewH/2 + (t.y-st.camY)*st.zoom))))
 			}
 			s.galleryCanvasTile(t.index, s.gallery.assets[t.index], left, top, t.w, t.h, t.bitmap, opaque, t.tone, s.wishWarningColor(), draggingSig)
 		})
