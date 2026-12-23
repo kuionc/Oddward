@@ -23,6 +23,9 @@ const (
 // homeStaminaAvailable reports whether the live stamina pill should appear in
 // the bottom-right Command Deck.
 func (s *Shell) homeStaminaAvailable() (state.StaminaForecast, bool) {
+	if s.Model.Station.HideEnergy || s.Model.Station.Privacy {
+		return state.StaminaForecast{}, false
+	}
 	m := s.Model.CheckIn
 	if !m.Linked || m.NeedsRelink || m.Role.StaminaMax <= 0 {
 		return state.StaminaForecast{}, false
@@ -43,18 +46,18 @@ func (s *Shell) homeStaminaPillMount() {
 		}
 	})
 	toneText := s.toneText()
-	anchor := ui.ButtonBase().Key("home-stamina-toggle").Label("查看体力与活跃度").
+	anchor := ui.ButtonBase().Key("home-stamina-toggle").Label(Localize("查看体力与活跃度")).
 		Tooltip(func() string {
 			_ = sig.homeDock.Get()
 			f, ok := s.homeStaminaAvailable()
 			if !ok {
-				return "查看体力与活跃度"
+				return Localize("查看体力与活跃度")
 			}
-			status := "已满"
+			status := Localize("已满")
 			if !f.Full {
-				status = "约 " + staminaWait(f.NextIn) + "后 +1"
+				status = Localize("约 ") + staminaWait(f.NextIn) + Localize("后 +1")
 			}
-			return fmt.Sprintf("本性像素 %d/%d · %s（点击展开完整便签）", f.Current, f.Max, status)
+			return fmt.Sprintf(Localize("本性像素 %d/%d · %s（点击展开完整便签）"), f.Current, f.Max, status)
 		}).
 		Style(
 			style.Height(homeStaminaPillHeight), style.Padding(0, 12, 0, 5), style.Radius(homeStaminaPillHeight/2),
@@ -66,8 +69,12 @@ func (s *Shell) homeStaminaPillMount() {
 				}
 				return style.Attr{}
 			}),
-		).
-		Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .28), Interactive: s.motion(), Accent: toneText, OpaqueFill: style.Hex("#161922")})
+		)
+	if s.radioHome() {
+		anchor.Style(style.Radius(6), style.Padding(0, 5), style.Shadow(style.BoxShadow{}), style.FocusVisible(style.Of(style.BorderWidth(1), style.BorderColor(toneText))), style.Hover(style.Background(hairline)))
+	} else {
+		anchor.Style(style.Background(albumBase))
+	}
 
 	anchor.Children(func() {
 		ui.Dynamic(func() {
@@ -76,30 +83,24 @@ func (s *Shell) homeStaminaPillMount() {
 			if !ok {
 				return
 			}
-			shortStatus := "已满"
+			shortStatus := Localize("已满")
 			if !f.Full {
 				shortStatus = staminaWait(f.NextIn) + " +1"
 			}
-			ratio := float32(0)
-			if f.Max > 0 {
-				ratio = min(max(float32(f.Current)/float32(f.Max), 0), 1)
-			}
 			tText := s.toneText()
 			ui.Row().Style(style.Gap(7), style.Align(style.Center)).PassThrough(true).Children(func() {
-				// Mini glowing orbital ring gauge around the official bundled icon.
-				ui.Row().Style(style.Width(26), style.Height(26), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true).DrawOver(func(pt *ui.Painter, r ui.Rect) {
-					paintOrbitalGauge(pt, r, ratio, 2.0, style.RGBA(255, 255, 255, .14), tText, true)
-				}).Children(func() {
-					if s.StaminaIcon != nil {
-						ui.Image(s.StaminaIcon).Fit(ui.Contain).Style(style.Width(15), style.Height(15)).PassThrough(true)
-					} else {
-						glyph("\uE9D8", 13)
-					}
-				})
+				if s.StaminaIcon != nil {
+					ui.Image(s.StaminaIcon).Fit(ui.Contain).Style(style.Width(20), style.Height(20)).PassThrough(true)
+				} else {
+					glyph("\uE9D8", 18)
+				}
 				ui.Row().Style(style.Gap(3), style.Align(style.Center)).PassThrough(true).Children(func() {
 					mono(fmt.Sprintf("%d", f.Current), 13.5).Style(style.FontWeight(700), style.TextColor(paper))
 					mono(fmt.Sprintf("/%d", f.Max), 11).Style(style.TextColor(muted))
 				})
+				if s.radioHome() {
+					return
+				}
 				ui.Box().Style(style.Width(1), style.Height(12), style.Background(style.RGBA(255, 255, 255, .14))).PassThrough(true)
 				statColor := tText
 				if f.Full {
@@ -133,18 +134,18 @@ func (s *Shell) homeStaminaPillMount() {
 			)
 		}
 		panel.Style(panelAttrs...).
-			Material(liquidGlass{Tint: style.RGBA(12, 15, 26, .62), Clarity: .26, Accent: s.toneText(), OpaqueFill: style.Hex("#161922")}).
+			Style(style.Background(albumBase)).
 			Label(func() string {
 				_ = sig.homeDock.Get()
 				f, ok := s.homeStaminaAvailable()
 				if !ok {
-					return "体力和活跃度"
+					return Localize("体力和活跃度")
 				}
-				status := "已满"
+				status := Localize("已满")
 				if !f.Full {
-					status = "约 " + staminaWait(f.NextIn) + "后 +1"
+					status = Localize("约 ") + staminaWait(f.NextIn) + Localize("后 +1")
 				}
-				return fmt.Sprintf("体力和活跃度，本性像素 %d/%d，%s", f.Current, f.Max, status)
+				return fmt.Sprintf(Localize("体力和活跃度，本性像素 %d/%d，%s"), f.Current, f.Max, status)
 			})
 		panel.Children(func() {
 			ui.Dynamic(func() {
@@ -154,9 +155,9 @@ func (s *Shell) homeStaminaPillMount() {
 					return
 				}
 				m := s.Model.CheckIn
-				status := "已满"
+				status := Localize("已满")
 				if !f.Full {
-					status = "约 " + staminaWait(f.NextIn) + "后 +1"
+					status = Localize("约 ") + staminaWait(f.NextIn) + Localize("后 +1")
 				}
 				ratio := float32(0)
 				if f.Max > 0 {
@@ -177,7 +178,7 @@ func (s *Shell) homeStaminaPillMount() {
 func (s *Shell) homeStaminaHeader(role state.CheckInRole) {
 	name := role.Name
 	if name == "" {
-		name = "角色"
+		name = Localize("角色")
 	}
 	initial := "?"
 	if runes := []rune(role.Name); len(runes) > 0 {
@@ -194,7 +195,7 @@ func (s *Shell) homeStaminaHeader(role state.CheckInRole) {
 		avatarWrap.Children(func() {
 			if s.RoleAvatar != nil {
 				ui.Box().Style(style.Width(36), style.Height(36), style.Radius(18), style.Overflow(style.Clip)).Children(func() {
-					ui.Image(s.RoleAvatar).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true).Label("角色头像")
+					ui.Image(s.RoleAvatar).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true).Label(Localize("角色头像"))
 				})
 			} else {
 				ui.Box().Style(style.Width(36), style.Height(36), style.Radius(18), style.Background(s.tone()), style.Justify(style.Center), style.Align(style.Center)).Children(func() {
@@ -204,9 +205,9 @@ func (s *Shell) homeStaminaHeader(role state.CheckInRole) {
 		})
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			ui.Text(name).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(paper), style.SingleLine(true), style.Shrink(1))
-			meta := "已保存的游戏账号"
+			meta := Localize("已保存的游戏账号")
 			if role.Level > 0 && role.WorldLevel > 0 {
-				meta = fmt.Sprintf("Lv.%d · 鉴别等级 %d", role.Level, role.WorldLevel)
+				meta = fmt.Sprintf(Localize("Lv.%d · 鉴别等级 %d"), role.Level, role.WorldLevel)
 			} else if role.Level > 0 {
 				meta = fmt.Sprintf("Lv.%d", role.Level)
 			}
@@ -220,12 +221,12 @@ func (s *Shell) homeStaminaHeader(role state.CheckInRole) {
 // same status event the check-in page uses; the backend still runs off-thread.
 func (s *Shell) homeStaminaRefresh() {
 	loading := s.Model.CheckIn.StatusPhase == state.CheckStatusLoading
-	b := iconButton("home-stamina-refresh", "刷新体力", "\uE72C", 28, func() {
+	b := s.iconButton("home-stamina-refresh", Localize("刷新体力"), "\uE72C", 28, func() {
 		s.Dispatch(state.Event{Kind: state.CheckInStatusRequested})
 	})
 	b.Disabled(loading)
 	if loading {
-		b.Tooltip("正在刷新体力")
+		b.Tooltip(Localize("正在刷新体力"))
 	}
 }
 
@@ -250,7 +251,7 @@ func (s *Shell) homeStaminaMain(f state.StaminaForecast, status string, ratio fl
 				ui.Icon(lookupLauncherIcon("\uE9D8")).Style(style.FontSize(26), style.TextColor(toneText))
 			}
 			ui.Column().Style(style.Gap(1)).Children(func() {
-				ui.Text("本性像素").Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
+				ui.Text(Localize("本性像素")).Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
 				ui.Row().Style(style.Align(style.Center), style.Gap(4)).Children(func() {
 					mono(fmt.Sprintf("%d", f.Current), 24).Style(style.FontWeight(700), style.TextColor(paper))
 					mono(fmt.Sprintf("/ %d", f.Max), 12).Style(style.TextColor(muted))
@@ -260,7 +261,7 @@ func (s *Shell) homeStaminaMain(f state.StaminaForecast, status string, ratio fl
 			ui.Column().Style(style.Align(style.End), style.Gap(2)).Children(func() {
 				ui.Text(status).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(toneText), style.SingleLine(true)).Tooltip(status)
 				if !f.Full {
-					ui.Text("回满 "+s.now.Add(f.FullIn).Local().Format("15:04")).
+					ui.Text(Localize("回满 ")+s.now.Add(f.FullIn).Local().Format("15:04")).
 						Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true))
 				}
 			})
@@ -280,16 +281,16 @@ func (s *Shell) homeStaminaCity(role state.CheckInRole) {
 			ui.Icon(lookupLauncherIcon("\uE9D7")).Style(style.FontSize(18), style.TextColor(s.toneText()))
 		}
 		ui.Column().Style(style.Gap(1)).Children(func() {
-			ui.Text("都市活力").Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
+			ui.Text(Localize("都市活力")).Style(style.FontSize(11), style.TextColor(muted), style.SingleLine(true))
 			ui.Row().Style(style.Align(style.Center), style.Gap(3)).Children(func() {
 				mono(fmt.Sprintf("%d", role.CityStamina), 14).Style(style.FontWeight(700), style.TextColor(paper))
 				mono(fmt.Sprintf("/ %d", role.CityStaminaMax), 11).Style(style.TextColor(muted))
 			})
 		})
 		ui.Box().Style(style.Grow(1))
-		note := "每周一 05:00 回满"
+		note := Localize("每周一 05:00 回满")
 		if role.CityStaminaAssumed {
-			note = "周重置 · 按满显示"
+			note = Localize("周重置 · 按满显示")
 		}
 		ui.Text(note).Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true)).Tooltip(note)
 	})
@@ -304,21 +305,21 @@ func (s *Shell) homeStaminaStats(role state.CheckInRole) {
 	}
 	week := fmt.Sprintf("%d / 3", role.WeekRemain)
 	if role.WeekRemainMissing {
-		week = "未同步"
+		week = Localize("未同步")
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-		tile("今日活跃度", fmt.Sprintf("%d / 100", role.DayValue))
-		tile("周本剩余", week)
+		tile(Localize("今日活跃度"), fmt.Sprintf("%d / 100", role.DayValue))
+		tile(Localize("周本剩余"), week)
 	})
 }
 
 func staminaWait(d time.Duration) string {
 	if d <= 0 {
-		return "不到 1 秒"
+		return Localize("不到 1 秒")
 	}
 	sec := int(d.Seconds())
 	if sec < 60 {
-		return fmt.Sprintf("%d 秒", max(sec, 1))
+		return fmt.Sprintf(Localize("%d 秒"), max(sec, 1))
 	}
-	return fmt.Sprintf("%d 分 %02d 秒", sec/60, sec%60)
+	return fmt.Sprintf(Localize("%d 分 %02d 秒"), sec/60, sec%60)
 }

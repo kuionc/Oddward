@@ -105,12 +105,12 @@ func CorrectRoleStatus(role CheckInRole, history []RoleHistorySample, now time.T
 }
 
 // CurtainScoreText 仅在确认有装备时显示评分状态，区分未评分与零分。
-func (ch CheckInCharacter) CurtainScoreText() string {
+func (ch CheckInCharacter) CurtainScoreText(translate func(string) string) string {
 	if !ch.CurtainEquipped {
 		return ""
 	}
 	if !ch.CurtainScored {
-		return "空幕 未评分"
+		return translate("空幕 未评分")
 	}
-	return fmt.Sprintf("空幕 %.1f · %s", ch.CurtainScore, ch.CurtainGrade)
+	return fmt.Sprintf(translate("空幕 %.1f · %s"), ch.CurtainScore, ch.CurtainGrade)
 }

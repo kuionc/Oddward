@@ -432,7 +432,7 @@ func TestRenderMockStateFrames(t *testing.T) {
 				"1005": {170, 130, 235, 255},
 			} {
 				if pixels, err := decodeWishIcon(bannerTestImage(t, 48, 48, false, rgba)); err == nil {
-					s.wishIcons.remember(id, ui.NewBitmap(pixels))
+					s.wishIcons.remember(portraitKeyPrefix+id, ui.NewBitmap(pixels))
 				}
 			}
 		}},

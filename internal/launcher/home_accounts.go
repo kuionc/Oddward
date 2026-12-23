@@ -55,7 +55,7 @@ func (s *Shell) rememberHomeAccount(f state.Effect) {
 	}
 	use := s.HomeAccountUse
 	if use == nil || f.Path == "" {
-		s.Dispatch(state.Event{Kind: state.HomeAccountRemembered, Path: f.Path, Message: "无法切换账号"})
+		s.Dispatch(state.Event{Kind: state.HomeAccountRemembered, Path: f.Path, Message: Localize("无法切换账号")})
 		return
 	}
 	parent, out, wake := s.ctx, s.accountOut, s.wake
@@ -64,7 +64,7 @@ func (s *Shell) rememberHomeAccount(f state.Effect) {
 		defer cancel()
 		event := state.Event{Kind: state.HomeAccountRemembered, Path: f.Path}
 		if err := use(ctx, f.Path); err != nil {
-			event.Message = "无法切换账号"
+			event.Message = Localize("无法切换账号")
 		}
 		select {
 		case out <- event:

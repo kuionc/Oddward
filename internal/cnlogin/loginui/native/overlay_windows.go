@@ -16,6 +16,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui/state"
 	"github.com/nerv-base/Oddward/internal/overlaywin"
+	"github.com/nerv-base/Oddward/internal/uitext"
 )
 
 // controller manages the native window lifecycle, WinEvent tracking, broker
@@ -466,7 +467,7 @@ func (c *controller) requestBinding(kind string) {
 
 func (c *controller) createStandaloneWindow() error {
 	w := mygo.NewWindow(mygo.WindowOptions{
-		Title:             "Oddward 国服登录",
+		Title:             uitext.Localize("Oddward 国服登录"),
 		Width:             int(cardWidth),
 		Height:            int(cardHeight),
 		Frameless:         true,
@@ -492,7 +493,7 @@ func (c *controller) createOverlayWindow(targetHWND uintptr, bounds overlaywin.R
 	var w *mygo.Window
 	err := overlaywin.WithThreadDPI(targetHWND, func() error {
 		w = mygo.NewWindow(mygo.WindowOptions{
-			Title:             "Oddward 国服登录",
+			Title:             uitext.Localize("Oddward 国服登录"),
 			Width:             int(bounds.W),
 			Height:            int(bounds.H),
 			X:                 int(bounds.X),

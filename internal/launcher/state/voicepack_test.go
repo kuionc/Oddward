@@ -151,3 +151,27 @@ func TestVoicePackGuardsAndPresentation(t *testing.T) {
 		t.Fatalf("switch should be refused when settings unreadable, got %+v", fx)
 	}
 }
+
+func TestVoicePackDetailsVisibility(t *testing.T) {
+	m := Initial()
+	m.Managed.Root = sampleVoiceSnapshot().Root
+	toggle := Event{Kind: VoicePackToggleDetails}
+	if next, fx := Reduce(m, toggle); next != m || len(fx) != 0 {
+		t.Fatal("游戏管理以外不能展开语音包")
+	}
+	m.Overlay = GameSettings
+	open, fx := Reduce(m, toggle)
+	if !open.VoicePack.DetailsOpen || len(fx) != 0 {
+		t.Fatal("展开列表不应触发下载或刷新")
+	}
+	if next, fx := Reduce(open, toggle); next != m || len(fx) != 0 {
+		t.Fatal("收起列表应恢复原状态")
+	}
+	if next, fx := Reduce(open, Event{Kind: Dismiss}); next != m || len(fx) != 0 {
+		t.Fatal("返回上一级时应保留游戏设置")
+	}
+	open.VoicePack.Busy = true
+	if next, fx := Reduce(open, toggle); next != open || len(fx) != 0 {
+		t.Fatal("任务执行时不能隐藏语音包操作")
+	}
+}

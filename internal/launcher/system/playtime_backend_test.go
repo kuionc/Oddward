@@ -4,9 +4,13 @@ package system
 
 import (
 	"context"
+	"encoding/csv"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +19,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/database/dbtest"
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
+	"github.com/nerv-base/Oddward/internal/playtime"
 	"github.com/nerv-base/Oddward/internal/process"
 )
 
@@ -244,4 +249,191 @@ func TestPlayTimeBackendCloseFlushesActiveSessionBeforeDBClose(t *testing.T) {
 	}
 	close(fake.release)
 	_ = sess.Close()
+}
+
+func TestPlayTimeBackendSoftDeleteUndoKeepsAggregatesAndExportsConsistent(t *testing.T) {
+	ctx := context.Background()
+	db := dbtest.Open(t)
+	loc := time.FixedZone("CST", 8*3600)
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, loc)
+	now := t0
+	backend, err := newPlayTimeBackend(ctx, db, func() time.Time { return now }, loc, time.Hour)
+	if err != nil {
+		t.Fatalf("newPlayTimeBackend: %v", err)
+	}
+
+	start1 := t0.Add(-4 * time.Hour)
+	id1, err := backend.store.BeginSession(ctx, 8101, 910001, start1, "0.5.0")
+	if err != nil {
+		t.Fatalf("begin first session: %v", err)
+	}
+	if err := backend.store.FinishSession(ctx, id1, start1.Add(75*time.Minute), nil, playtime.StatusCompleted); err != nil {
+		t.Fatalf("finish first session: %v", err)
+	}
+	start2 := t0.Add(-2 * time.Hour)
+	id2, err := backend.store.BeginSession(ctx, 8102, 910002, start2, "0.5.0")
+	if err != nil {
+		t.Fatalf("begin second session: %v", err)
+	}
+	if err := backend.store.FinishSession(ctx, id2, start2.Add(30*time.Minute), nil, playtime.StatusCompleted); err != nil {
+		t.Fatalf("finish second session: %v", err)
+	}
+
+	if err := backend.SoftDelete(ctx, id2); err != nil {
+		t.Fatalf("soft delete: %v", err)
+	}
+	snap, err := backend.Load(ctx, launcher.PlayTimeQuery{Year: 2026, Month: 12})
+	if err != nil {
+		t.Fatalf("load after soft delete: %v", err)
+	}
+	if snap.Summary.LaunchCount != 1 || snap.Summary.TotalDuration != 75*time.Minute {
+		t.Fatalf("aggregate includes soft-deleted session: %+v", snap.Summary)
+	}
+	if len(snap.Sessions) != 1 || snap.Sessions[0].ID != id1 {
+		t.Fatalf("sessions include soft-deleted row: %+v", snap.Sessions)
+	}
+
+	outDir := t.TempDir()
+	jsonPath := filepath.Join(outDir, "playtime.json")
+	csvPath := filepath.Join(outDir, "playtime.csv")
+	if err := backend.Export(ctx, jsonPath, state.PlayTimeExportJSON); err != nil {
+		t.Fatalf("export JSON after soft delete: %v", err)
+	}
+	if err := backend.Export(ctx, csvPath, state.PlayTimeExportCSV); err != nil {
+		t.Fatalf("export CSV after soft delete: %v", err)
+	}
+	jsonIDs, jsonCount, jsonTotal := readPlayTimeJSONExport(t, jsonPath)
+	if jsonCount != 1 || jsonTotal != 75*60 || len(jsonIDs) != 1 || jsonIDs[0] != id1 {
+		t.Fatalf("JSON export includes soft-deleted session: count=%d total=%d ids=%v", jsonCount, jsonTotal, jsonIDs)
+	}
+	csvIDs := readPlayTimeCSVExport(t, csvPath)
+	if len(csvIDs) != 1 || csvIDs[0] != id1 {
+		t.Fatalf("CSV export includes soft-deleted session: ids=%v", csvIDs)
+	}
+
+	now = t0.Add(5 * time.Second)
+	if err := backend.UndoDelete(ctx, id2); err != nil {
+		t.Fatalf("undo within window: %v", err)
+	}
+	snap, err = backend.Load(ctx, launcher.PlayTimeQuery{Year: 2026, Month: 12})
+	if err != nil {
+		t.Fatalf("load after undo: %v", err)
+	}
+	if snap.Summary.LaunchCount != 2 || snap.Summary.TotalDuration != 105*time.Minute {
+		t.Fatalf("aggregate after undo = %+v, want 2 sessions and 105m", snap.Summary)
+	}
+	if err := backend.Export(ctx, jsonPath, state.PlayTimeExportJSON); err != nil {
+		t.Fatalf("export JSON after undo: %v", err)
+	}
+	jsonIDs, jsonCount, jsonTotal = readPlayTimeJSONExport(t, jsonPath)
+	if jsonCount != 2 || jsonTotal != 105*60 || len(jsonIDs) != 2 {
+		t.Fatalf("JSON export after undo: count=%d total=%d ids=%v", jsonCount, jsonTotal, jsonIDs)
+	}
+
+	if err := backend.SoftDelete(ctx, id2); err != nil {
+		t.Fatalf("soft delete again: %v", err)
+	}
+	now = t0.Add(15 * time.Second)
+	if err := backend.UndoDelete(ctx, id2); err == nil || !strings.Contains(err.Error(), "撤销") {
+		t.Fatalf("expired undo error = %v, want user-facing undo expiry message", err)
+	}
+	snap, err = backend.Load(ctx, launcher.PlayTimeQuery{Year: 2026, Month: 12})
+	if err != nil || snap.Summary.LaunchCount != 1 {
+		t.Fatalf("expired undo changed snapshot: summary=%+v err=%v", snap.Summary, err)
+	}
+}
+
+func TestPlayTimeBackendSoftDeleteUndoWindowSurvivesRestart(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	loc := time.FixedZone("CST", 8*3600)
+	t0 := time.Date(2026, 12, 16, 14, 0, 0, 0, loc)
+	now := t0
+	clock := func() time.Time { return now }
+
+	db := dbtest.OpenAt(t, dir)
+	backend, err := newPlayTimeBackend(ctx, db, clock, loc, time.Hour)
+	if err != nil {
+		t.Fatalf("new backend: %v", err)
+	}
+	id, err := backend.store.BeginSession(ctx, 8201, 920001, t0.Add(-30*time.Minute), "0.5.0")
+	if err != nil {
+		t.Fatalf("begin session: %v", err)
+	}
+	if err := backend.store.FinishSession(ctx, id, t0.Add(30*time.Minute), nil, playtime.StatusCompleted); err != nil {
+		t.Fatalf("finish session: %v", err)
+	}
+	if err := backend.SoftDelete(ctx, id); err != nil {
+		t.Fatalf("soft delete: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close database: %v", err)
+	}
+
+	now = t0.Add(5 * time.Second)
+	db = dbtest.OpenAt(t, dir)
+	backend, err = newPlayTimeBackend(ctx, db, clock, loc, time.Hour)
+	if err != nil {
+		t.Fatalf("reopen backend: %v", err)
+	}
+	snap, err := backend.Load(ctx, launcher.PlayTimeQuery{Year: 2026, Month: 12})
+	if err != nil || snap.Summary.LaunchCount != 0 {
+		t.Fatalf("soft delete not consistent after restart: summary=%+v err=%v", snap.Summary, err)
+	}
+	if snap.UndoID != id || !snap.UndoUntil.After(now) {
+		t.Fatal("重启后丢失撤销入口")
+	}
+	if err := backend.UndoDelete(ctx, id); err != nil {
+		t.Fatalf("undo after restart: %v", err)
+	}
+	snap, err = backend.Load(ctx, launcher.PlayTimeQuery{Year: 2026, Month: 12})
+	if err != nil || snap.Summary.LaunchCount != 1 {
+		t.Fatalf("undo after restart not visible: summary=%+v err=%v", snap.Summary, err)
+	}
+}
+
+func readPlayTimeJSONExport(t *testing.T, path string) ([]int64, int, int64) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read JSON export: %v", err)
+	}
+	var doc struct {
+		Summary struct {
+			TotalSeconds int64 `json:"total_seconds"`
+			LaunchCount  int   `json:"launch_count"`
+		} `json:"summary"`
+		Sessions []struct {
+			ID int64 `json:"id"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("decode JSON export: %v", err)
+	}
+	ids := make([]int64, 0, len(doc.Sessions))
+	for _, session := range doc.Sessions {
+		ids = append(ids, session.ID)
+	}
+	return ids, doc.Summary.LaunchCount, doc.Summary.TotalSeconds
+}
+
+func readPlayTimeCSVExport(t *testing.T, path string) []int64 {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read CSV export: %v", err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(data), "\ufeff"))).ReadAll()
+	if err != nil {
+		t.Fatalf("decode CSV export: %v", err)
+	}
+	ids := make([]int64, 0, max(len(rows)-1, 0))
+	for _, row := range rows[1:] {
+		var id int64
+		if _, err := fmt.Sscan(row[0], &id); err != nil {
+			t.Fatalf("parse CSV session id %q: %v", row[0], err)
+		}
+		ids = append(ids, id)
+	}
+	return ids
 }

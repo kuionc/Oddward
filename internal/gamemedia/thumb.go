@@ -85,6 +85,9 @@ func (c *ThumbCache) Load(id string, edge int) *image.RGBA {
 		return nil
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil || info.Size() > thumbFileMaxBytes {
+		return nil
+	}
 	var hdr [thumbHeaderSize]byte
 	if _, err := io.ReadFull(f, hdr[:]); err != nil {
 		return nil

@@ -33,6 +33,14 @@ pwsh -File scripts/build-launcher.ps1 -Output artifacts/local/Oddward.exe
 
 不传 `-Version` 的产物为开发构建，不检查更新。
 
+## 统计与反馈
+
+发行脚本 `scripts/build-release.ps1` 默认将公开接收地址 `https://oddward-api.nerv-base.com` 写入版本化启动器。自建发行包可通过 `-TelemetryURL` 指定其他 HTTPS 接收地址，或传入空字符串关闭接入。独立运行 `scripts/build-launcher.ps1` 时默认关闭接入，验证带问候弹窗和问题上报的构建需同时传入版本和地址。
+
+```powershell
+pwsh -File scripts/build-launcher.ps1 -Version 0.5.2-cloud.4 -TelemetryURL https://oddward-api.nerv-base.com
+```
+
 ## 应用图标
 
 原创品牌资源位于 `internal/branding`。PNG 用于原生窗口，单色 SVG/PNG 用于界面，ICO 包含 16–256 像素的九个尺寸，供 EXE、登录助手和安装器使用。

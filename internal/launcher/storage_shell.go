@@ -22,7 +22,7 @@ func (s *Shell) applyStorageEffect(f state.Effect) bool {
 
 func (s *Shell) beginStorageScan(token uint64) {
 	if s.StorageBackend == nil {
-		s.Dispatch(state.Event{Kind: state.StorageScanFailed, Token: token, Message: "当前环境不支持存储统计"})
+		s.Dispatch(state.Event{Kind: state.StorageScanFailed, Token: token, Message: Localize("当前环境不支持存储统计")})
 		return
 	}
 	backend, ctx, wake := s.StorageBackend, s.ctx, s.wake
@@ -41,7 +41,7 @@ func (s *Shell) beginStorageScan(token uint64) {
 
 func (s *Shell) beginStorageClear(token uint64, kind state.StorageCacheKind) {
 	if s.StorageBackend == nil {
-		s.Dispatch(state.Event{Kind: state.StorageClearFailed, Token: token, Message: "当前环境不支持缓存清理"})
+		s.Dispatch(state.Event{Kind: state.StorageClearFailed, Token: token, Message: Localize("当前环境不支持缓存清理")})
 		return
 	}
 	backend, ctx, wake := s.StorageBackend, s.ctx, s.wake

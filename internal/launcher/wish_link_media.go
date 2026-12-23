@@ -232,10 +232,10 @@ func (s *Shell) syncWishLink() {
 					e.Kind = state.WishLinkCompleted
 					s.wishLink.phone, s.wishLink.code = "", ""
 					s.wishLink.roles = nil
-					s.wishLink.status = "已关联塔吉多，点击更新记录获取最近约 6 个月的 S 记录"
+					s.wishLink.status = Localize("已关联塔吉多，点击更新记录获取最近约 6 个月的 S 记录")
 				case state.TajiduoUnlink:
 					e.Kind = state.WishLinkUnlinked
-					s.wishLink.status = "已解除关联，本地档案已保留"
+					s.wishLink.status = Localize("已解除关联，本地档案已保留")
 				case state.WishFetch:
 					e.Kind = state.WishFetchDone
 					e.WishRoleID = r.report.Archive.RoleID
@@ -245,7 +245,7 @@ func (s *Shell) syncWishLink() {
 						s.wish.roles = append(s.wish.roles, e.WishRoleID)
 						sort.Strings(s.wish.roles)
 					}
-					s.wishLink.status = fmt.Sprintf("更新完成 · 新增 %d 条", r.report.Report.Added)
+					s.wishLink.status = fmt.Sprintf(Localize("更新完成 · 新增 %d 条"), r.report.Report.Added)
 				}
 			}
 			s.Dispatch(e)
@@ -287,7 +287,7 @@ func (s *Shell) wishTajiduoProjection() wishTajiduo {
 	}
 	mismatch := l.RoleID != "" && s.wish.archive.RoleID != "" && l.RoleID != s.wish.archive.RoleID
 	if mismatch {
-		status = "当前档案不是塔吉多绑定的角色，请先选择绑定角色"
+		status = Localize("当前档案不是塔吉多绑定的角色，请先选择绑定角色")
 	}
 	return wishTajiduo{
 		Linkable: l.AccountID != "", Linked: l.Phase == state.WishLinked, NeedsRelink: l.Phase == state.WishNeedsRelink,

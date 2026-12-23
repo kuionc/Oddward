@@ -220,6 +220,14 @@ func TestVoicePackStampNotPersistedWhileRecoveryPending(t *testing.T) {
 	if err != nil || snap.RecoveryError == "" {
 		t.Fatalf("expected RecoveryError, snap=%+v err=%v", snap, err)
 	}
+	if b.stampHits.Load() != 0 || b.stampMisses.Load() != 0 {
+		t.Error("等待恢复时仍在扫描语音文件")
+	}
+	for _, item := range snap.Items {
+		if item.Status != state.VoiceStatusUnavailable {
+			t.Fatalf("等待恢复时语音包应不可用：%+v", item)
+		}
+	}
 	var count int
 	if err := f.db.QueryRow(ctx, `SELECT COUNT(*) FROM app_meta WHERE key = ?`, voiceStampMetaKey(installKey)).Scan(&count); err != nil {
 		t.Fatal(err)

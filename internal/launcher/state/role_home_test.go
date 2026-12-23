@@ -116,7 +116,7 @@ func TestCurtainScoreText(t *testing.T) {
 		{CheckInCharacter{CurtainEquipped: true}, "空幕 未评分"},
 		{CheckInCharacter{CurtainEquipped: true, CurtainScored: true, CurtainGrade: "D"}, "空幕 0.0 · D"},
 	} {
-		if got := tc.character.CurtainScoreText(); got != tc.want {
+		if got := tc.character.CurtainScoreText(func(v string) string { return v }); got != tc.want {
 			t.Fatalf("空幕摘要 %q，预期 %q", got, tc.want)
 		}
 	}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 	"github.com/nerv-base/Oddward/internal/news"
+	"github.com/nerv-base/Oddward/internal/uitext"
 )
 
 // Source reads the official public announcements. The launcher only draws
@@ -105,6 +106,12 @@ func decodeImageRGBA(data []byte) image.Image {
 // Shell owns UI-thread state. No element or build context escapes a frame.
 // The mock clock is advanced by the UI, not goroutines or wall-clock tests.
 type Shell struct {
+	PlayOpening bool
+	SetLanguage func(string)
+	StationServices
+	LibraryServices
+	library               libraryRuntime
+	station               stationTasks
 	Model                 state.Model
 	WishLinkBackend       WishLinkBackend
 	TajiduoSessionBackend TajiduoSessionBackend
@@ -174,6 +181,7 @@ type Shell struct {
 	// zero value keeps the default tone.
 	Accent      style.Color
 	accentCache struct {
+		classic   bool
 		valid     bool
 		accent    style.Color
 		follow    bool
@@ -189,14 +197,6 @@ type Shell struct {
 		scale    float32
 		tone     style.Color
 		toneText style.Color
-	}
-	backdropCache struct {
-		canvas *ui.Canvas
-		w, h   int
-		scale  float32
-		poster *ui.Bitmap
-		tint   style.Color
-		tone   style.Color
 	}
 	bannerMedia     bannerMedia
 	bannerRotation  bannerRotation
@@ -323,6 +323,7 @@ func NewShell(m state.Model) *Shell {
 	s.CityStaminaIcon = decodeBundledIcon(cityStaminaIconData)
 	s.NetworkForm = networkForm(m.Network)
 	s.initGallery()
+	s.library.out = make(chan state.Event, 8)
 	s.initPlayTime()
 	if state.Active(m.Flow) {
 		s.apply([]state.Effect{{Kind: state.Simulate, Flow: m.Flow, Token: m.Token}})
@@ -337,6 +338,20 @@ func (s *Shell) Dispatch(e state.Event) {
 	previous := s.Model
 	var fx []state.Effect
 	s.Model, fx = state.Reduce(s.Model, e)
+	s.trackStationMotion(&e, &previous)
+	if e.Kind == state.StorageCleared && previous.Storage.Phase == state.StorageClearing && s.Model.Storage.Phase == state.StorageReady && (previous.Storage.ClearingKind == state.StorageCacheLogs || previous.Storage.ClearingKind == state.StorageCacheAll) {
+		if s.CloudLog != nil {
+			s.CloudLog.Clear()
+		}
+		s.station.feedback.events = nil
+	}
+	s.recordCloudEvents(&previous)
+	if previous.Download.Phase != s.Model.Download.Phase || previous.Managed.Phase != s.Model.Managed.Phase {
+		s.station.feedback.remember(s.Model.Download.Phase, s.Model.Managed.Phase)
+	}
+	if effect, show := s.Model.CollectNotice(&previous, s.now); show {
+		fx = append(fx, effect)
+	}
 	if s.Model.Page == state.LauncherSettings && previous.Page != state.LauncherSettings {
 		s.NetworkForm = networkForm(s.Model.Network)
 	}
@@ -358,6 +373,20 @@ func (s *Shell) Dispatch(e state.Event) {
 		}
 		s.clockPaused = s.Model.DemoPaused
 	}
+	if e.Kind == state.StationReport || e.Kind == state.StationCancel {
+		if !previous.Station.Sending {
+			s.station.reportID = ""
+			s.station.feedback.reset()
+			if s.Model.Station.ReportCode != "" {
+				if s.CloudLog != nil {
+					s.station.feedback.log = s.CloudLog.Snapshot(uint8(s.Model.Download.Phase), uint8(s.Model.Managed.Phase))
+				}
+				s.station.feedback.snapshot(s.CloudSystem, s.CloudStack, s.Model.Download.Phase, s.Model.Managed.Phase)
+				s.station.reportID = newReportID()
+			}
+		}
+	}
+	s.stationWindow(previous)
 	s.apply(fx)
 	s.syncLoginWindow()
 	s.notifyModelChange(previous, s.Model)
@@ -369,6 +398,29 @@ func (s *Shell) apply(fx []state.Effect) {
 			continue
 		}
 		switch f.Kind {
+		case state.ShowScreenshotFolder:
+			if s.OpenFolder != nil {
+				s.OpenFolder(f.Path)
+			}
+		case state.PickLibraryTarget, state.RunLibraryTask, state.StopLibraryTask:
+			s.applyLibrary(f)
+		case state.ShowStationNotification:
+			if notify := s.Notify; notify != nil {
+				title := s.Model.Station.Notices[0].Title
+				go func() {
+					ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+					defer cancel()
+					_ = notify(ctx, title)
+				}()
+			}
+		case state.ApplyLanguage:
+			if s.SetLanguage != nil {
+				s.SetLanguage(s.Model.Station.Language)
+			}
+		case state.PersistStation:
+			s.persistStation()
+		case state.SubmitReport:
+			s.sendReport()
 		case state.FocusMediaConsole:
 			if s.mediaFocus.Valid() {
 				s.mediaFocus.Focus()
@@ -409,6 +461,8 @@ func (s *Shell) apply(fx []state.Effect) {
 func (s *Shell) Dispose() {
 	s.stopAllTimers()
 	s.cancel()
+	s.library.work.Wait()
+	s.station.writes.Wait()
 	if s.CloseTajiduo != nil {
 		s.CloseTajiduo()
 	}
@@ -471,7 +525,7 @@ func (s *Shell) beginDetail(token uint64) {
 	}
 	url := s.Model.DetailURL
 	if url == "" {
-		s.Dispatch(state.Event{Kind: state.DetailFailed, Token: token, Message: "公告地址缺失，无法读取正文"})
+		s.Dispatch(state.Event{Kind: state.DetailFailed, Token: token, Message: Localize("公告地址缺失，无法读取正文")})
 		return
 	}
 	src, ctx, wake := s.Source, s.ctx, s.wake
@@ -753,6 +807,8 @@ func (s *Shell) tick(c *ui.Context) {
 	if s.ctx.Err() != nil {
 		return
 	}
+	s.syncLibrary()
+	s.syncStation()
 	s.syncHomeAccounts()
 	if !s.accountsStarted && s.HomeAccounts != nil {
 		s.accountsStarted = true
@@ -875,6 +931,10 @@ func (s *Shell) View() {
 		}
 	})
 	ui.Shortcut(0, ui.KeyEscape, func() {
+		if s.Model.Page == state.GameData && s.Model.Station.Record.Open && s.Model.Overlay == state.NoOverlay {
+			s.Dispatch(state.Event{Kind: state.Dismiss})
+			return
+		}
 		if s.Model.Overlay != state.NoOverlay {
 			return
 		}
@@ -911,7 +971,7 @@ func (s *Shell) View() {
 		style.Height(style.Fill),
 		style.Overflow(style.Clip),
 		style.Background(bezel),
-		style.Font("Microsoft YaHei UI"),
+		style.Font(uitext.Font()),
 		style.TextColor(paper),
 	)
 	root.OnPointerMove(func(x, y float32) {
@@ -934,7 +994,7 @@ func (s *Shell) View() {
 			if !s.motion() {
 				return style.Attr{}
 			}
-			return pageExitAttr(sig.pageDir.Get())
+			return s.pageExitAttr(sig.pageDir.Get())
 		}))
 		pageStage.Children(func() {
 			ui.DynamicOn(sig.page.Get, func(page state.Page) {
@@ -957,12 +1017,7 @@ func (s *Shell) View() {
 							s.footer()
 						})
 					case state.GameData:
-						ui.Dynamic(func() {
-							_ = sig.gameData.Get()
-							_ = sig.tone.Get()
-							s.gameDataPage(s.gameDataProjection())
-							s.footer()
-						})
+						s.gameDataPageMount()
 					case state.Gallery:
 						s.galleryPageMount()
 					case state.LauncherSettings:
@@ -994,6 +1049,7 @@ func (s *Shell) View() {
 		})
 	})
 	s.overlayMount()
+	s.openingMount()
 	c.Post(func() {
 		s.pump()
 		if !s.shownDone {

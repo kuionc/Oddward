@@ -12,10 +12,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/weboverlay"
+	"github.com/nerv-base/Oddward/internal/uitext"
 )
 
 const (
-	chromeFont             = "Microsoft YaHei UI"
 	chromeTitleBarDIP      = float32(35)
 	chromeSideWidthDIP     = float32(112)
 	chromeBtnSize          = float32(28)
@@ -97,6 +97,7 @@ type chromeState struct {
 }
 
 type chromeFrameKey struct {
+	locale     string
 	hasCard    bool
 	showTopBar bool
 	backBtn    bool
@@ -192,6 +193,7 @@ func (s *chromeShell) View() {
 		ui.DynamicOn(func() chromeFrameKey {
 			st := s.stateSig.Get()
 			return chromeFrameKey{
+				locale:     c.Locale(),
 				hasCard:    st.CardW > 0 && st.CardH > 0,
 				showTopBar: st.Layout.ShowTopBar,
 				backBtn:    st.Layout.BackBtn,
@@ -211,7 +213,7 @@ func (s *chromeShell) View() {
 func (s *chromeShell) renderCard(c *ui.Context, fk chromeFrameKey) {
 	card := ui.Column().Key("web-card").
 		Role(ui.RoleDialog).
-		Label("网页活动窗口").
+		Label(uitext.Localize("网页活动窗口")).
 		Style(
 			style.Position(style.Absolute),
 			style.Radius(chromeCardRadius),
@@ -334,7 +336,7 @@ func (s *chromeShell) renderTitleBar(c *ui.Context, fk chromeFrameKey) {
 			style.Gap(4),
 		).Children(func() {
 			if fk.backBtn {
-				s.navButton("web-back", "后退", svgWebBack, func() bool {
+				s.navButton("web-back", uitext.Localize("后退"), svgWebBack, func() bool {
 					return !s.stateSig.Get().CanGoBack
 				}, false, func() {
 					if s.actions.OnBack != nil {
@@ -343,7 +345,7 @@ func (s *chromeShell) renderTitleBar(c *ui.Context, fk chromeFrameKey) {
 				})
 			}
 			if fk.forwardBtn {
-				s.navButton("web-forward", "前进", svgWebFwd, func() bool {
+				s.navButton("web-forward", uitext.Localize("前进"), svgWebFwd, func() bool {
 					return !s.stateSig.Get().CanGoForward
 				}, false, func() {
 					if s.actions.OnForward != nil {
@@ -352,7 +354,7 @@ func (s *chromeShell) renderTitleBar(c *ui.Context, fk chromeFrameKey) {
 				})
 			}
 			if fk.refreshBtn {
-				s.navButton("web-refresh", "刷新", svgWebRef, func() bool { return false }, false, func() {
+				s.navButton("web-refresh", uitext.Localize("刷新"), svgWebRef, func() bool { return false }, false, func() {
 					if s.actions.OnReload != nil {
 						s.actions.OnReload()
 					}
@@ -379,7 +381,7 @@ func (s *chromeShell) renderTitleBar(c *ui.Context, fk chromeFrameKey) {
 				}
 				return strings.TrimSpace(st.PageTitle)
 			}).Key("web-title").Style(
-				style.Font(chromeFont),
+				style.Font(uitext.Font()),
 				style.FontSize(14),
 				style.SingleLine(true),
 				style.Ellipsis("…"),
@@ -402,13 +404,13 @@ func (s *chromeShell) renderTitleBar(c *ui.Context, fk chromeFrameKey) {
 			style.Gap(4),
 		).Children(func() {
 			if fk.browserBtn {
-				s.navButton("web-browser", "在浏览器中打开", svgWebExt, func() bool { return false }, false, func() {
+				s.navButton("web-browser", uitext.Localize("在浏览器中打开"), svgWebExt, func() bool { return false }, false, func() {
 					if s.actions.OnBrowser != nil {
 						s.actions.OnBrowser()
 					}
 				})
 			}
-			s.navButton("web-close", "关闭", svgWebX, func() bool { return false }, true, func() {
+			s.navButton("web-close", uitext.Localize("关闭"), svgWebX, func() bool { return false }, true, func() {
 				if s.actions.OnClose != nil {
 					s.actions.OnClose()
 				}
@@ -478,8 +480,8 @@ func (s *chromeShell) renderLoadingPanel(spinStep int) {
 				style.TextColor(colChromeGold),
 			)
 		})
-		ui.Text("页面加载中…").Style(
-			style.Font(chromeFont),
+		ui.Text(uitext.Localize("页面加载中…")).Style(
+			style.Font(uitext.Font()),
 			style.FontSize(13),
 			style.TextColor(colChromeTitle),
 		)
@@ -505,13 +507,13 @@ func (s *chromeShell) renderErrorPanel(hc bool) {
 		style.Gap(16),
 	).Children(func() {
 		ui.Icon(svgWebErr).Style(style.Width(64), style.Height(64), style.TextColor(msgColor))
-		ui.Text("加载失败~").Style(
-			style.Font(chromeFont),
+		ui.Text(uitext.Localize("加载失败~")).Style(
+			style.Font(uitext.Font()),
 			style.FontSize(18),
 			style.TextColor(msgColor),
 		)
 		ui.ButtonBase().Key("web-retry").
-			Label("重试").
+			Label(uitext.Localize("重试")).
 			Style(
 				style.Margin(4, 0, 0, 0),
 				style.Width(124),
@@ -530,15 +532,15 @@ func (s *chromeShell) renderErrorPanel(hc bool) {
 				}
 			}).
 			Children(func() {
-				ui.Text("重试").Style(
-					style.Font(chromeFont),
+				ui.Text(uitext.Localize("重试")).Style(
+					style.Font(uitext.Font()),
 					style.FontSize(14),
 					style.FontWeight(500),
 					style.TextColor(retryText),
 				)
 			})
 		ui.ButtonBase().Key("web-err-close").
-			Label("关闭页面").
+			Label(uitext.Localize("关闭页面")).
 			Style(
 				style.Padding(4, 12, 4, 12),
 				style.Radius(6),
@@ -553,8 +555,8 @@ func (s *chromeShell) renderErrorPanel(hc bool) {
 			}).
 			Children(func() {
 				ui.Column().Style(style.Align(style.Center), style.Gap(2)).Children(func() {
-					ui.Text("关闭页面").Style(
-						style.Font(chromeFont),
+					ui.Text(uitext.Localize("关闭页面")).Style(
+						style.Font(uitext.Font()),
 						style.FontSize(18),
 						style.TextColor(colChromeGold),
 					)

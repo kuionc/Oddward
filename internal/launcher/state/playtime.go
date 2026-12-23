@@ -65,14 +65,22 @@ const (
 )
 
 const (
+	PlayTimeUndo EventKind = 560 + iota
+	PlayTimeRestored
+	PlayTimeExpire
+)
+
+const (
 	EffectPlayTimeLoad EffectKind = 520 + iota
 	EffectPlayTimeDelete
 	EffectPlayTimePickExport
 	EffectPlayTimeExport
+	EffectPlayTimeUndo
 )
 
 // PlayTimePayload carries scalar inputs for playtime events.
 type PlayTimePayload struct {
+	UndoUntil    time.Time
 	SessionID    int64
 	Tab          PlayTimeTab
 	ChartRange   PlayTimeChartRange
@@ -112,6 +120,8 @@ type PlayTimeState struct {
 	SelectedMonth   int // 1..12
 	SelectedDate    string
 	ConfirmDeleteID int64
+	UndoID          int64
+	UndoUntil       time.Time
 	ExportFormat    PlayTimeExportFormat
 	ActiveRunning   bool
 	ActiveStartedAt time.Time
@@ -129,7 +139,7 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 		m.PlayTime.NoticeIsError = false
 		return m, nil, true
 	}
-	if e.Kind < PlayTimeLoad || e.Kind > PlayTimeClearNotice {
+	if e.Kind < PlayTimeLoad || e.Kind > PlayTimeClearNotice && (e.Kind < PlayTimeUndo || e.Kind > PlayTimeExpire) {
 		return m, nil, false
 	}
 
@@ -166,6 +176,12 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 		if e.Token != p.LoadRequest {
 			break
 		}
+		if !p.Busy && e.PlayTime.SessionID > 0 && e.PlayTime.UndoUntil.After(e.Now) && e.PlayTime.UndoUntil.After(p.UndoUntil) {
+			p.UndoID, p.UndoUntil = e.PlayTime.SessionID, e.PlayTime.UndoUntil
+			if p.Notice == "" {
+				p.Notice = "已删除该条游玩记录"
+			}
+		}
 		p.Loaded = true
 		p.Loading = false
 		p.Error = ""
@@ -194,6 +210,9 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 		m.Overlay = OverlayPlayTime
 		p.ConfirmDeleteID = 0
 		p.Notice = ""
+		if p.UndoID > 0 && e.Now.Before(p.UndoUntil) {
+			p.Notice = "已删除该条游玩记录"
+		}
 		p.NoticeIsError = false
 		return m, []Effect{requestLoad()}, true
 	case PlayTimeSelectTab:
@@ -289,11 +308,33 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 				SessionID: id,
 			},
 		}}, true
-	case PlayTimeDeleted:
-		if e.Token != p.ActionRequest {
+	case PlayTimeExpire:
+		if p.UndoID != 0 && !e.Now.Before(p.UndoUntil) {
+			p.UndoID = 0
+		}
+	case PlayTimeUndo:
+		if m.Overlay != OverlayPlayTime || p.Busy || p.UndoID <= 0 || e.Now.IsZero() || !e.Now.Before(p.UndoUntil) {
+			break
+		}
+		p.ActionRequest++
+		p.Busy = true
+		return m, []Effect{{Kind: EffectPlayTimeUndo, Token: p.ActionRequest, PlayTime: PlayTimeEffectData{SessionID: p.UndoID}}}, true
+	case PlayTimeRestored:
+		if !p.Busy || e.Token != p.ActionRequest {
 			break
 		}
 		p.Busy = false
+		p.UndoID = 0
+		p.Notice = "已恢复游玩记录"
+		p.NoticeIsError = false
+		return m, []Effect{requestLoad()}, true
+	case PlayTimeDeleted:
+		if !p.Busy || e.Token != p.ActionRequest {
+			break
+		}
+		p.Busy = false
+		p.UndoID = e.PlayTime.SessionID
+		p.UndoUntil = e.Now.Add(10 * time.Second)
 		p.Notice = "已删除该条游玩记录"
 		p.NoticeIsError = false
 		return m, []Effect{requestLoad()}, true
@@ -365,25 +406,25 @@ func reducePlayTime(m Model, e Event) (Model, []Effect, bool) {
 }
 
 // FormatPlayTimePill renders a compact duration for the Home command-deck pill.
-func FormatPlayTimePill(d time.Duration) string {
+func FormatPlayTimePill(d time.Duration, translate func(string) string) string {
 	if d <= 0 {
-		return "0 分钟"
+		return translate("0 分钟")
 	}
 	if d < time.Minute {
-		return "< 1 分钟"
+		return translate("< 1 分钟")
 	}
 	if d < time.Hour {
-		return fmt.Sprintf("%d 分钟", int(d/time.Minute))
+		return fmt.Sprintf(translate("%d 分钟"), int(d/time.Minute))
 	}
 	hours := d.Hours()
 	if hours >= 100 {
-		return fmt.Sprintf("%d 小时", int(hours))
+		return fmt.Sprintf(translate("%d 小时"), int(hours))
 	}
 	tenths := int(hours*10 + 0.0001)
 	if tenths%10 == 0 {
-		return fmt.Sprintf("%d 小时", tenths/10)
+		return fmt.Sprintf(translate("%d 小时"), tenths/10)
 	}
-	return fmt.Sprintf("%.1f 小时", float64(tenths)/10)
+	return fmt.Sprintf(translate("%.1f 小时"), float64(tenths)/10)
 }
 
 // FormatPlayTimeLive renders live running elapsed duration.
@@ -400,23 +441,23 @@ func FormatPlayTimeLive(d time.Duration) string {
 	return fmt.Sprintf("%dh %02dm", h, m)
 }
 
-// FormatPlayTimeFull renders a human-readable Chinese duration for KPI cards and tooltips.
-func FormatPlayTimeFull(d time.Duration) string {
+// FormatPlayTimeFull 按当前语言格式化时长。
+func FormatPlayTimeFull(d time.Duration, translate func(string) string) string {
 	if d <= 0 {
-		return "0 分钟"
+		return translate("0 分钟")
 	}
 	mins := int(d / time.Minute)
 	if mins == 0 {
-		return "< 1 分钟"
+		return translate("< 1 分钟")
 	}
 	h, m := mins/60, mins%60
 	if h == 0 {
-		return fmt.Sprintf("%d 分钟", m)
+		return fmt.Sprintf(translate("%d 分钟"), m)
 	}
 	if m == 0 {
-		return fmt.Sprintf("%d 小时", h)
+		return fmt.Sprintf(translate("%d 小时"), h)
 	}
-	return fmt.Sprintf("%d 小时 %d 分钟", h, m)
+	return fmt.Sprintf(translate("%d 小时 %d 分钟"), h, m)
 }
 
 // FormatPlayTimeShort renders compact chart/calendar cell labels.

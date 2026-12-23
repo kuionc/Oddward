@@ -63,7 +63,7 @@ func (s *Store) ReconcileRunning(ctx context.Context) (int, error) {
 			return fmt.Errorf("playtime: read reconciled rows: %w", err)
 		}
 		count = int(n)
-		return nil
+		return purgeExpiredDeletionsTx(ctx, tx, s.now().UnixNano())
 	})
 	return count, err
 }
@@ -223,10 +223,15 @@ func (s *Store) ListSessions(ctx context.Context) ([]Session, error) {
 		return nil, errors.New("playtime: store is unavailable")
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT id, pid, creation_time, started_at, ended_at, last_seen_at,
-		       duration_ns, status, exit_code, game_version
-		FROM playtime_sessions
-		ORDER BY started_at DESC, id DESC
+		SELECT s.id, s.pid, s.creation_time, s.started_at, s.ended_at, s.last_seen_at,
+		       s.duration_ns, s.status, s.exit_code, s.game_version
+		FROM playtime_sessions AS s
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM playtime_session_deletions AS d
+			WHERE d.session_id = s.id
+		)
+		ORDER BY s.started_at DESC, s.id DESC
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("playtime: list sessions: %w", err)
@@ -296,6 +301,123 @@ func (s *Store) DeleteSession(ctx context.Context, id int64) error {
 	})
 }
 
+// SoftDeleteSession 在一个固定撤销窗口内隐藏一条已结束会话，并把截止时间持久化到数据库。
+func (s *Store) SoftDeleteSession(ctx context.Context, id int64) error {
+	if s == nil || s.db == nil {
+		return errors.New("playtime: store is unavailable")
+	}
+	if id <= 0 {
+		return ErrNotFound
+	}
+	deletedAt := s.now().UTC().UnixNano()
+	if deletedAt <= 0 {
+		return errors.New("playtime: invalid delete timestamp")
+	}
+	undoUntil := deletedAt + int64(UndoWindow)
+	return s.db.Tx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := purgeExpiredDeletionsTx(ctx, tx, deletedAt); err != nil {
+			return err
+		}
+		var status string
+		var softDeleted int
+		err := tx.QueryRowContext(ctx, `
+			SELECT s.status,
+			       CASE WHEN d.session_id IS NULL THEN 0 ELSE 1 END
+			FROM playtime_sessions AS s
+			LEFT JOIN playtime_session_deletions AS d ON d.session_id = s.id
+			WHERE s.id = ?
+		`, id).Scan(&status, &softDeleted)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("playtime: inspect session %d for soft delete: %w", id, err)
+		}
+		if softDeleted != 0 {
+			return ErrNotFound
+		}
+		if Status(status) == StatusRunning {
+			return ErrSessionRunning
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO playtime_session_deletions(session_id, deleted_at, undo_until)
+			VALUES(?, ?, ?)
+		`, id, deletedAt, undoUntil); err != nil {
+			return fmt.Errorf("playtime: soft delete session %d: %w", id, err)
+		}
+		return nil
+	})
+}
+
+// UndoDeleteSession 在撤销窗口内恢复一条软删除会话；超时后清理该记录并返回 ErrUndoExpired。
+func (s *Store) UndoDeleteSession(ctx context.Context, id int64) error {
+	if s == nil || s.db == nil {
+		return errors.New("playtime: store is unavailable")
+	}
+	if id <= 0 {
+		return ErrNotFound
+	}
+	nowNS := s.now().UTC().UnixNano()
+	expired := false
+	err := s.db.Tx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var undoUntil int64
+		err := tx.QueryRowContext(ctx, `
+			SELECT undo_until
+			FROM playtime_session_deletions
+			WHERE session_id = ?
+		`, id).Scan(&undoUntil)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("playtime: inspect undo deadline for session %d: %w", id, err)
+		}
+		if nowNS >= undoUntil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM playtime_sessions WHERE id = ?`, id); err != nil {
+				return fmt.Errorf("playtime: purge expired deleted session %d: %w", id, err)
+			}
+			expired = true
+			return nil
+		}
+		res, err := tx.ExecContext(ctx, `
+			DELETE FROM playtime_session_deletions
+			WHERE session_id = ?
+		`, id)
+		if err != nil {
+			return fmt.Errorf("playtime: undo delete session %d: %w", id, err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("playtime: read undo result for session %d: %w", id, err)
+		}
+		if n != 1 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if expired {
+		return ErrUndoExpired
+	}
+	return nil
+}
+
+func purgeExpiredDeletionsTx(ctx context.Context, tx *sql.Tx, nowNS int64) error {
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM playtime_sessions
+		WHERE id IN (
+			SELECT session_id
+			FROM playtime_session_deletions
+			WHERE undo_until <= ?
+		)
+	`, nowNS); err != nil {
+		return fmt.Errorf("playtime: purge expired soft deletions: %w", err)
+	}
+	return nil
+}
+
 func clampUTF8(s string, maxBytes int) string {
 	if len(s) <= maxBytes {
 		return s
@@ -315,4 +437,17 @@ func clampUTF8(s string, maxBytes int) string {
 		return ""
 	}
 	return s[:n]
+}
+
+// PendingUndo 让重启后仍在撤销期内的最近一条删除可恢复。
+func (s *Store) PendingUndo(ctx context.Context) (int64, time.Time, error) {
+	var id, until int64
+	err := s.db.QueryRow(ctx, "SELECT session_id, undo_until FROM playtime_session_deletions WHERE undo_until > ? ORDER BY deleted_at DESC,session_id DESC LIMIT 1", s.now().UnixNano()).Scan(&id, &until)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, time.Time{}, nil
+	}
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	return id, time.Unix(0, until), nil
 }

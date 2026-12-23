@@ -396,3 +396,15 @@ func toDomainAsset(a launcher.GalleryAsset) gallery.Asset {
 		Invalid:     a.Invalid,
 	}
 }
+
+// ScreenshotFolder 复用相册的目录检查，打开包含各角色截图的父目录。
+func ScreenshotFolder(ctx context.Context, root string) (string, error) {
+	paths := gallery.GameSelfieWatchRoots(ctx, root, "")
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if len(paths) == 0 {
+		return "", errors.New("尚未找到截图目录，请先在游戏内拍照。")
+	}
+	return paths[0], nil
+}

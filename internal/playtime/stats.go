@@ -108,6 +108,19 @@ func Aggregate(sessions []Session, now time.Time, loc *time.Location) Snapshot {
 
 		summary.LaunchCount++
 		summary.TotalDuration += dur
+		// 按实际经过的时间推进，夏令时回拨时同一小时的两段会合并。
+		if !sess.StartedAt.IsZero() {
+			for cur, left := sess.StartedAt.In(loc), dur; left > 0; {
+				span := time.Hour - time.Duration(cur.Minute())*time.Minute - time.Duration(cur.Second())*time.Second - time.Duration(cur.Nanosecond())
+				if _, until := cur.ZoneBounds(); until.After(cur) {
+					span = min(span, until.Sub(cur))
+				}
+				span = min(span, left)
+				summary.Hourly[cur.Hour()] += span
+				cur = cur.Add(span)
+				left -= span
+			}
+		}
 		if dur > summary.LongestSession {
 			summary.LongestSession = dur
 		}

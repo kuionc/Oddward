@@ -12,27 +12,33 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
-// "Liquid Spatial": the version's key art and video fill the window edge-to-edge
-// without a solid black bezel. Controls float as translucent Liquid Glass islands
-// whose edges refract the living artwork underneath, while one art-derived tone
-// lights the primary launch action and quiet micro-accents.
+// 电台主题与公用控件的基础色。
 var (
-	ink       = style.Hex("#0B0C10")
-	pureWhite = style.Hex("#FFFFFF")
-	paper     = style.Hex("#F5F7FA")
-	muted     = style.Hex("#9EA6B6")
-	warning   = style.Hex("#FFC857")
+	stationDisabled = style.Hex("#161D29")
+	stationSwitch   = style.Hex("#354153")
+	stationDusk     = style.Hex("#8597D1")
+	stationApricot  = style.Hex("#FFB381")
+	stationRail     = style.Hex("#0D121B")
+	albumBlue       = style.Hex("#515F84")
+	albumGlow       = style.Hex("#9DA9D5")
+	albumBase       = style.Hex("#1B2431")
+	radioAccent     = style.Hex("#78E8C5")
+	ink             = style.Hex("#0B0C10")
+	pureWhite       = style.Hex("#FFFFFF")
+	paper           = style.Hex("#F0EFE5")
+	muted           = style.Hex("#9EA6B6")
+	warning         = style.Hex("#FFC857")
 	// The farther candidate stays distinguishable from any artwork tone;
 	// their RGB separation also bounds the worst-case midpoint distance.
 	wishWarningWarm = style.Hex("#FF9966")
 	wishWarningCool = style.Hex("#66DDFF")
 	// Pity bar stops: emerald while early, crimson past the pool's threshold.
-	wishPityGreen           = style.Hex("#1CE38A")
-	wishPityRed             = style.Hex("#E04B3E")
-	wishUpAccent            = style.Hex("#FF9B4A")
-	hairline                = style.RGBA(255, 255, 255, .12)
-	bezel                   = style.Hex("#0B0D13")
-	homeTransferTint        = style.RGBA(12, 14, 22, .56)
+	wishPityGreen = style.Hex("#1CE38A")
+	wishPityRed   = style.Hex("#E04B3E")
+	wishUpAccent  = style.Hex("#FF9B4A")
+	hairline      = style.RGBA(255, 255, 255, .12)
+	bezel         = style.Hex("#0F141E")
+
 	homeTransferCancelFill  = style.RGBA(255, 255, 255, .08)
 	homeTransferCancelHover = style.RGBA(255, 107, 107, .22)
 	homeTransferCancelPress = style.RGBA(255, 107, 107, .32)
@@ -43,6 +49,53 @@ var (
 )
 
 const (
+	cardHoverScale         float32 = 1.04
+	railPageTravel         float32 = 20
+	railPageRetreat        float32 = 8
+	dialogLift             float32 = 14
+	dialogSettle           float32 = 8
+	dialogScale            float32 = .974
+	dialogExitScale        float32 = .985
+	submenuTravel          float32 = 18
+	actionPressScale       float32 = .976
+	iconPressScale         float32 = .90
+	iconHoverScale         float32 = 1.06
+	knobPressScale         float32 = .81
+	sleeveTravel           float32 = 14
+	sleeveTurn             float32 = 23
+	launchPressScale       float32 = .98
+	coverArtOpacity        float32 = .73
+	coverArrivalDistance   float32 = 22
+	tuningAngle                    = .21
+	stationButtonRadius    float32 = 11
+	stationPoolTabHeight   float32 = 44
+	stationPoolTabWidth    float32 = 149
+	stationPoolTabGap      float32 = 9
+	stationCompactPath     float32 = 384
+	stationCoverHeight     float32 = 168
+	stationGameWidth       float32 = 944
+	stationGameHeight      float32 = 604
+	stationModalWidth      float32 = 510
+	stationCoverDisc       float32 = 336
+	stationCompactDisc     float32 = 228
+	stationCompactWidth    float32 = 1190
+	stationSettingGap      float32 = 24
+	stationHeatmapHeight   float32 = 122
+	stationActionWidth     float32 = 150
+	albumDiscSize          float32 = 302
+	stationInset           float32 = 42
+	stationLeft            float32 = railWidth + stationInset
+	stationTitleSize       float32 = 31
+	stationHeaderRule      float32 = 104
+	stationDialSize        float32 = 54
+	stationHeroHeight      float32 = 252
+	stationThumbHeight     float32 = 218
+	stationTabHeight       float32 = 51
+	stationLaunchWidth     float32 = 292
+	stationDockBottom      float32 = 56
+	stationHeadingTop      float32 = 31
+	stationHeadingHeight   float32 = 58
+	stationLaunchHeight    float32 = 76
 	editionButtonWidth     float32 = 124
 	editionButtonRadius    float32 = 12
 	installDialogWidth     float32 = 524
@@ -89,13 +142,30 @@ const (
 	bezelWidth                 float32 = 0
 	canvasRadius               float32 = 0
 	cardRadius                 float32 = 18
-	contentLeft                float32 = 32
+	skyBarTop                  float32 = 14
+	railWidth                  float32 = 76
+	railTileHeight             float32 = 64
+	brandMarkSize              float32 = 32
+	contentLeft                float32 = railWidth + 32
 	homeLeft                           = contentLeft
 	newsWidth                  float32 = 480
 	newsHeight                 float32 = 128
 	coverWidth                 float32 = 200
 	coverHeight                        = newsHeight
 	homeBottom                 float32 = 72
+	openingRadius              float32 = 158
+	openingLabelRadius         float32 = 82
+	openingMarkSize            float32 = 122
+	openingTickCount                   = 96
+	openingBarCount                    = 49
+	noticeWidth                float32 = 410
+	noticeTop                  float32 = 60
+	noticeInset                float32 = 22
+	noticePadding              float32 = 18
+	noticeIconSize             float32 = 40
+	noticeHeaderHeight         float32 = 80
+	noticeRowHeight            float32 = 114
+	noticeDiscSize             float32 = 160
 	sheetInset                 float32 = 16
 	sheetEnterDistance         float32 = 24
 	sheetExitDistance          float32 = 16
@@ -144,9 +214,8 @@ const (
 	voicePackBadgeFontSize     float32 = 11
 	voicePackFootSize          float32 = 11
 	voicePackProgressHeight    float32 = 4
-	launcherSettingsTop        float32 = 74
+	launcherSettingsTop        float32 = 120
 	launcherSettingsInset      float32 = 32
-	launcherSettingsTitleSize  float32 = 26
 	launcherSettingsNavWidth   float32 = 216
 	launcherSettingsTabHeight  float32 = 40
 	launcherSettingsGap        float32 = 18
@@ -193,6 +262,7 @@ const (
 	wishPoolSectionHeight      float32 = 24
 	wishMonospace                      = "Consolas"
 	wishIconCacheSize                  = 128
+	portraitDecodeEdge                 = 256
 	wishIconDecodeEdge                 = 96
 	wishTextFootnote           float32 = 11
 	wishTextIndex              float32 = 11
@@ -323,10 +393,13 @@ func launcherTheme() *ui.Theme {
 }
 
 func (s *Shell) ensureAccentCache() {
-	if s.accentCache.valid && s.accentCache.accent == s.Accent && s.accentCache.follow == s.Model.AccentFollow {
+	if s.accentCache.valid && s.accentCache.accent == s.Accent && s.accentCache.follow == s.Model.AccentFollow && s.accentCache.classic == s.Model.Station.Classic {
 		return
 	}
-	tone := defaultAccent
+	tone := radioAccent
+	if s.Model.AccentFollow || s.Model.Station.Classic {
+		tone = defaultAccent
+	}
 	if s.Accent.A != 0 && s.Model.AccentFollow {
 		tone = s.Accent
 	}
@@ -342,6 +415,7 @@ func (s *Shell) ensureAccentCache() {
 	s.accentCache.valid = true
 	s.accentCache.accent = s.Accent
 	s.accentCache.follow = s.Model.AccentFollow
+	s.accentCache.classic = s.Model.Station.Classic
 	s.accentCache.tone = tone
 	s.accentCache.onTone = accentForeground(tone)
 	s.accentCache.toneText = toneText
@@ -349,8 +423,7 @@ func (s *Shell) ensureAccentCache() {
 	s.accentCache.warning = warning
 }
 
-// tone is the launch colour: the key art's own vivid hue when one was derived,
-// the default signal gold otherwise.
+// 强调色来自电台主题、经典黄色或版本主视觉。
 func (s *Shell) tone() style.Color {
 	s.ensureAccentCache()
 	return s.accentCache.tone
@@ -362,14 +435,13 @@ func (s *Shell) onTone() style.Color {
 	return s.accentCache.onTone
 }
 
-// toneText returns a high-legibility foreground accent for text, links and fine
-// indicators painted over dark glass surfaces.
+// 用于深色背景上的强调文字、链接和指示器。
 func (s *Shell) toneText() style.Color {
 	s.ensureAccentCache()
 	return s.accentCache.toneText
 }
 
-// toneCompanion returns the cached prismatic hue-shifted companion of s.tone().
+// 复用当前强调色的辅助色。
 func (s *Shell) toneCompanion() style.Color {
 	s.ensureAccentCache()
 	return s.accentCache.companion
@@ -389,8 +461,20 @@ func canvas(key string) ui.Element {
 
 func (s *Shell) stageMount() {
 	sig := s.ensureSignals()
-	canvas("stage").PassThrough(true).Children(func() {
-		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), ui.GradientFill(ui.LinearGradient{From: style.Hex("#1B202C"), To: style.Hex("#0B0D13"), Angle: 145}))
+	// 首次进入电台主页时，封面和侧栏已完全覆盖舞台。保留视频挂载，
+	// 从第一次离开主页起正常绘制底层，使后续进退场仍可透出背景。
+	initialHome := true
+	canvas("stage").PassThrough(true).Style(style.Opacity(func() float32 {
+		_ = sig.stage.Get()
+		if sig.page.Get() != state.Home {
+			initialHome = false
+		}
+		if initialHome && s.radioHome() {
+			return 0
+		}
+		return 1
+	})).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), ui.GradientFill(ui.LinearGradient{From: style.Hex("#1B202C"), To: style.Hex("#0F141E"), Angle: 145}))
 		ui.Dynamic(func() {
 			_ = sig.stage.Get()
 			if s.Poster != nil {
@@ -423,7 +507,7 @@ func (s *Shell) stageMount() {
 			if player == nil {
 				return
 			}
-			ui.Video(player).Fit(ui.Cover).Label("背景视频").Style(
+			ui.Video(player).Fit(ui.Cover).Label(Localize("背景视频")).Style(
 				style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 				style.Opacity(func() float32 {
 					_ = sig.stage.Get()
@@ -448,10 +532,15 @@ func (s *Shell) stageMount() {
 			if next == nil {
 				return
 			}
-			ui.Video(next).Fit(ui.Cover).Label("背景视频（预载）").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Opacity(0))
+			ui.Video(next).Fit(ui.Cover).Label(Localize("背景视频（预载）")).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Opacity(0))
 		})
-		// Whisper atmospheric vignette only — preserves any version's colours
-		// while giving floating glass and logo/slogan effortless legibility.
+		ui.Dynamic(func() {
+			_ = sig.stage.Get()
+			if b := s.Model.Station.Brightness; b >= 20 && b < 100 {
+				canvas("brightness").Style(style.Background(ink.Alpha(1 - float32(b)/100))).PassThrough(true)
+			}
+		})
+		// 压暗边缘以保证控件和标识的可读性。
 		ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(460), ui.GradientFill(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
 			{Color: style.RGBA(6, 8, 13, .28), At: 0}, {Color: style.RGBA(6, 8, 13, .08), At: .62}, {Color: style.Transparent, At: 1},
 		}}))
@@ -468,13 +557,19 @@ func (s *Shell) homePageMount() {
 	ui.Dynamic(func() {
 		_ = sig.homeHero.Get()
 		_ = c.Size().Get()
-		s.hero()
+		if s.radioHome() {
+			s.stationCover()
+		} else {
+			s.hero()
+		}
 	})
 	ui.Dynamic(func() {
 		_ = sig.homeHero.Get()
 		_ = sig.newsCollapsed.Get()
 		_ = c.Size().Get()
-		s.newsCard()
+		if !s.Model.Station.HideNews {
+			s.newsCard()
+		}
 	})
 	ui.DynamicOn(func() bool {
 		_ = sig.homeDock.Get()
@@ -494,7 +589,7 @@ func (s *Shell) homePageMount() {
 }
 
 // ButtonBase retains native focus, keyboard activation and accessible names.
-func iconButton(key, label, icon string, size float32, fn func()) ui.Element {
+func (s *Shell) iconButton(key, label, icon string, size float32, fn func()) ui.Element {
 	hoverAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .12)), style.TextColor(paper))
 	pressAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .20)), style.TextColor(paper))
 	b := ui.ButtonBase().Key(key).Label(label).Tooltip(label).Style(
@@ -503,7 +598,9 @@ func iconButton(key, label, icon string, size float32, fn func()) ui.Element {
 		style.Background(style.Transparent), style.TextColor(muted),
 		style.Hover(hoverAttr), style.FocusVisible(hoverAttr), style.Pressed(pressAttr),
 	)
-	b.Children(func() { glyph(icon, 15) }).OnClick(fn)
+	b.Style(s.colorTransition())
+	s.buttonGlyph(b, icon, 15)
+	b.OnClick(fn)
 	return b
 }
 
@@ -516,19 +613,25 @@ func (s *Shell) topbarMount() {
 			_ = sig.chrome.Get()
 			_ = sig.tone.Get()
 			s.updatePill()
+			ui.Box().Style(style.Width(36), style.Height(36), style.Radius(18), style.Background(bezel.Alpha(.82))).Children(func() {
+				s.iconButton("notices", Localize("通知中心"), "\uEA8F", 36, func() {
+					s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.NotificationCenter})
+				})
+				if s.Model.Station.Unread() {
+					ui.Box().Style(style.Position(style.Absolute), style.Right(3), style.Top(3), style.Width(7), style.Height(7), style.Radius(4), style.Background(s.tone())).PassThrough(true)
+				}
+			})
 		})
-		// Launcher settings + window controls unified inside one top-right Prismatic Liquid Glass capsule.
-		ui.Row().Key("window-controls-pill").Style(style.Height(captionPillHeight), style.Padding(4, 5), style.Gap(3), style.Align(style.Center), style.Radius(captionPillHeight/2), style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 26, Spread: -2, Color: style.RGBA(0, 0, 0, .30)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .26), Accent: s.toneText(), OpaqueFill: style.Hex("#161922")}).
+		// 窗口控制区。
+		ui.Row().Key("window-controls-pill").Style(style.Height(captionPillHeight), style.Padding(4, 5), style.Gap(3), style.Align(style.Center), style.Radius(stationButtonRadius), style.Background(albumBase)).
 			Children(func() {
-				s.settingsSkyButtonMount()
-				ui.Box().Style(style.Width(1), style.Height(16), style.Background(style.RGBA(255, 255, 255, .14)), style.Margin(0, 2)).PassThrough(true)
 				for _, item := range []struct {
 					key, label, icon string
 					fn               func()
 				}{
-					{"minimize", "最小化", "\uE921", s.Minimize},
-					{"maximize", "最大化或还原", "\uE922", s.Maximize},
-					{"close", "关闭窗口", "\uE8BB", func() { s.Dispatch(state.Event{Kind: state.RequestQuit}) }},
+					{"minimize", Localize("最小化"), "\uE921", s.Minimize},
+					{"maximize", Localize("最大化或还原"), "\uE922", s.Maximize},
+					{"close", Localize("关闭窗口"), "\uE8BB", func() { s.Dispatch(state.Event{Kind: state.RequestQuit}) }},
 				} {
 					item := item
 					if item.key == "maximize" && s.FixedWindow {
@@ -547,7 +650,7 @@ func (s *Shell) topbarMount() {
 							style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .14))),
 							style.Pressed(style.Opacity(.80)),
 						)
-					b.Children(func() { glyph(item.icon, 12) }).OnClick(func() {
+					b.Style(s.colorTransition()).Children(func() { glyph(item.icon, 12) }).OnClick(func() {
 						if item.fn != nil {
 							item.fn()
 						}
@@ -574,13 +677,13 @@ func (s *Shell) hero() {
 	c := ui.Current()
 	height := c.Size().Get().Height
 	if s.Logo != nil {
-		containedArtwork("official-logo", "异环官方标志", s.Logo, ui.Rect{X: homeLeft, Y: 74, W: 120, H: 78})
+		containedArtwork("official-logo", Localize("异环官方标志"), s.Logo, ui.Rect{X: homeLeft, Y: 74, W: 120, H: 78})
 	} else {
-		ui.Text("异环").Style(style.Position(style.Absolute), style.Left(homeLeft), style.Top(80), style.FontSize(22), style.FontWeight(700), style.TextColor(paper), ui.TextShadow(0, 2, 12, style.RGBA(0, 0, 0, .48))).PassThrough(true)
+		ui.Text(Localize("异环")).Style(style.Position(style.Absolute), style.Left(homeLeft), style.Top(80), style.FontSize(22), style.FontWeight(700), style.TextColor(paper), ui.TextShadow(0, 2, 12, style.RGBA(0, 0, 0, .48))).PassThrough(true)
 	}
 	if s.Slogan != nil {
 		available := min(sloganHeight, dockTop(height)-32-sloganTop)
-		containedArtwork("campaign", "异环官网活动标语", s.Slogan, ui.Rect{X: homeLeft, Y: sloganTop, W: sloganWidth, H: available})
+		containedArtwork("campaign", Localize("异环官网活动标语"), s.Slogan, ui.Rect{X: homeLeft, Y: sloganTop, W: sloganWidth, H: available})
 	}
 }
 
@@ -601,7 +704,10 @@ func (s *Shell) homeDemoActionArea(p state.Presentation) {
 // locateActionBounds is the first-run link's box: bottom-right, just under
 // the download capsule, and touching the strip the media lane reveals over.
 // evaluateMediaBar reads the same box so the lane never opens under the link.
-func locateActionBounds(width, height float32) ui.Rect {
+func (s *Shell) locateActionBounds(width, height float32) ui.Rect {
+	if s.radioHome() {
+		return ui.Rect{X: width - dockRight - stationLaunchHeight - homeDockCompanionGap - stationLaunchWidth, Y: height - stationDockBottom + locateActionGap, W: stationLaunchWidth, H: downloadStatusHeight}
+	}
 	return ui.Rect{
 		X: width - dockRight - homeDockHeight - homeDockCompanionGap - homeDockPrimaryWidth,
 		Y: height - homeBottom + locateActionGap,
@@ -613,12 +719,12 @@ func locateActionBounds(width, height float32) ui.Rect {
 func (s *Shell) locateExistingAction() {
 	c := ui.Current()
 	sz := c.Size().Get()
-	r := locateActionBounds(sz.Width, sz.Height)
+	r := s.locateActionBounds(sz.Width, sz.Height)
 	toneText := s.toneText()
 	ui.Row().Key("locate-existing-row").Style(style.Position(style.Absolute), style.Left(r.X), style.Top(r.Y), style.Width(r.W), style.Height(r.H), style.Justify(style.End), style.Align(style.Center)).Children(func() {
-		ui.Text("已下载游戏？点击").Style(style.FontSize(locateActionTextSize), style.TextColor(paper), ui.TextShadow(0, 1, 6, style.RGBA(0, 0, 0, .65)), style.SingleLine(true)).PassThrough(true)
-		const label = "定位游戏"
-		b := ui.ButtonBase().Key("locate-existing").Label(label).Style(style.Height(downloadStatusHeight), style.Justify(style.Center), style.Align(style.Center))
+		ui.Text(Localize("已下载游戏？点击")).Style(style.FontSize(locateActionTextSize), style.TextColor(paper), ui.TextShadow(0, 1, 6, style.RGBA(0, 0, 0, .65)), style.SingleLine(true)).PassThrough(true)
+		label := Localize("定位游戏")
+		b := ui.ButtonBase().Style(s.buttonMotion()).Key("locate-existing").Label(label).Style(style.Height(downloadStatusHeight), style.Justify(style.Center), style.Align(style.Center))
 		b.Draw(func(p *ui.Painter, rect ui.Rect) {
 			if p.Hovered() {
 				y := rect.Y + rect.H/2 + locateActionTextSize/2 + 2
@@ -638,12 +744,13 @@ func (s *Shell) locateExistingAction() {
 func (s *Shell) dispatchWidth() float32 {
 	c := ui.Current()
 	width := c.Size().Get().Width
+	if s.radioHome() {
+		return min(680, width-homeLeft-dockRight-stationLaunchWidth-stationLaunchHeight-50)
+	}
 	return max(min(newsWidth, width-homeLeft-dockRight-dockWidth-44), 360)
 }
 
-// newsCard floats as a sleek, collapsible Prismatic Liquid Glass broadcast card
-// in the lower-left corner, giving maximum room to the full-bleed artwork while
-// keeping one-click access to banner stories and announcements.
+// 左下角的公告卡可折叠。
 func (s *Shell) newsCard() {
 	c := ui.Current()
 	sig := s.ensureSignals()
@@ -654,11 +761,11 @@ func (s *Shell) newsCard() {
 	toneText := s.toneText()
 	if s.newsCollapsed {
 		headline, _ := s.newsHeadline()
-		pill := ui.Row().Key("news-module").Label("官方公告").Style(style.Position(style.Absolute), style.Left(homeLeft), style.Bottom(homeBottom), style.Height(48), style.Width(256), style.Padding(0, 8, 0, 12), style.Gap(10), style.Align(style.Center), style.Radius(24), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -2, Color: style.RGBA(0, 0, 0, .34)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .32), Clarity: .36, Accent: toneText, OpaqueFill: style.Hex("#161922")})
+		pill := ui.Row().Key("news-module").Label(Localize("官方公告")).Style(style.Position(style.Absolute), style.Left(homeLeft), style.Bottom(homeBottom), style.Height(48), style.Width(256), style.Padding(0, 8, 0, 12), style.Gap(10), style.Align(style.Center), style.Radius(24), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -2, Color: style.RGBA(0, 0, 0, .34)})).Style(style.Background(albumBase))
 
 		pill.Children(func() {
 			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(toneText), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 8, Spread: 0, Color: toneText.Alpha(.80)})).PassThrough(true)
-			openBtn := ui.ButtonBase().Key("official-news").Label("查看官方公告").Tooltip(headline).
+			openBtn := ui.ButtonBase().Key("official-news").Label(Localize("查看官方公告")).Tooltip(headline).
 				Style(style.Grow(1), style.MinWidth(0), style.Height(36), style.Align(style.Center), style.TextColor(paper))
 			openBtn.Children(func() {
 				ui.Text(headline).Style(style.FontSize(12.5), style.FontWeight(600), style.SingleLine(true), style.Grow(1), style.Shrink(1))
@@ -670,7 +777,7 @@ func (s *Shell) newsCard() {
 				s.newsCollapsed = false
 				sig.newsCollapsed.Set(false)
 			})
-			iconButton("news-expand", "展开公告", "\uE70E", 30, func() {
+			s.iconButton("news-expand", Localize("展开公告"), "\uE70E", 30, func() {
 				s.newsCollapsed = false
 				sig.newsCollapsed.Set(false)
 			}).Style(style.TextColor(paper))
@@ -678,7 +785,13 @@ func (s *Shell) newsCard() {
 		return
 	}
 	width := s.dispatchWidth()
-	module := ui.Box().Key("news-module").Label("官方公告").Style(style.Position(style.Absolute), style.Left(homeLeft), style.Bottom(homeBottom), style.Width(width), style.Height(newsHeight), style.Radius(22), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 40, Spread: -2, Color: style.RGBA(0, 0, 0, .36)})).Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .30), Clarity: .40, Accent: toneText, OpaqueFill: style.Hex("#161922")}).
+	module := ui.Box().Key("news-module").Label(Localize("官方公告"))
+	if s.radioHome() {
+		module.Style(style.Position(style.Absolute), style.Left(homeLeft+10), style.Bottom(stationDockBottom), style.Width(width-10), style.Height(newsHeight))
+	} else {
+		module.Style(style.Position(style.Absolute), style.Left(homeLeft), style.Bottom(homeBottom), style.Width(width), style.Height(newsHeight), style.Radius(22), style.Overflow(style.Clip), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 40, Spread: -2, Color: style.RGBA(0, 0, 0, .36)})).Style(style.Background(albumBase))
+	}
+	module.
 		Ref(&s.bannerRotation.module).
 		OnHover(func(in bool) {
 			sig.bannerHovered = in
@@ -690,10 +803,34 @@ func (s *Shell) newsCard() {
 	headline, meta := s.newsHeadline()
 	module.Children(func() {
 		coverHovered := ui.NewSignal(false)
-		cover := ui.ButtonBase().Key("official-news").Label("查看官方公告").Tooltip(s.newsTooltip()).
+		if s.radioHome() {
+			disc := cityDisc(123, -3, 135, toneText)
+			if s.motion() {
+				disc.Style(style.Dynamic(func() style.Attr {
+					if coverHovered.Get() {
+						return style.Of(style.X(sleeveTravel), style.Rotate(sleeveTurn))
+					}
+					return style.Attr{}
+				}), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: pageEnterDuration, Ease: pageEaseOut}}))
+			}
+		}
+		cover := ui.ButtonBase().Key("official-news").Label(Localize("查看官方公告")).Tooltip(s.newsTooltip()).
 			Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0), style.Width(coverWidth), style.TextColor(paper), style.Overflow(style.Clip)).
 			OnHover(func(in bool) { coverHovered.Set(in) })
+		if s.radioHome() {
+
+			cover.Style(style.Rotate(-5), style.Background(s.tone()), style.Radius(4))
+		}
 		cover.Children(func() {
+			if s.radioHome() {
+				ui.Box().Style(style.Position(style.Absolute), style.Left(6), style.Top(6), style.Right(6), style.Bottom(28), style.Overflow(style.Clip)).Children(s.bannerArtwork)
+				mono("ODDWARD", 12).Style(style.Position(style.Absolute), style.Left(10), style.Bottom(6), style.TextColor(s.onTone()), style.FontWeight(800))
+				ui.Row().Style(style.Position(style.Absolute), style.Right(10), style.Bottom(6), style.Gap(10), style.TextColor(s.onTone())).PassThrough(true).Children(func() {
+					glyph("\uE8A5", 16)
+					glyph("disc", 15)
+				})
+				return
+			}
 			s.bannerArtwork()
 			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0), ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
 				{Color: style.RGBA(8, 10, 16, .22), At: 0},
@@ -740,6 +877,13 @@ func (s *Shell) newsCard() {
 			}
 		})
 		s.bannerSelector()
+		if s.radioHome() && width < 600 && s.Model.NewsBanners.Count > 1 {
+			ui.Row().Style(style.Position(style.Absolute), style.Left(coverWidth-65), style.Bottom(4), style.Background(bezel), style.Radius(14)).Children(s.newsArrows)
+		}
+		if s.radioHome() {
+			s.newsReading(tab)
+			return
+		}
 		// Luminous vertical optical seam separating the cover stage from the feed.
 		ui.Box().Style(style.Position(style.Absolute), style.Left(coverWidth), style.Top(10), style.Bottom(10), style.Width(1), ui.GradientFill(ui.LinearGradient{
 			Angle: 180,
@@ -755,50 +899,102 @@ func (s *Shell) newsCard() {
 	})
 }
 
+func (s *Shell) newsArrows() {
+	count := min(s.Model.NewsBanners.Count, uint8(8))
+	if count < 2 {
+		return
+	}
+	selectBanner := func(step uint8) {
+		s.Dispatch(state.Event{Kind: state.SelectNewsStory, Index: (s.Model.NewsIndex + step) % count})
+	}
+	s.iconButton("news-previous", Localize("上一张公告"), "\uE72B", 26, func() { selectBanner(count - 1) })
+	s.iconButton("news-next", Localize("下一张公告"), "\uE76C", 26, func() { selectBanner(1) })
+}
+
 func (s *Shell) newsReading(tab uint8) {
+	compact := s.dispatchWidth() < 600
 	sig := s.ensureSignals()
 	toneText := s.toneText()
-	ui.Column().Key("news-reading").Label("公告分类").Style(style.Position(style.Absolute), style.Left(coverWidth), style.Right(0), style.Top(0), style.Bottom(0), style.Padding(10, 14, 10, 14), style.Gap(3), ui.GradientFill(ui.LinearGradient{
-		Angle: 90,
-		Stops: []ui.GradientStop{
-			{Color: style.RGBA(8, 11, 20, .30), At: 0},
-			{Color: style.RGBA(8, 11, 20, .14), At: 1},
-		},
-	})).Children(func() {
+	offset := coverWidth
+	if s.radioHome() {
+		offset += 60
+		if compact {
+			offset -= 14
+		}
+	}
+	reading := ui.Column().Key("news-reading").Label(Localize("公告分类")).Style(style.Position(style.Absolute), style.Left(offset), style.Right(0), style.Top(0), style.Bottom(0), style.Padding(10, 14, 10, 14), style.Gap(3))
+	if s.radioHome() {
+		reading.Style(style.Padding(4, 6, 0, 16), style.Gap(4))
+	} else {
+		reading.Style(ui.GradientFill(ui.LinearGradient{
+			Angle: 90,
+			Stops: []ui.GradientStop{
+				{Color: style.RGBA(8, 11, 20, .30), At: 0},
+				{Color: style.RGBA(8, 11, 20, .14), At: 1},
+			},
+		}))
+	}
+	reading.Children(func() {
 		ui.Row().Style(style.Height(28), style.Gap(6), style.Align(style.Center)).Children(func() {
-			// Segmented optical glass strip for announcement categories.
-			ui.Row().Style(style.Height(26), style.Padding(2), style.Gap(2), style.Radius(13), style.Background(style.RGBA(255, 255, 255, .07)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .10)), style.Align(style.Center)).Children(func() {
+			if s.radioHome() && !compact {
+				ui.Box().Style(style.TextColor(toneText)).Children(func() { glyph("radio", 21) })
+			}
+			tabs := ui.Row().Style(style.Height(26), style.Align(style.Center))
+			if s.radioHome() {
+				tabs.Style(style.Gap(12))
+			} else {
+				tabs.Style(style.Padding(2), style.Gap(2), style.Radius(13), style.Background(style.RGBA(255, 255, 255, .07)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .10)))
+			}
+			tabs.Children(func() {
 				for index, label := range state.NewsCategories {
-					index, label := uint8(index), label
+					index, label := uint8(index), Localize(label)
 					selected := s.Model.NewsTab == index
 					attrs := []style.Attr{
 						style.Height(22), style.Padding(0, 10), style.Radius(11),
 						style.Justify(style.Center), style.Align(style.Center),
 					}
-					if selected {
+					if compact {
+						attrs = append(attrs, style.Padding(0, 4))
+					}
+					if s.radioHome() && selected {
+						attrs = append(attrs, style.Background(style.Transparent), style.Radius(0), style.TextColor(toneText), style.FocusVisible(style.Background(hairline)))
+					} else if selected {
 						attrs = append(attrs, style.Background(style.RGBA(255, 255, 255, .18)), style.BorderWidth(1), style.BorderColor(pureWhite.Alpha(.20)), style.TextColor(paper))
 					} else {
 						hoverAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .09)), style.TextColor(paper))
 						attrs = append(attrs, style.Background(style.Transparent), style.TextColor(muted), style.Hover(hoverAttr), style.FocusVisible(hoverAttr))
 					}
-					b := ui.ButtonBase().Key(label).Label(label).Tooltip("切换公告分类").Style(attrs...).Role(ui.RoleTab).Checked(selected)
+					b := ui.ButtonBase().Key(label).Label(label).Tooltip(Localize("切换公告分类")).Style(attrs...).Role(ui.RoleTab).Checked(selected)
 					b.Children(func() {
-						ui.Text(label).Style(style.FontSize(11.5), style.FontWeight(600), style.SingleLine(true))
+						size := float32(11.5)
+						if s.radioHome() {
+							size = 15
+							if compact {
+								size = 12
+							}
+						}
+						ui.Text(label).Style(style.FontSize(size), style.FontWeight(600), style.SingleLine(true))
+						if selected && s.radioHome() {
+							ui.Box().PassThrough(true).Style(style.Position(style.Absolute), style.Left(8), style.Right(8), style.Bottom(-3), style.Height(2), style.Background(toneText))
+						}
 					}).OnClick(func() { s.Dispatch(state.Event{Kind: state.SelectNewsTab, Index: index}) })
 				}
 			})
 			ui.Box().Style(style.Grow(1))
+			if s.radioHome() && !compact {
+				s.newsArrows()
+			}
 			if s.Model.NewsFromCache && !s.Model.NewsRefreshing {
 				hoverAttr := style.Of(style.Background(style.RGBA(255, 255, 255, .13)), style.TextColor(paper))
-				b := ui.ButtonBase().Key("news-cache-retry").Label("重新获取公告").Tooltip("当前显示离线缓存，点击重新获取公告").
+				b := ui.ButtonBase().Style(s.buttonMotion()).Key("news-cache-retry").Label(Localize("重新获取公告")).Tooltip(Localize("当前显示离线缓存，点击重新获取公告")).
 					Style(style.Height(22), style.Padding(0, 7), style.Radius(11), style.TextColor(muted), style.Background(style.RGBA(255, 255, 255, .06)), style.Hover(hoverAttr))
-				b.Children(func() { ui.Text("离线缓存").Style(style.FontSize(10.5), style.SingleLine(true)) }).OnClick(func() {
+				b.Children(func() { ui.Text(Localize("离线缓存")).Style(style.FontSize(10.5), style.SingleLine(true)) }).OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.NewsRequested})
 				})
 			} else if s.Model.NewsFromCache && s.Model.NewsRefreshing {
-				ui.Text("刷新中…").Style(style.FontSize(10.5), style.TextColor(muted))
+				ui.Text(Localize("刷新中…")).Style(style.FontSize(10.5), style.TextColor(muted))
 			} else {
-				iconButton("news-collapse", "收起公告", "\uE70D", 24, func() {
+				s.iconButton("news-collapse", Localize("收起公告"), "\uE70D", 24, func() {
 					s.newsCollapsed = true
 					sig.newsCollapsed.Set(true)
 				})
@@ -807,7 +1003,7 @@ func (s *Shell) newsReading(tab uint8) {
 		ui.Box().Style(style.Height(1))
 		switch s.Model.News {
 		case state.NewsUnavailable:
-			b := ui.ButtonBase().Key("news-retry").Label("重新获取公告").Tooltip("再次读取官网公开公告").
+			b := ui.ButtonBase().Style(s.buttonMotion()).Key("news-retry").Label(Localize("重新获取公告")).Tooltip(Localize("再次读取官网公开公告")).
 				Style(
 					style.Width(style.Fill), style.Height(28), style.Radius(9), style.Padding(0, 8), style.Gap(8),
 					style.Align(style.Center), style.TextColor(paper), style.Background(style.Transparent),
@@ -815,12 +1011,12 @@ func (s *Shell) newsReading(tab uint8) {
 				)
 			b.Children(func() {
 				ui.Box().Style(style.TextColor(warning)).Children(func() { glyph("\uE72C", 13) })
-				ui.Text("重新获取公告").Style(style.Grow(1), style.FontSize(12))
+				ui.Text(Localize("重新获取公告")).Style(style.Grow(1), style.FontSize(12))
 			}).OnClick(func() { s.Dispatch(state.Event{Kind: state.NewsRequested}) })
 		case state.NewsPending:
 			ui.Row().Style(style.Height(28), style.Gap(8), style.Padding(0, 6), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(toneText))
-				ui.Text(state.NewsLoadingDetail).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
+				ui.Text(Localize(state.NewsLoadingDetail)).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 			})
 		default:
 			rows := 0
@@ -833,28 +1029,35 @@ func (s *Shell) newsReading(tab uint8) {
 				item := item
 				rowHovered := ui.NewSignal(false)
 				hoverAttr := style.Of(style.TextColor(paper), style.Background(style.RGBA(255, 255, 255, .10)))
-				b := ui.ButtonBase().Key(fmt.Sprintf("news-%d", item)).Label(title).Tooltip("打开官方公告详情").
+				b := ui.ButtonBase().Style(s.colorTransition()).Key(fmt.Sprintf("news-%d", item)).Label(title).Tooltip(Localize("打开官方公告详情")).
 					Style(
 						style.Width(style.Fill), style.Height(24), style.Radius(7), style.Padding(0, 6), style.Gap(8),
 						style.Align(style.Center), style.TextColor(style.RGBA(245, 247, 250, .90)), style.Background(style.Transparent),
 						style.Hover(hoverAttr), style.FocusVisible(hoverAttr),
 					).OnHover(func(in bool) { rowHovered.Set(in) })
+				titleSize, dateSize := float32(13.5), float32(10.5)
+				if s.radioHome() && !compact {
+					b.Style(style.Height(28))
+					titleSize, dateSize = 15, 13
+				}
 				b.Children(func() {
-					ui.Box().Style(
-						style.Width(4), style.Height(4), style.Radius(2),
-						style.Background(func() style.Color {
-							if item == 0 || rowHovered.Get() {
-								return toneText
-							}
-							return style.RGBA(255, 255, 255, .24)
-						}),
-					).PassThrough(true)
-					ui.Text(title).Style(style.Grow(1), style.MinWidth(0), style.FontSize(12.5), style.SingleLine(true))
-					mono(date, 10.5).Style(style.TextColor(style.RGBA(210, 218, 232, .72)))
+					if !s.radioHome() {
+						ui.Box().Style(
+							style.Width(4), style.Height(4), style.Radius(2),
+							style.Background(func() style.Color {
+								if item == 0 || rowHovered.Get() {
+									return toneText
+								}
+								return style.RGBA(255, 255, 255, .24)
+							}),
+						).PassThrough(true)
+					}
+					ui.Text(title).Style(style.Grow(1), style.MinWidth(0), style.FontSize(titleSize), style.FontWeight(550), style.SingleLine(true))
+					mono(date, dateSize).Style(style.TextColor(style.RGBA(210, 218, 232, .72)))
 				}).OnClick(func() { s.Dispatch(state.Event{Kind: state.OpenOfficial, Index: item}) })
 			}
 			if rows == 0 {
-				ui.Text("暂无内容").Style(style.FontSize(12), style.TextColor(style.RGBA(164, 168, 177, .72)), style.Padding(0, 8), style.Height(24), style.SingleLine(true))
+				ui.Text(Localize("暂无内容")).Style(style.FontSize(12), style.TextColor(style.RGBA(164, 168, 177, .72)), style.Padding(0, 8), style.Height(24), style.SingleLine(true))
 			}
 		}
 	})
@@ -864,16 +1067,16 @@ func (s *Shell) newsReading(tab uint8) {
 func (s *Shell) newsHeadline() (headline, meta string) {
 	switch s.Model.News {
 	case state.NewsUnavailable:
-		return state.NewsFailedHeadline, state.NewsFailedDetail
+		return Localize(state.NewsFailedHeadline), Localize(state.NewsFailedDetail)
 	case state.NewsPending:
-		return state.NewsLoadingHeadline, state.NewsLoadingDetail
+		return Localize(state.NewsLoadingHeadline), Localize(state.NewsLoadingDetail)
 	}
 	title, _, _, ok := s.Model.NewsBanners.At(s.Model.NewsIndex)
 	if !ok {
 		if s.Model.NewsRows.Empty() {
-			return state.NewsEmptyHeadline, state.NewsEmptyDetail
+			return Localize(state.NewsEmptyHeadline), Localize(state.NewsEmptyDetail)
 		}
-		return "官方公告", ""
+		return Localize("官方公告"), ""
 	}
 	return title, ""
 }
@@ -881,11 +1084,11 @@ func (s *Shell) newsHeadline() (headline, meta string) {
 func (s *Shell) newsTooltip() string {
 	switch s.Model.News {
 	case state.NewsUnavailable:
-		return "获取失败，点击重新获取官方公告"
+		return Localize("获取失败，点击重新获取官方公告")
 	case state.NewsPending:
-		return "正在读取官网公开公告"
+		return Localize("正在读取官网公开公告")
 	}
-	return "查看官方公告"
+	return Localize("查看官方公告")
 }
 
 func flowGlyph(f state.Flow) string {
@@ -904,13 +1107,12 @@ func flowGlyph(f state.Flow) string {
 	return "\uE768"
 }
 
-// primary is the demo-mode launch reactor pill: blown-glass jewel fill with
-// Oddward × 《异环》's orbital medallion and curved liquid meniscus gleam.
+// 演示模式的主操作使用当前强调色。
 func (s *Shell) primary(p state.Presentation) {
 	c := ui.Current()
 	tone := s.tone()
 	fg := s.onTone()
-	companion := accentCompanion(tone)
+
 	attrs := []style.Attr{
 		style.Width(actionWidth), style.Height(actionHeight), style.Radius(actionHeight / 2),
 		style.TextColor(fg), style.Overflow(style.Clip), style.ZIndex(1),
@@ -925,23 +1127,23 @@ func (s *Shell) primary(p state.Presentation) {
 			attrs = append(attrs, ui.Animate(&ui.Transition{Shadow: true, Animation: ui.Animation{Duration: 200 * time.Millisecond}}))
 		}
 	}
-	b := ui.ButtonBase().Key("primary").Label(p.Primary).Style(attrs...).Disabled(!p.Enabled).DimDisabled(false)
+	b := ui.ButtonBase().Key("primary").Label(Localize(p.Primary)).Style(attrs...).Disabled(!p.Enabled).DimDisabled(false)
 	if p.Detail != "" {
-		b.Tooltip(p.Detail)
+		b.Tooltip(versionDetail(p.Detail, p.DetailVersion))
 	} else if p.Status != "" {
-		b.Tooltip(p.Status)
+		b.Tooltip(Localize(p.Status))
 	}
 	b.Draw(func(pt *ui.Painter, r ui.Rect) {
-		fill, glow := tone, float32(.52)
+		fill := tone
 		switch {
 		case !p.Enabled:
-			fill, glow = tone.Mix(style.Hex("#5E6370"), .55), 0
+			fill = tone.Mix(style.Hex("#5E6370"), .55)
 		case pt.Pressed():
-			fill, glow = tone.Mix(ink, .14), .22
+			fill = tone.Mix(ink, .14)
 		case pt.Hovered():
-			fill, glow = tone.Mix(pureWhite, .14), 1
+			fill = tone.Mix(pureWhite, .14)
 		}
-		paintJewelCapsule(pt, r, r.H/2, fill, companion, glow)
+		pt.Fill(r, fill, r.H/2)
 	})
 	b.Children(func() {
 		if s.motion() && p.Enabled {
@@ -960,6 +1162,15 @@ func (s *Shell) primary(p state.Presentation) {
 				}
 				t := float32(rem) / float32(sweep)
 				x := r.X - 90 + (r.W+180)*t
+				// 扫光完全处于裁剪区外时，等到它进入按钮再请求绘制。
+				if x+46 < r.X-1 {
+					pt.RepaintAfter(time.Duration(float64(sweep) * float64((r.X-47-x)/(r.W+180))))
+					return
+				}
+				if x-30 > r.X+r.W+1 {
+					pt.RepaintAfter(cycle - rem)
+					return
+				}
 				var band ui.Path
 				band.MoveTo(x, r.Y).LineTo(x+46, r.Y).LineTo(x+16, r.Y+r.H).LineTo(x-30, r.Y+r.H).Close()
 				pt.FillPath(&band, style.RGBA(255, 255, 255, .20))
@@ -981,20 +1192,20 @@ func (s *Shell) primary(p state.Presentation) {
 		}
 		ui.Column().Style(style.Position(style.Absolute), style.Left(60), style.Right(20), style.Top(0), style.Bottom(0), style.Justify(style.Center)).PassThrough(true).Children(func() {
 			if p.Status != "" {
-				ui.Text(p.Status).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(status), style.SingleLine(true))
+				ui.Text(Localize(p.Status)).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(status), style.SingleLine(true))
 			}
 			titleAttrs := []style.Attr{style.FontSize(17), style.FontWeight(700), style.LetterSpacing(0.8), style.SingleLine(true)}
 			if fg == pureWhite {
 				titleAttrs = append(titleAttrs, ui.TextShadow(0, 1, 6, style.RGBA(0, 0, 0, .35)))
 			}
-			ui.Text(p.Primary).Style(titleAttrs...)
+			ui.Text(Localize(p.Primary)).Style(titleAttrs...)
 		})
 	}).OnClick(func() { s.Dispatch(state.Event{Kind: state.Primary}) })
 }
 
-// gameSettingsButton is the Prismatic Liquid Glass orb companion of the demo launch pill.
+// 演示模式的游戏设置入口。
 func (s *Shell) gameSettingsButton() {
-	const label = "游戏设置"
+	label := Localize("游戏设置")
 	toneText := s.toneText()
 	b := ui.ButtonBase().Key("game-settings-button").Label(label).Tooltip(label).Style(
 		style.Position(style.Absolute), style.Right(dockRight), style.Bottom(homeBottom),
@@ -1004,7 +1215,7 @@ func (s *Shell) gameSettingsButton() {
 		style.FocusVisible(style.Of(style.BorderWidth(1), style.BorderColor(toneText))),
 		style.Pressed(style.Opacity(.84)),
 	).Disabled(!s.Model.NormalMode).
-		Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .26), Interactive: s.motion() && s.Model.NormalMode, Accent: toneText, OpaqueFill: style.Hex("#161922")})
+		Style(style.Background(albumBase))
 	b.Children(func() {
 		ui.Column().Style(style.Gap(gameSettingsLabelGap), style.Align(style.Center)).PassThrough(true).Children(func() {
 			glyph("\uE713", gameSettingsIconSize)
@@ -1015,15 +1226,15 @@ func (s *Shell) gameSettingsButton() {
 
 func (s *Shell) demoNote() {
 	if s.ManagedBackend != nil {
-		s.quietButton("back-to-normal", "返回正常启动", false).Style(style.Height(24), style.Radius(12), style.Padding(0, 10)).OnClick(func() {
+		s.quietButton("back-to-normal", Localize("返回正常启动"), false).Style(style.Height(24), style.Radius(12), style.Padding(0, 10)).OnClick(func() {
 			s.Dispatch(state.Event{Kind: state.ManagedResume})
 		})
 	}
 	ui.Row().Style(style.Gap(7), style.Padding(0, 10), style.Height(22), style.Radius(11), style.Align(style.Center), style.Background(style.RGBA(10, 12, 20, .50)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .14))).Children(func() {
 		ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(warning))
-		ui.Text("MOCK · 交互演示").Style(style.FontSize(10), style.TextColor(paper.Alpha(.86)))
+		ui.Text(Localize("MOCK · 交互演示")).Style(style.FontSize(10), style.TextColor(paper.Alpha(.86)))
 		ui.Box().Style(style.Width(1), style.Height(8), style.Background(hairline))
-		ui.Text("不操作游戏文件").Style(style.FontSize(10), style.TextColor(muted))
+		ui.Text(Localize("不操作游戏文件")).Style(style.FontSize(10), style.TextColor(muted))
 	})
 }
 

@@ -209,8 +209,13 @@ func (b *VoicePackBackend) saveVoiceStamps(ctx context.Context, installKey strin
 	})
 }
 
+type voiceScanRoot interface {
+	Lstat(string) (os.FileInfo, error)
+	Open(string) (*os.File, error)
+}
+
 // statHashMaybeCached 优先命中已校验的 NTFS 句柄+首尾抽样指纹，未命中或失效时在同一句柄上回退完整 MD5 并刷新指纹。
-func statHashMaybeCached(root *os.Root, rel string, stamps map[string]voiceFileStamp) (size int64, digest string, exists bool, hit bool, newStamp voiceFileStamp, stampOK bool, err error) {
+func statHashMaybeCached(root voiceScanRoot, rel string, stamps map[string]voiceFileStamp) (size int64, digest string, exists bool, hit bool, newStamp voiceFileStamp, stampOK bool, err error) {
 	info, err := root.Lstat(rel)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -223,6 +228,10 @@ func statHashMaybeCached(root *os.Root, rel string, stamps map[string]voiceFileS
 	}
 	f, err := root.Open(rel)
 	if err != nil {
+		// 文件可能在 Lstat 后被回滚删除，与扫描时已缺失一样，由调用方清除旧指纹。
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, "", false, false, voiceFileStamp{}, false, nil
+		}
 		return 0, "", false, false, voiceFileStamp{}, false, err
 	}
 	defer f.Close()

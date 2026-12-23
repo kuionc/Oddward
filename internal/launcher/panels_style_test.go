@@ -16,7 +16,7 @@ func sameColor(a, b color.RGBA, tolerance float32) bool {
 	return near(float32(a.R), float32(b.R), tolerance) && near(float32(a.G), float32(b.G), tolerance) && near(float32(a.B), float32(b.B), tolerance)
 }
 
-func TestOverlayFloatsAsARoundedGlassSheet(t *testing.T) {
+func TestClassicOverlayUsesRoundedSheet(t *testing.T) {
 	s := NewShell(normalFixture(state.ManagedReady))
 	defer s.Dispose()
 	tt := ui.NewTester(s.View, 1280, 720)
@@ -42,7 +42,7 @@ func TestOverlayFloatsAsARoundedGlassSheet(t *testing.T) {
 	}
 }
 
-func TestLauncherSettingsFrostFollowsPosterWithOpaqueFallback(t *testing.T) {
+func TestClassicSettingsFollowPosterWithOpaqueFallback(t *testing.T) {
 	s := NewShell(normalFixture(state.ManagedReady))
 	t.Cleanup(s.Dispose)
 	tt := ui.NewTester(s.View, 1024, 631)
@@ -55,7 +55,8 @@ func TestLauncherSettingsFrostFollowsPosterWithOpaqueFallback(t *testing.T) {
 		s.Poster = ui.NewBitmap(paintBands(32, 18, band{1, poster}))
 		s.markDirty(dirtyStage | dirtySettings)
 		tt.Frame()
-		return tt.Image().RGBAAt(850, 540)
+		// 取设置卡片右侧的页面背景，避开不透明的表单。
+		return tt.Image().RGBAAt(1000, 310)
 	}
 	warm, cool := color.RGBA{240, 65, 40, 255}, color.RGBA{40, 85, 240, 255}
 	if a, b := pixel(warm), pixel(cool); a.R <= b.R+20 || b.B <= a.B+20 {
@@ -86,7 +87,7 @@ func TestCheckInPageLeadsWithALinkedTonePill(t *testing.T) {
 	}
 	img := tt.Image()
 	want := color.RGBA{defaultAccent.R, defaultAccent.G, defaultAccent.B, 255}
-	// Blown-glass jewel pill highlights the art tone with a subtle specular sheen.
+	// 主操作使用当前强调色。
 	if got := img.RGBAAt(int(b.X+14), int(b.Y+b.H/2)); !sameColor(got, want, 42) {
 		t.Fatalf("the page's main action must wear the tone: %+v", got)
 	}
@@ -99,5 +100,35 @@ func TestCheckInPageLeadsWithALinkedTonePill(t *testing.T) {
 	}
 	if tt.HasText("本性像素") {
 		t.Fatal("an unread status panel must not invent game numbers")
+	}
+}
+
+func TestStationActionsUseSolidColors(t *testing.T) {
+	m := normalFixture(state.ManagedReady)
+	m.AccentFollow = false
+	s := NewShell(m)
+	defer s.Dispose()
+	tt := ui.NewTester(func() {
+		s.quietButton("secondary", "次要操作", false)
+		s.accentButton("main", "主要操作")
+	}, 360, 180)
+	tt.Advance(time.Second)
+	for _, item := range []struct {
+		label string
+		want  color.RGBA
+	}{
+		{"次要操作", color.RGBA{albumBase.R, albumBase.G, albumBase.B, 255}},
+		{"主要操作", color.RGBA{radioAccent.R, radioAccent.G, radioAccent.B, 255}},
+	} {
+		r, ok := tt.Find(item.label)
+		if !ok {
+			t.Fatal(item.label)
+		}
+		for _, y := range []float32{5, r.H / 2, r.H - 5} {
+			got := tt.Image().RGBAAt(int(r.X+18), int(r.Y+y))
+			if !sameColor(got, item.want, 2) {
+				t.Errorf("%s 表面应为实色，y=%.1f 得到 %+v，期望 %+v", item.label, y, got, item.want)
+			}
+		}
 	}
 }

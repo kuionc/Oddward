@@ -55,25 +55,25 @@ func wishLinkErrorKind(err error) state.WishLinkFailure {
 func wishLinkFailureText(kind state.WishLinkFailure) string {
 	switch kind {
 	case state.WishLinkNetwork:
-		return "网络连接失败，请稍后再试"
+		return Localize("网络连接失败，请稍后再试")
 	case state.WishLinkAuth:
-		return "塔吉多关联已失效，请重新关联"
+		return Localize("塔吉多关联已失效，请重新关联")
 	case state.WishLinkProtocol:
-		return "塔吉多接口已变化，请更新 Oddward"
+		return Localize("塔吉多接口已变化，请更新 Oddward")
 	case state.WishLinkChallenge:
-		return "塔吉多要求人机验证，Oddward 不支持，请稍后再试或改用导入"
+		return Localize("塔吉多要求人机验证，Oddward 不支持，请稍后再试或改用导入")
 	case state.WishLinkMismatch:
-		return "塔吉多登录的账号与已保存的游戏账号不一致"
+		return Localize("塔吉多登录的账号与已保存的游戏账号不一致")
 	case state.WishLinkStorage:
-		return "无法保存塔吉多关联，请重新关联"
+		return Localize("无法保存塔吉多关联，请重新关联")
 	case state.WishLinkNoRole:
-		return "塔吉多未绑定角色，请选择角色"
+		return Localize("塔吉多未绑定角色，请选择角色")
 	case state.WishLinkInvalid:
-		return "请检查手机号和验证码"
+		return Localize("请检查手机号和验证码")
 	case state.WishLinkRoleMismatch:
-		return "当前档案与塔吉多绑定的角色不同，请先选择绑定的角色"
+		return Localize("当前档案与塔吉多绑定的角色不同，请先选择绑定的角色")
 	case state.WishLinkGameCredential:
-		return "无法使用已保存的游戏账号关联，请改用短信登录"
+		return Localize("无法使用已保存的游戏账号关联，请改用短信登录")
 	}
 	return ""
 }

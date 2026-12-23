@@ -56,6 +56,7 @@ const (
 	LaunchNotice
 	GameSettings
 	ConfirmDownloadCancel
+	NotificationCenter
 )
 
 type Media uint8
@@ -118,6 +119,8 @@ const (
 	WishRequestExport
 	WishAcceptConfirm
 	WishCancelConfirm
+	WishSelectPool
+	WishSelectRecord
 	WishListed
 	WishLoaded
 	WishDeleted
@@ -146,6 +149,9 @@ const (
 )
 
 type Event struct {
+	ShowMaintenance         bool
+	LibraryResult           LibraryResult
+	StationIndex            int
 	Kind                    EventKind
 	Index                   uint8
 	Media                   Media
@@ -245,12 +251,14 @@ const (
 )
 
 type Effect struct {
-	Path       string
-	Kind       EffectKind
-	Flow       Flow
-	Token      uint64
-	RoleID     string
-	WishFormat WishFormat
+	LibraryTask EventKind
+	Source      string
+	Path        string
+	Kind        EffectKind
+	Flow        Flow
+	Token       uint64
+	RoleID      string
+	WishFormat  WishFormat
 	// Confirmed marks a step the user explicitly approved: a lossy export or
 	// a retry of a check-in whose last answer never arrived.
 	Confirmed bool
@@ -313,6 +321,8 @@ type Transfer struct {
 func (r NewsRow) Empty() bool { return r.Counts == [3]uint8{} }
 
 type Model struct {
+	Library             LibraryState
+	Station             Station
 	NormalMode          bool
 	Managed             ManagedState
 	Page                Page
@@ -331,6 +341,7 @@ type Model struct {
 	Flow                Flow
 	Overlay             Overlay
 	SettingsSection     LauncherSettingsSection
+	ShowMaintenance     bool
 	settingsReturnPage  Page
 	settingsFromMedia   bool
 	locateFromSettings  bool
@@ -399,6 +410,41 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 	if m.Closed {
 		return m, nil
 	}
+	if e.Kind >= LibraryMigrate && e.Kind <= LibraryScreenshots {
+		return reduceLibrary(m, e)
+	}
+	if m.Storage.Confirming && (e.Kind == Dismiss || e.Kind == Navigate || e.Kind == SelectLauncherSettingsSection) {
+		m.Storage.Confirming = false
+		m.Storage.PendingKind = 0
+		if e.Kind == Dismiss {
+			return m, nil
+		}
+	}
+	if e.Kind == Dismiss && m.Overlay == GameSettings {
+		if m.Library.DialogOpen() {
+			return reduceLibrary(m, Event{Kind: LibraryCancel})
+		}
+		if m.VoicePack.DetailsOpen {
+			m.VoicePack.DetailsOpen = false
+			// 返回和 Esc 只退一级，关闭按钮直接退出整个弹窗。
+			if e.Overlay != GameSettings {
+				return m, nil
+			}
+		}
+	}
+	if m.Library.blocks(e) {
+		return m, nil
+	}
+	if e.Kind >= StationPrivacy && e.Kind <= StationLast {
+		return reduceStation(m, e)
+	}
+	if e.Kind == Navigate && e.Page != m.Page && m.Overlay == NoOverlay {
+		m.Station.Record = Record{}
+	}
+	if e.Kind == Dismiss && m.Page == GameData && m.Station.Record.Open && m.Overlay == NoOverlay {
+		m.Station.Record.Open = false
+		return m, nil
+	}
 	// Fast path for high-frequency pointer/bar events so they don't copy the
 	// multi-KB Model struct through nine unrelated sub-reducers on every tick.
 	if e.Kind == MediaBarActivity {
@@ -423,6 +469,11 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 		return m, nil
 	}
 	if next, effects, handled := reduceDownload(m, e); handled {
+		if e.Kind == InstallVerified && m.Download.operation == downloadOperationVerify && m.Download.Request == e.Token && e.Token != 0 && next.Download.Verified && !e.Now.IsZero() {
+			next.Station.VerifiedRoot = m.Managed.Root
+			next.Station.VerifiedUnix = e.Now.Unix()
+			effects = append(effects, Effect{Kind: PersistStation})
+		}
 		return next, effects
 	}
 	if next, effects, handled := reduceUpdate(m, e); handled {
@@ -625,6 +676,7 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 			if e.Page == LauncherSettings {
 				m.settingsReturnPage, m.settingsFromMedia = m.Page, e.FromMedia
 				m.SettingsSection = SettingsGeneral
+				m.ShowMaintenance = false
 				m.Bar, m.BarDeadline = MediaBarHidden, time.Time{}
 				if !m.Network.Saving {
 					m.Network.Saved, m.Network.Error = false, ""
@@ -634,7 +686,8 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 		}
 	case OpenOverlay:
 		gameSettings := e.Overlay == GameSettings && m.NormalMode && m.Page == Home && m.Overlay == NoOverlay
-		if (e.Overlay == Scenarios || e.Overlay == LocateGame || gameSettings) && m.Overlay != ConfirmQuit {
+		notifications := e.Overlay == NotificationCenter && m.Overlay == NoOverlay
+		if (e.Overlay == Scenarios || e.Overlay == LocateGame || gameSettings || notifications) && m.Overlay != ConfirmQuit {
 			m.locateFromSettings = e.Overlay == LocateGame && m.Overlay == GameSettings
 			m.Overlay = e.Overlay
 		}
@@ -659,6 +712,9 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 		}
 		m.Overlay = NoOverlay
 		m.locateFromSettings = false
+		if m.Library.Task == LibraryUsage && m.Library.Busy {
+			return reduceLibrary(m, Event{Kind: LibraryCancel})
+		}
 	case Primary:
 		if m.Overlay != NoOverlay || m.Page != Home {
 			break
@@ -831,6 +887,7 @@ func Active(f Flow) bool {
 }
 
 type Presentation struct {
+	DetailVersion  string
 	Primary        string
 	Status         string
 	Detail         string

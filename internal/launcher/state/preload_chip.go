@@ -6,13 +6,14 @@ package state
 // only covers preloading: an update or install always owns the primary button,
 // so the two never describe competing tasks.
 type PreloadPresentation struct {
-	Visible bool
-	Label   string
-	Detail  string
-	Percent int
-	ShowBar bool
-	Action  EventKind
-	Enabled bool
+	DetailVersion string
+	Visible       bool
+	Label         string
+	Detail        string
+	Percent       int
+	ShowBar       bool
+	Action        EventKind
+	Enabled       bool
 }
 
 // PresentPreload projects the preload chip. It hides itself whenever a real
@@ -48,6 +49,14 @@ func PresentPreload(m Model) PreloadPresentation {
 	chip := func(label, detail string, action EventKind, enabled bool) PreloadPresentation {
 		return PreloadPresentation{Visible: true, Label: label, Detail: detail, Percent: percent, ShowBar: showBar, Action: action, Enabled: enabled}
 	}
+	offer := func() PreloadPresentation {
+		out := chip("预下载", "检测到可预下载的版本", PreloadRequest, p.CanCheckPreload)
+		if p.PreloadOfferVersion != "" {
+			out.Detail = "可预下载版本 %s"
+			out.DetailVersion = p.PreloadOfferVersion
+		}
+		return out
+	}
 	switch {
 	case d.Preload == PreloadStateReconcile:
 		return chip("预下载核对中", "正在核对正式版本", 0, false)
@@ -78,13 +87,9 @@ func PresentPreload(m Model) PreloadPresentation {
 	case d.Kind == DownloadPreload && (d.Phase == DownloadError || d.Phase == DownloadStale):
 		return chip("预下载失败", p.Error, PreloadRequest, networkOK && !downloadUnfinished(d) && downloadCanDiscoverPreload(d))
 	case d.Preload == PreloadStateAvailable:
-		detail := "检测到可预下载的版本"
-		if p.PreloadOfferVersion != "" {
-			detail = "可预下载版本 " + p.PreloadOfferVersion
-		}
-		return chip("预下载", detail, PreloadRequest, p.CanCheckPreload)
+		return offer()
 	case (d.Preload == PreloadStateUnavailable || d.Preload == PreloadStateCompleted || d.Preload == PreloadStateStale) && p.PreloadOfferVersion != "" && d.Phase != DownloadRunning:
-		return chip("预下载", "可预下载版本 "+p.PreloadOfferVersion, PreloadRequest, p.CanCheckPreload)
+		return offer()
 	default:
 		return PreloadPresentation{}
 	}

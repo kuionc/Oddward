@@ -16,7 +16,10 @@ import (
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui/state"
+	"github.com/nerv-base/Oddward/internal/uitext"
 )
+
+func init() { uitext.Register() }
 
 func boolPtr(v bool) *bool { return &v }
 
@@ -553,5 +556,55 @@ func TestPasswordViewTabSwitchVisibilityToggleAndSubmitClear(t *testing.T) {
 	}
 	if v.State.Form.Account != "" || v.State.Form.Password != "" {
 		t.Fatal("submitted account/password not cleared from memory")
+	}
+}
+
+func TestLoginLocale(t *testing.T) {
+	v := NewViewShell(func(state.Effect) {})
+	v.ApplyModel(fixturePhone())
+	tt := ui.NewTester(v.View, 420, 520)
+	defer tt.SetLocale("")
+	for _, lang := range []struct{ tag, label string }{{"en", "Sign in"}, {"ja", "ログイン"}, {"ko", "로그인"}, {"zh-Hant", "登入"}, {"zh-Hans", "登录"}} {
+		tt.SetLocale(lang.tag)
+		tt.Advance(time.Second)
+		if _, ok := tt.AccessByRole(ui.RoleButton, lang.label); !ok {
+			t.Fatalf("%s 缺少登录按钮 %v", lang.tag, tt.Texts())
+		}
+		if out := os.Getenv("ODDWARD_STATION_OUT"); out != "" {
+			f, err := os.Create(filepath.Join(out, "login-"+lang.tag+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(f, tt.Image())
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestLoginFailureLocale(t *testing.T) {
+	v := NewViewShell(func(state.Effect) {})
+	m := fixturePhone()
+	m.Status = "发送过于频繁，请稍后重试。"
+	v.ApplyModel(m)
+	tt := ui.NewTester(v.View, 420, 520)
+	defer tt.SetLocale("")
+	tt.SetLocale("en")
+	tt.Advance(time.Second)
+	if !tt.HasText("Too many requests. Try again later.") {
+		t.Errorf("登录提示未翻译 %v", tt.Texts())
+	}
+}
+
+func TestLoginDarkSurface(t *testing.T) {
+	v := NewViewShell(func(state.Effect) {})
+	v.ApplyModel(fixturePhone())
+	tt := ui.NewTester(v.View, 420, 520)
+	tt.Advance(time.Second)
+	r, g, b, _ := tt.Image().At(30, 280).RGBA()
+	if b <= r || g > 0x5000 {
+		t.Fatalf("登录背景应使用深蓝色 %x %x %x", r, g, b)
 	}
 }

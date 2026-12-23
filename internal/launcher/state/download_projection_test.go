@@ -8,16 +8,20 @@ import (
 )
 
 func TestActivePreloadProjectionExplainsGameRunningRateCap(t *testing.T) {
-	for _, tt := range []struct{ user, want int }{{0, 512}, {128, 128}, {512, 512}, {2048, 512}} {
+	for _, tt := range []struct{ user, game, want int }{{0, 0, 0}, {2048, 0, 2048}, {0, 512, 512}, {128, 512, 128}, {2048, 512, 512}} {
 		m := downloadModel()
 		m.Download.Kind = DownloadPreload
 		m.Download.Phase = DownloadRunning
 		m.Download.Stage = StageNetwork
 		m.Download.GameRunning = true
 		m.Download.Settings.RateLimitKiB = tt.user
+		m.Station.GameLimitKiB = int64(tt.game)
 		m.Download.Rate = 42
 		p := PresentDownload(m)
 		want := fmt.Sprintf("游戏运行中，预下载限速上限为 %d KiB/s", tt.want)
+		if tt.want == 0 {
+			want = ""
+		}
 		if p.Note != want || p.Rate != 42 || !p.ShowRate {
 			t.Fatalf("cap=%d: %+v", tt.user, p)
 		}

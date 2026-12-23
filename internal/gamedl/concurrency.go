@@ -7,6 +7,7 @@ import (
 )
 
 type concurrencyLimits struct {
+	paused                          bool
 	mu                              sync.Mutex
 	files, connections, activeFiles int
 	changed                         chan struct{}
@@ -36,6 +37,18 @@ func (e *Engine) SetConcurrencyLimits(files, connections int) error {
 	}
 	return nil
 }
+
+// SetNetworkPaused 设置独立于用户取消和手动暂停的请求准入开关。
+func (e *Engine) SetNetworkPaused(paused bool) {
+	l := &e.admission
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.paused != paused {
+		l.paused = paused
+		l.wakeLocked()
+	}
+}
+
 func (l *concurrencyLimits) acquire(ctx context.Context, f *fileTransfer) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -46,7 +59,7 @@ func (l *concurrencyLimits) acquire(ctx context.Context, f *fileTransfer) error 
 		if f != nil {
 			available = f.activeRequests < l.connections
 		}
-		if available {
+		if available && !l.paused {
 			if f == nil {
 				l.activeFiles++
 			} else {

@@ -4,6 +4,7 @@ package launcher
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -22,7 +23,7 @@ func (s *Shell) updateTransferPeek() {
 	primary := state.Present(s.Model)
 	canPeek := s.canPeekTransfer(primary)
 	bounds := sig.dockEl.Bounds()
-	onActions := sig.dockPtrInside && bounds.H > 0 && sig.dockPtrY >= bounds.H-homeDockHeight
+	onActions := sig.dockPtrInside && bounds.H > 0 && sig.dockPtrY >= bounds.H-s.dockHeight()
 	if !canPeek || s.Model.HomeAccounts.Open || !sig.dockPtrInside {
 		s.transferPeek = false
 	} else if onActions {
@@ -31,9 +32,19 @@ func (s *Shell) updateTransferPeek() {
 	syncBoolSignal(sig.transferPeek, s.transferPeek)
 }
 
-// homeNormalDockMount mounts the floating Prismatic Liquid Glass launch console
-// stably in the lower-right corner so hover peek and stamina popover stay alive
-// across 1-second ticks and progress updates.
+// 保持右下角操作区挂载，避免计时和进度刷新关闭任务详情与体力便签。
+func (s *Shell) dockHeight() float32 {
+	if s.radioHome() {
+		return stationLaunchHeight
+	}
+	return homeDockHeight
+}
+
+func (s *Shell) showAccountMenu() bool {
+	m := s.Model
+	return !m.Station.Privacy && (m.HomeAccounts.Count > 0 || s.stationTheme()) && !state.Present(m).LocateExisting
+}
+
 func (s *Shell) homeNormalDockMount() {
 	sig := s.ensureSignals()
 
@@ -52,7 +63,13 @@ func (s *Shell) homeNormalDockMount() {
 	})
 
 	dock := ui.Column().Key("home-dock").
-		Style(style.Position(style.Absolute), style.Right(dockRight), style.Bottom(homeBottom), style.Align(style.End)).
+		Style(style.Position(style.Absolute), style.Right(dockRight), style.Bottom(func() style.Length {
+			_ = sig.homeDock.Get()
+			if s.radioHome() {
+				return style.Px(stationDockBottom)
+			}
+			return style.Px(homeBottom)
+		}), style.Align(style.End)).
 		Ref(&sig.dockEl).
 		OnPointerMove(func(_, py float32) {
 			sig.dockPtrInside = true
@@ -68,6 +85,29 @@ func (s *Shell) homeNormalDockMount() {
 		})
 
 	dock.Children(func() {
+		ui.Dynamic(func() {
+			_ = sig.homeDock.Get()
+			p := state.PresentPreload(s.Model)
+			if s.radioHome() && p.Visible && !s.Model.HomeAccounts.Open {
+				ui.Row().Style(style.Width(stationLaunchWidth+stationLaunchHeight+homeDockCompanionGap), style.Padding(14, 16), style.Align(style.Center), style.Gap(14), style.Radius(18), style.Background(albumBase), style.BorderWidth(1), style.BorderColor(hairline)).Children(func() {
+					ui.Box().Style(style.Width(42), style.Height(42), style.Align(style.Center), style.Justify(style.Center), style.Background(s.tone().Mix(bezel, .87)), style.TextColor(s.toneText()), style.Radius(21)).Children(func() { glyph("\uE896", 20) })
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+						title := Localize("预下载")
+						v := s.Model.Download.PreloadVersion
+						if p.Label == "预下载" {
+							title = Localize("预下载已开放")
+							v = state.PresentDownload(s.Model).PreloadOfferVersion
+						}
+						ui.Text(title).Style(style.FontSize(16), style.FontWeight(700), style.SingleLine(true)).Tooltip(title)
+						if v != "" {
+							mono(v, 14).Style(style.TextColor(s.toneText()))
+						}
+					})
+					s.homePreloadChip(p)
+				})
+				ui.Box().Style(style.Height(12))
+			}
+		})
 		// Upper slot: 0=none, 1=transfer peek summary, 2=telemetry & account ribbon.
 		ui.DynamicOn(func() uint8 {
 			_ = sig.homeDock.Get()
@@ -79,7 +119,7 @@ func (s *Shell) homeNormalDockMount() {
 			}
 			_, hasStamina := s.homeStaminaAvailable()
 			hasPlayTime := s.homePlayTimeAvailable()
-			hasAccounts := s.Model.HomeAccounts.Count > 0 && !primary.LocateExisting
+			hasAccounts := s.showAccountMenu()
 			if hasAccounts || hasStamina || hasPlayTime {
 				return 2
 			}
@@ -99,8 +139,7 @@ func (s *Shell) homeNormalDockMount() {
 				ui.Show(func() bool {
 					_ = sig.homeDock.Get()
 					m := s.Model
-					primary := state.Present(m)
-					return m.HomeAccounts.Count > 0 && !primary.LocateExisting && m.HomeAccounts.Open
+					return s.showAccountMenu() && m.HomeAccounts.Open
 				}, func() {
 					accWrap := ui.Column().Key("home-accounts-wrap").Style(s.popupTransitionAttrs()...)
 					accWrap.Children(func() {
@@ -140,8 +179,7 @@ func (s *Shell) homeNormalDockMount() {
 					ui.Dynamic(func() {
 						_ = sig.homeDock.Get()
 						m := s.Model
-						primary := state.Present(m)
-						if m.HomeAccounts.Count > 0 && !primary.LocateExisting {
+						if s.showAccountMenu() {
 							current := m.HomeAccounts.Accounts[0]
 							for i := 0; i < int(m.HomeAccounts.Count); i++ {
 								if m.HomeAccounts.Accounts[i].ID == m.HomeAccounts.Current {
@@ -161,13 +199,14 @@ func (s *Shell) homeNormalDockMount() {
 			primary := state.Present(s.Model)
 			p := state.PresentDownload(s.Model)
 			preload := state.PresentPreload(s.Model)
-			ui.Row().Key("home-dock-actions").Style(style.Height(homeDockHeight), style.Align(style.Center), style.Gap(homePreloadChipGap)).Children(func() {
-				if preload.Visible {
+			height := s.dockHeight()
+			ui.Row().Key("home-dock-actions").Style(style.Height(height), style.Align(style.Center), style.Gap(homePreloadChipGap)).Children(func() {
+				if preload.Visible && !s.radioHome() {
 					s.homePreloadChip(preload)
 				}
-				ui.Row().Key("home-dock-row").Style(style.Height(homeDockHeight), style.Align(style.Center), style.Gap(homeDockCompanionGap)).Children(func() {
+				ui.Row().Key("home-dock-row").Style(style.Height(height), style.Align(style.Center), style.Gap(homeDockCompanionGap)).Children(func() {
 					s.homeDockPrimary(primary, p)
-					s.homeDockIcon("home-dock-game-settings", "游戏设置", "\uE713", func() {
+					s.homeDockIcon("home-dock-game-settings", Localize("游戏设置"), "\uE713", func() {
 						s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.GameSettings})
 					})
 				})
@@ -185,18 +224,27 @@ func (s *Shell) homeNormalDockMount() {
 // own percentage so a running preload never moves into the launch capsule.
 func (s *Shell) homePreloadChip(p state.PreloadPresentation) {
 	toneText := s.toneText()
-	b := ui.ButtonBase().Key("home-preload").Label(p.Label).Tooltip(p.Detail).
+	b := ui.ButtonBase().Key("home-preload").Label(Localize(p.Label)).Tooltip(versionDetail(p.Detail, p.DetailVersion)).
 		Style(
 			style.Width(homePreloadChipWidth), style.Height(homeDockHeight), style.Padding(0, 14), style.Gap(6),
 			style.Align(style.Center), style.Justify(style.Center), style.Radius(homeDockHeight/2), style.TextColor(paper),
 			style.Shadow(style.BoxShadow{X: 0, Y: 12, Blur: 30, Spread: -2, Color: style.RGBA(0, 0, 0, .30)}),
 			style.FocusVisible(style.Of(style.BorderWidth(1), style.BorderColor(toneText))),
 		).DimDisabled(true).Disabled(!p.Enabled).
-		Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .26), Interactive: s.motion() && p.Enabled, Accent: toneText, OpaqueFill: style.Hex("#161922")})
+		Style(style.Background(albumBase))
 
+	if s.radioHome() {
+		b.Style(style.Width(144), style.Height(38), style.Radius(10), style.Background(s.tone().Mix(bezel, .82)), style.TextColor(toneText))
+	}
 	b.Children(func() {
-		glyph("\uE896", 14)
-		ui.Text(p.Label).Style(style.FontSize(downloadCaptionSize), style.FontWeight(600), style.SingleLine(true)).PassThrough(true)
+		if !s.radioHome() {
+			glyph("\uE896", 14)
+		}
+		label := Localize(p.Label)
+		if s.radioHome() && p.Label == "预下载" {
+			label = Localize("开始预下载")
+		}
+		ui.Text(label).Style(style.FontSize(downloadCaptionSize), style.FontWeight(600), style.SingleLine(true)).PassThrough(true)
 		if p.ShowBar {
 			mono(fmt.Sprintf("%d%%", min(max(p.Percent, 0), 100)), 12).Style(style.FontWeight(600), style.TextColor(toneText))
 		}
@@ -216,8 +264,13 @@ func (s *Shell) homeDockIcon(key, label, icon string, act func()) ui.Element {
 			style.FocusVisible(style.Of(style.BorderWidth(1), style.BorderColor(toneText))),
 			style.Pressed(style.Opacity(.84)),
 		).
-		Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .26), Interactive: s.motion(), Accent: toneText, OpaqueFill: style.Hex("#161922")})
-	return b.Children(func() { glyph(icon, gameSettingsIconSize) }).OnClick(act)
+		Style(style.Background(albumBase))
+	if s.radioHome() {
+		b.Style(style.Width(stationLaunchHeight), style.Height(stationLaunchHeight), style.Radius(stationLaunchHeight/2), style.Background(albumBase), style.BorderWidth(1), style.BorderColor(hairline))
+	}
+	b.Style(style.Hover(style.Background(albumBase.Mix(paper, .09))), s.colorTransition())
+	s.buttonGlyph(b, icon, gameSettingsIconSize)
+	return b.OnClick(act)
 }
 
 func (s *Shell) homeDockPrimary(p state.Presentation, d state.DownloadPresentation) {
@@ -225,23 +278,32 @@ func (s *Shell) homeDockPrimary(p state.Presentation, d state.DownloadPresentati
 	tone := s.tone()
 	fg := s.onTone()
 	toneText := s.toneText()
-	companion := accentCompanion(tone)
+
 	prominent := p.Enabled && !p.Task
 
 	attrs := []style.Attr{
 		style.Width(homeDockPrimaryWidth), style.Height(homeDockHeight), style.Padding(0, 12), style.Gap(10),
 		style.Align(style.Center), style.Justify(style.Center), style.Radius(homeDockHeight / 2), style.Overflow(style.Clip),
 	}
+	if s.radioHome() {
+		attrs = append(attrs, style.Width(stationLaunchWidth), style.Height(stationLaunchHeight), style.Padding(0, 24, 0, 7), style.Radius(stationLaunchHeight/2))
+	}
 	if prominent {
 		hoverShadow := style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 40, Spread: -2, Color: tone.Alpha(.52)})
 		attrs = append(attrs,
 			style.TextColor(fg),
-			style.Shadow(style.BoxShadow{X: 0, Y: 14, Blur: 33, Spread: -2, Color: tone.Alpha(.27)}),
+			style.Shadow(style.BoxShadow{X: 0, Y: 14, Blur: 33, Spread: -2, Color: tone.Alpha(.15)}),
 			style.Hover(hoverShadow),
 			style.FocusVisible(style.Of(hoverShadow, style.BorderWidth(1.5), style.BorderColor(fg))),
 		)
 		if s.motion() {
-			attrs = append(attrs, ui.Animate(&ui.Transition{Shadow: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}}))
+			transition := &ui.Transition{Shadow: true, Animation: ui.Animation{Duration: 180 * time.Millisecond}}
+			if s.radioHome() {
+				transition.Pose = true
+				transition.Animation = ui.Animation{Duration: 120 * time.Millisecond, Ease: pageEaseOut}
+				attrs = append(attrs, style.Pressed(style.Scale(launchPressScale)))
+			}
+			attrs = append(attrs, ui.Animate(transition))
 		}
 	} else {
 		attrs = append(attrs,
@@ -251,24 +313,25 @@ func (s *Shell) homeDockPrimary(p state.Presentation, d state.DownloadPresentati
 		)
 	}
 	hovered := ui.NewSignal(false)
-	b := ui.ButtonBase().Key("home-dock-primary").Label(p.Primary).Style(attrs...).DimDisabled(false).Disabled(!p.Enabled).
+	b := ui.ButtonBase().Key("home-dock-primary").Label(Localize(p.Primary)).Style(attrs...).DimDisabled(false).Disabled(!p.Enabled).
 		OnHover(func(in bool) { hovered.Set(in) })
 	if p.Detail != "" {
-		b.Tooltip(p.Detail)
+		b.Tooltip(versionDetail(p.Detail, p.DetailVersion))
 	}
 	if prominent {
 		b.Draw(func(pt *ui.Painter, r ui.Rect) {
-			fill, glow := tone, float32(.52)
+			fill := tone
 			switch {
 			case pt.Pressed():
-				fill, glow = tone.Mix(ink, .14), .22
+				fill = tone.Mix(ink, .14)
 			case pt.Hovered():
-				fill, glow = tone.Mix(pureWhite, .14), 1.0
+				fill = tone.Mix(pureWhite, .14)
 			}
-			paintJewelCapsule(pt, r, r.H/2, fill, companion, glow)
+
+			pt.Fill(r, fill, r.H/2)
 		})
 	} else {
-		b.Material(liquidGlass{Tint: style.RGBA(12, 16, 28, .32), Clarity: .22, Interactive: s.motion() && p.Enabled, Accent: toneText, OpaqueFill: style.Hex("#161922")})
+		b.Style(style.Background(albumBase))
 	}
 
 	progress := (p.Task || s.Model.Download.Phase == state.DownloadRebuilding || s.Model.Download.Phase == state.DownloadCommitting) && d.ShowProgress
@@ -276,18 +339,18 @@ func (s *Shell) homeDockPrimary(p state.Presentation, d state.DownloadPresentati
 	if progress {
 		fraction := min(max(float64(d.Downloaded)/float64(d.Total), 0), 1)
 		pct := fmt.Sprintf("%.0f%%", fraction*100)
-		description := p.Status + " · " + pct
+		description := Localize(p.Status) + " · " + pct
 		if d.ShowETA {
 			eta = formatDuration(d.ETA)
-			description += " · 预计剩余 " + eta
+			description += Localize(" · 预计剩余 ") + eta
 		}
 		b.Description(description)
 		action := ""
 		switch p.Primary {
 		case "暂停下载":
-			action = "暂停"
+			action = Localize("暂停")
 		case "继续下载":
-			action = "继续"
+			action = Localize("继续")
 		}
 		b.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 			if fraction <= 0.005 || r.W <= 36 {
@@ -320,7 +383,7 @@ func (s *Shell) homeDockPrimary(p state.Presentation, d state.DownloadPresentati
 						ui.Text(action).Style(style.FontSize(downloadBodySize), style.FontWeight(600), style.SingleLine(true))
 						return
 					}
-					ui.Text(p.Status).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true))
+					ui.Text(Localize(p.Status)).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true))
 					if eta != "" {
 						ui.Row().Style(style.Align(style.Center), style.Gap(3), style.TextColor(muted)).PassThrough(true).Children(func() {
 							glyph("\uE895", 10)
@@ -348,7 +411,7 @@ func (s *Shell) homeDockPrimary(p state.Presentation, d state.DownloadPresentati
 				pt.Fill(ui.Rect{X: r.X + 5, Y: r.Y + 5, W: 8, H: 8}, wishPityGreen, 4)
 			})
 			ui.Column().PassThrough(true).Children(func() {
-				ui.Text(p.Primary).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true))
+				ui.Text(Localize(p.Primary)).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true))
 				mono(formatDuration(int64(elapsed.Seconds())), 11).Style(style.TextColor(muted))
 			})
 		})
@@ -360,6 +423,20 @@ func (s *Shell) homeDockPrimary(p state.Presentation, d state.DownloadPresentati
 				icon = "\uE896"
 			case "启动游戏", "重试启动":
 				icon = "\uE768"
+			}
+			if s.radioHome() && prominent && icon != "" {
+				s.launchRecord(hovered, icon, tone, fg)
+				size := float32(26)
+				title := Localize(p.Primary)
+				if len([]rune(title)) > 8 {
+					size = 18
+				}
+				ui.Text(title).Style(style.Grow(1), style.MinWidth(0), style.FontWeight(700), style.FontSize(size), style.SingleLine(true), style.TextAlign(style.Center)).PassThrough(true)
+				ui.Row().Style(style.Gap(-6)).PassThrough(true).Children(func() {
+					glyph("\uE76C", 15)
+					glyph("\uE76C", 15)
+				})
+				return
 			}
 			if icon != "" {
 				// Signature "异环" orbital medallion framing the primary action glyph.
@@ -379,7 +456,7 @@ func (s *Shell) homeDockPrimary(p state.Presentation, d state.DownloadPresentati
 			if fg == pureWhite {
 				labelAttrs = append(labelAttrs, ui.TextShadow(0, 1, 6, style.RGBA(0, 0, 0, .35)))
 			}
-			ui.Text(p.Primary).Style(labelAttrs...).PassThrough(true)
+			ui.Text(Localize(p.Primary)).Style(labelAttrs...).PassThrough(true)
 		})
 	}
 	b.OnClick(func() { s.Dispatch(state.Event{Kind: state.Primary}) })
@@ -401,13 +478,13 @@ func (s *Shell) homeTransferSummary(p state.DownloadPresentation) {
 	case d.Phase == state.DownloadSuspended:
 		dotColor = muted
 	}
-	card := ui.Column().Key("home-transfer-summary").Role(ui.RoleGroup).Label("下载详情").
-		Style(style.Width(homeTransferWidth), style.Padding(homeTransferPaddingY, homeDockPopupInset, homeTransferPaddingY, homeDockPopupInset), style.Gap(homeTransferGap), style.Radius(homeDockPopupRadius), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 42, Spread: -2, Color: style.RGBA(0, 0, 0, .40)})).Material(liquidGlass{Tint: style.RGBA(12, 15, 26, .54), Clarity: .26, Accent: toneText, OpaqueFill: style.Hex("#161922")})
+	card := ui.Column().Key("home-transfer-summary").Role(ui.RoleGroup).Label(Localize("下载详情")).
+		Style(style.Width(homeTransferWidth), style.Padding(homeTransferPaddingY, homeDockPopupInset, homeTransferPaddingY, homeDockPopupInset), style.Gap(homeTransferGap), style.Radius(homeDockPopupRadius), style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 42, Spread: -2, Color: style.RGBA(0, 0, 0, .40)})).Style(style.Background(albumBase))
 
 	card.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(7)).Children(func() {
 			ui.Box().Style(style.Width(homeTransferDotSize), style.Height(homeTransferDotSize), style.Radius(homeTransferDotSize/2), style.Background(dotColor), style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 6, Spread: 0, Color: dotColor.Alpha(.65)})).PassThrough(true)
-			ui.Text(p.StageText).Style(style.Grow(1), style.MinWidth(0), style.FontSize(homeTransferTitleSize), style.FontWeight(600), style.TextColor(paper), style.SingleLine(true))
+			ui.Text(Localize(p.StageText)).Style(style.Grow(1), style.MinWidth(0), style.FontSize(homeTransferTitleSize), style.FontWeight(600), style.TextColor(paper), style.SingleLine(true))
 			if p.CanCancel {
 				s.homeTransferCancelButton()
 			}
@@ -421,7 +498,7 @@ func (s *Shell) homeTransferSummary(p state.DownloadPresentation) {
 				if p.ShowETA {
 					ui.Row().Style(style.Align(style.Center), style.Gap(3), style.TextColor(muted)).Children(func() {
 						glyph("\uE895", 11)
-						mono("剩 "+formatDuration(p.ETA), homeTransferMetaSize)
+						mono(Localize("剩 ")+formatDuration(p.ETA), homeTransferMetaSize)
 					})
 				}
 			})
@@ -433,7 +510,7 @@ func (s *Shell) homeTransferSummary(p state.DownloadPresentation) {
 			if d.Phase == state.DownloadSuspended {
 				barFill = muted.Alpha(.72)
 			}
-			ui.ProgressBar(fraction).Key("home-transfer-progress").Label("当前阶段进度").
+			ui.ProgressBar(fraction).Key("home-transfer-progress").Label(Localize("当前阶段进度")).
 				Style(style.Width(style.Fill), style.Height(homeTransferBarHeight), style.MinHeight(homeTransferBarHeight), style.Background(style.Transparent)).PassThrough(true).Draw(func(pt *ui.Painter, r ui.Rect) {
 				pt.Fill(r, style.RGBA(255, 255, 255, .12), homeTransferBarHeight/2)
 				if barValue > 0 {
@@ -455,17 +532,17 @@ func (s *Shell) homeTransferSummary(p state.DownloadPresentation) {
 				mono(bytes, homeTransferMetaSize).Style(style.TextColor(paper))
 				ui.Box().Style(style.Grow(1))
 				if (d.Stage == state.StageVerify || d.Stage == state.StageApply || d.Stage == state.StageCommit) && p.FilesTotal > 0 {
-					mono(fmt.Sprintf("%d / %d 文件", p.FilesDone, p.FilesTotal), homeTransferMetaSize).Style(style.TextColor(muted))
+					mono(fmt.Sprintf(Localize("%d / %d 文件"), p.FilesDone, p.FilesTotal), homeTransferMetaSize).Style(style.TextColor(muted))
 				}
 			})
 		}
 		if p.NextAction != "" {
 			if isWarning {
 				ui.Box().Style(style.Width(style.Fill), style.Padding(5, 8), style.Radius(7), style.Background(homeTransferNoteFill), style.BorderWidth(1), style.BorderColor(warning.Alpha(.28))).Children(func() {
-					ui.Text(p.NextAction).Style(style.FontSize(homeTransferMetaSize), style.MaxLines(2), style.TextColor(warning))
+					ui.Text(Localize(p.NextAction)).Style(style.FontSize(homeTransferMetaSize), style.MaxLines(2), style.TextColor(warning))
 				})
 			} else {
-				ui.Text(p.NextAction).Style(style.FontSize(homeTransferMetaSize), style.MaxLines(2), style.TextColor(muted))
+				ui.Text(Localize(p.NextAction)).Style(style.FontSize(homeTransferMetaSize), style.MaxLines(2), style.TextColor(muted))
 			}
 		}
 	})
@@ -485,9 +562,46 @@ func (s *Shell) homeTransferCancelButton() {
 	if tr := s.colorTransition(); tr != (style.Attr{}) {
 		attrs = append(attrs, tr)
 	}
-	b := ui.ButtonBase().Key("home-download-cancel").Label("取消任务").Tooltip("取消当前任务").Style(attrs...)
+	b := ui.ButtonBase().Key("home-download-cancel").Label(Localize("取消任务")).Tooltip(Localize("取消当前任务")).Style(attrs...)
 	b.Children(func() {
 		glyph("\uE8BB", 9)
-		ui.Text("取消任务").Style(style.FontSize(homeTransferMetaSize), style.SingleLine(true)).PassThrough(true)
+		ui.Text(Localize("取消任务")).Style(style.FontSize(homeTransferMetaSize), style.SingleLine(true)).PassThrough(true)
 	}).OnClick(s.confirmDownloadCancel)
+}
+
+func (s *Shell) launchRecord(hovered *ui.Signal[bool], icon string, tone, fg style.Color) {
+	angle := 0.0
+	disc := ui.Box().Style(style.Width(62), style.Height(62), style.Align(style.Center), style.Justify(style.Center), style.TextColor(fg)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+		x, y := r.X+r.W/2, r.Y+r.H/2
+		cityCircle(p, x, y, 31, fg)
+		for i := range 6 {
+			cityRing(p, x, y, 28-float32(i)*2, 1, tone.Alpha(.25))
+		}
+		stationArc(p, x, y, 26, 2.6, angle+3.34, angle+4.46, tone.Alpha(.65))
+		stationArc(p, x, y, 26, 2.6, angle+.2, angle+1.32, tone.Alpha(.65))
+		cityCircle(p, x, y, 15, tone)
+	})
+	disc.Children(func() {
+		glyph(icon, 19)
+		if s.motion() {
+			ui.DynamicOn(hovered.Get, func(over bool) {
+				// 两束反光相隔半圈，移出时缩短余下的滑行。
+				start := ui.Current().Now()
+				from := math.Mod(angle, math.Pi)
+				duration := launchTurnDuration
+				if !over {
+					if from == 0 {
+						return
+					}
+					duration = popupExitDuration
+				}
+				ui.OnFrame(func(frame ui.Frame) bool {
+					t := min(1, float64(frame.Now.Sub(start))/float64(duration))
+					angle = math.Pi - (math.Pi-from)*(1-t)*(1-t)*(1-t)
+					disc.Repaint()
+					return t < 1
+				})
+			})
+		}
+	})
 }

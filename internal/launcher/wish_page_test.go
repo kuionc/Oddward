@@ -25,6 +25,9 @@ func TestWishWarningBarsRemainDistinctFromArbitraryTone(t *testing.T) {
 			c.SetTheme(s.theme)
 			s.wishPage(wishPageData{Archive: a, Stats: gacha.Statistics(a)})
 		}, 1280, 720)
+		if _, ok := tt.AccessByRole(ui.RoleGroup, "S 级出货趋势"); !ok {
+			t.Fatal("缺少卡池走势")
+		}
 		boosted, ok := tt.AccessByRole(ui.RoleButton, "11001，75 抽，2026-11-15 04:00")
 		if !ok {
 			t.Fatal("boosted fixture record missing")

@@ -85,7 +85,7 @@ func (s *Shell) ensureGalleryVideo(asset GalleryAsset) {
 	s.closeGalleryVideo()
 	v.videoAssetID = asset.ID
 	if s.OpenGalleryVideo == nil {
-		v.videoErr = "视频播放器在当前测试环境中未启用"
+		v.videoErr = Localize("视频播放器在当前测试环境中未启用")
 		return
 	}
 	p, err := s.OpenGalleryVideo(asset.PrimaryPath)
@@ -213,7 +213,7 @@ func (s *Shell) galleryPreparedAssetMeta(idx int, asset GalleryAsset) galleryPre
 		if m.id == asset.ID && m.tileKey != "" {
 			return *m
 		}
-		dur := "视频"
+		dur := Localize("视频")
 		if asset.IsVideo() && asset.DurationMS > 0 {
 			dur = formatGalleryDuration(asset.DurationMS)
 		}
@@ -226,7 +226,7 @@ func (s *Shell) galleryPreparedAssetMeta(idx int, asset GalleryAsset) galleryPre
 		}
 		return *m
 	}
-	dur := "视频"
+	dur := Localize("视频")
 	if asset.IsVideo() && asset.DurationMS > 0 {
 		dur = formatGalleryDuration(asset.DurationMS)
 	}
@@ -371,10 +371,10 @@ func (s *Shell) galleryDateRows(cols int, loc *time.Location) []galleryRow {
 
 func formatGalleryDateGroup(t time.Time, loc *time.Location) string {
 	if t.IsZero() {
-		return "未知日期"
+		return Localize("未知日期")
 	}
 	local := t.In(loc)
-	return fmt.Sprintf("%04d年%02d月%02d日", local.Year(), local.Month(), local.Day())
+	return fmt.Sprintf(Localize("%04d年%02d月%02d日"), local.Year(), local.Month(), local.Day())
 }
 
 func (s *Shell) applyGalleryEffect(f state.Effect) bool {
@@ -488,15 +488,15 @@ func (s *Shell) applyGalleryEffect(f state.Effect) bool {
 		switch f.Kind {
 		case state.EffectGalleryPickArchiveDir:
 			if pickDir != nil {
-				res.path, res.err = pickDir(ctx, "选择海特洛相册归档目录")
+				res.path, res.err = pickDir(ctx, Localize("选择海特洛相册归档目录"))
 			}
 		case state.EffectGalleryPickCustomSource:
 			if pickDir != nil {
-				res.path, res.err = pickDir(ctx, "添加自定义媒体目录")
+				res.path, res.err = pickDir(ctx, Localize("添加自定义媒体目录"))
 			}
 		case state.EffectGalleryPickExportDir:
 			if pickDir != nil {
-				res.path, res.err = pickDir(ctx, "选择批量导出文件夹")
+				res.path, res.err = pickDir(ctx, Localize("选择批量导出文件夹"))
 			}
 		case state.EffectGalleryPickExportSingle:
 			if pickExport != nil {
@@ -775,7 +775,7 @@ func (s *Shell) handleGalleryResult(r galleryResult) {
 	case state.EffectGalleryScan:
 		msg := ""
 		if r.scan.Archived > 0 {
-			msg = fmt.Sprintf("扫描完成 · 自动归档 %d 项媒体", r.scan.Archived)
+			msg = fmt.Sprintf(Localize("扫描完成 · 自动归档 %d 项媒体"), r.scan.Archived)
 		}
 		s.Dispatch(state.Event{
 			Kind:    state.GalleryScanCompleted,
@@ -789,7 +789,7 @@ func (s *Shell) handleGalleryResult(r galleryResult) {
 		s.Dispatch(state.Event{
 			Kind:    state.GalleryScanCompleted,
 			Token:   s.Model.Gallery.ScanToken,
-			Message: fmt.Sprintf("索引已重建 · 共发现 %d 项媒体（收藏与相册已保留）", r.scan.FilesSeen),
+			Message: fmt.Sprintf(Localize("索引已重建 · 共发现 %d 项媒体（收藏与相册已保留）"), r.scan.FilesSeen),
 			Gallery: state.GalleryPayload{DiskFull: r.scan.DiskFull},
 		})
 
@@ -809,7 +809,7 @@ func (s *Shell) handleGalleryResult(r galleryResult) {
 		s.Dispatch(state.Event{
 			Kind:    state.GalleryActionCompleted,
 			Token:   f.Token,
-			Message: "相册设置已保存",
+			Message: Localize("相册设置已保存"),
 			Enabled: true,
 			Focused: true, // rescan & resync watcher on settings change
 		})
@@ -818,7 +818,7 @@ func (s *Shell) handleGalleryResult(r galleryResult) {
 		s.Dispatch(state.Event{
 			Kind:    state.GalleryActionCompleted,
 			Token:   f.Token,
-			Message: "已添加自定义媒体目录",
+			Message: Localize("已添加自定义媒体目录"),
 			Enabled: true,
 			Focused: true,
 		})
@@ -827,19 +827,19 @@ func (s *Shell) handleGalleryResult(r galleryResult) {
 		s.Dispatch(state.Event{
 			Kind:    state.GalleryActionCompleted,
 			Token:   f.Token,
-			Message: "已移除自定义目录（本地文件未删除）",
+			Message: Localize("已移除自定义目录（本地文件未删除）"),
 			Enabled: true,
 		})
 
 	case state.EffectGalleryArchiveExisting:
-		msg := fmt.Sprintf("已归档 %d 项游戏媒体", r.archive.Archived)
+		msg := fmt.Sprintf(Localize("已归档 %d 项游戏媒体"), r.archive.Archived)
 		if r.archive.Archived == 0 && r.archive.Dedups == 0 {
-			msg = "所有可用游戏媒体均已归档"
+			msg = Localize("所有可用游戏媒体均已归档")
 		} else if r.archive.Dedups > 0 {
-			msg += fmt.Sprintf("（去重跳过 %d 项）", r.archive.Dedups)
+			msg += fmt.Sprintf(Localize("（去重跳过 %d 项）"), r.archive.Dedups)
 		}
 		if r.archive.DiskFull {
-			msg = "磁盘空间不足，归档已提前停止；源文件保持完好"
+			msg = Localize("磁盘空间不足，归档已提前停止；源文件保持完好")
 		}
 		s.Dispatch(state.Event{
 			Kind:    state.GalleryActionCompleted,
@@ -850,14 +850,14 @@ func (s *Shell) handleGalleryResult(r galleryResult) {
 		})
 
 	case state.EffectGalleryArchiveBatch:
-		msg := fmt.Sprintf("已归档 %d 项所选媒体", r.archive.Archived)
+		msg := fmt.Sprintf(Localize("已归档 %d 项所选媒体"), r.archive.Archived)
 		if r.archive.Archived == 0 && r.archive.Dedups == 0 {
-			msg = "所选媒体均已有归档副本或不可归档"
+			msg = Localize("所选媒体均已有归档副本或不可归档")
 		} else if r.archive.Dedups > 0 {
-			msg += fmt.Sprintf("（去重跳过 %d 项）", r.archive.Dedups)
+			msg += fmt.Sprintf(Localize("（去重跳过 %d 项）"), r.archive.Dedups)
 		}
 		if r.archive.DiskFull {
-			msg = "磁盘空间不足，批量归档已停止；源文件保持完好"
+			msg = Localize("磁盘空间不足，批量归档已停止；源文件保持完好")
 		}
 		s.Dispatch(state.Event{
 			Kind:    state.GalleryActionCompleted,
@@ -868,44 +868,44 @@ func (s *Shell) handleGalleryResult(r galleryResult) {
 		})
 
 	case state.EffectGalleryArchiveAsset:
-		msg := "已归档到 Oddward 相册目录"
+		msg := Localize("已归档到 Oddward 相册目录")
 		if r.dedup {
-			msg = "该媒体已有相同内容的归档副本"
+			msg = Localize("该媒体已有相同内容的归档副本")
 		}
 		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: msg, Enabled: true})
 
 	case state.EffectGalleryDeleteArchive:
-		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: "已删除 Oddward 归档副本（源文件未改动）", Enabled: true})
+		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: Localize("已删除 Oddward 归档副本（源文件未改动）"), Enabled: true})
 
 	case state.EffectGalleryDeleteArchiveBatch:
-		msg := fmt.Sprintf("已删除 %d 项 Oddward 归档副本（源文件未改动）", r.count)
+		msg := fmt.Sprintf(Localize("已删除 %d 项 Oddward 归档副本（源文件未改动）"), r.count)
 		if r.count == 0 {
-			msg = "所选项目中没有可删除的 Oddward 归档副本"
+			msg = Localize("所选项目中没有可删除的 Oddward 归档副本")
 		}
 		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: msg, Enabled: true})
 
 	case state.EffectGalleryPruneMissing:
-		msg := fmt.Sprintf("已清理 %d 条已失效索引记录（未删除任何本地文件）", r.count)
+		msg := fmt.Sprintf(Localize("已清理 %d 条已失效索引记录（未删除任何本地文件）"), r.count)
 		if r.count == 0 {
-			msg = "没有可清理的已失效索引记录"
+			msg = Localize("没有可清理的已失效索引记录")
 		}
 		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: msg, Enabled: true})
 
 	case state.EffectGalleryClearThumbCache:
 		s.gallery.images.generation++
 		s.gallery.images.releaseAllBitmaps()
-		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: "缩略图缓存已清理", Enabled: true})
+		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: Localize("缩略图缓存已清理"), Enabled: true})
 
 	case state.EffectGalleryCopyImage:
-		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: "图片已复制到剪贴板"})
+		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: Localize("图片已复制到剪贴板")})
 
 	case state.EffectGalleryExportSingle:
-		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: "媒体文件已导出"})
+		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: Localize("媒体文件已导出")})
 
 	case state.EffectGalleryExportBatch:
-		msg := fmt.Sprintf("已导出 %d 项媒体", r.export.Exported)
+		msg := fmt.Sprintf(Localize("已导出 %d 项媒体"), r.export.Exported)
 		if r.export.Failed > 0 {
-			msg += fmt.Sprintf("，%d 项失败", r.export.Failed)
+			msg += fmt.Sprintf(Localize("，%d 项失败"), r.export.Failed)
 		}
 		s.Dispatch(state.Event{
 			Kind:    state.GalleryActionCompleted,
@@ -915,64 +915,64 @@ func (s *Shell) handleGalleryResult(r galleryResult) {
 		})
 
 	case state.EffectGallerySetFavorites:
-		msg := "已加入收藏"
+		msg := Localize("已加入收藏")
 		if !f.Enabled {
-			msg = "已取消收藏"
+			msg = Localize("已取消收藏")
 		}
 		if r.count > 1 {
 			if f.Enabled {
-				msg = fmt.Sprintf("已收藏 %d 项媒体", r.count)
+				msg = fmt.Sprintf(Localize("已收藏 %d 项媒体"), r.count)
 			} else {
-				msg = fmt.Sprintf("已取消 %d 项收藏", r.count)
+				msg = fmt.Sprintf(Localize("已取消 %d 项收藏"), r.count)
 			}
 		}
 		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: msg, Enabled: true})
 
 	case state.EffectGalleryCreateAlbum:
 		s.gallery.albumNameInput = ""
-		msg := fmt.Sprintf("已创建相册「%s」", r.album.Name)
+		msg := fmt.Sprintf(Localize("已创建相册「%s」"), r.album.Name)
 		if r.count > 0 {
-			msg = fmt.Sprintf("已创建相册「%s」并加入 %d 项媒体", r.album.Name, r.count)
+			msg = fmt.Sprintf(Localize("已创建相册「%s」并加入 %d 项媒体"), r.album.Name, r.count)
 		}
 		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: msg, Enabled: true})
 
 	case state.EffectGalleryRenameAlbum:
 		s.gallery.renamingAlbumID = 0
 		s.gallery.renameAlbumInput = ""
-		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: "相册名称已更新", Enabled: true})
+		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: Localize("相册名称已更新"), Enabled: true})
 
 	case state.EffectGalleryDeleteAlbum:
 		if s.gallery.renamingAlbumID == f.Gallery.AlbumID {
 			s.gallery.renamingAlbumID = 0
 			s.gallery.renameAlbumInput = ""
 		}
-		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: "已删除自定义相册（照片和视频文件均已保留）", Enabled: true})
+		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: Localize("已删除自定义相册（照片和视频文件均已保留）"), Enabled: true})
 
 	case state.EffectGalleryAddToAlbum:
-		msg := fmt.Sprintf("已加入相册（%d 项）", r.count)
+		msg := fmt.Sprintf(Localize("已加入相册（%d 项）"), r.count)
 		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: msg, Enabled: true})
 
 	case state.EffectGalleryRemoveFromAlbum:
-		msg := "已从相册移出（本地文件未删除）"
+		msg := Localize("已从相册移出（本地文件未删除）")
 		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: msg, Enabled: true})
 
 	case state.EffectGalleryAddTag:
 		s.gallery.tagNameInput = ""
-		msg := fmt.Sprintf("已添加标签 #%s", f.Gallery.Name)
+		msg := fmt.Sprintf(Localize("已添加标签 #%s"), f.Gallery.Name)
 		if r.count > 1 {
-			msg = fmt.Sprintf("已为 %d 项媒体添加标签 #%s", r.count, f.Gallery.Name)
+			msg = fmt.Sprintf(Localize("已为 %d 项媒体添加标签 #%s"), r.count, f.Gallery.Name)
 		}
 		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: msg, Enabled: true})
 
 	case state.EffectGalleryRemoveTag:
-		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: fmt.Sprintf("已移除标签 #%s", f.Gallery.Name), Enabled: true})
+		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: fmt.Sprintf(Localize("已移除标签 #%s"), f.Gallery.Name), Enabled: true})
 
 	case state.EffectGallerySetCustomBackground:
 		s.applyCustomStaticBackgroundWithTone(r.bgImage, r.bgTone)
-		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: "已设为 Oddward 自定义静态背景（可在启动器设置 → 外观中恢复官方背景）"})
+		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: Localize("已设为 Oddward 自定义静态背景（可在启动器设置 → 外观中恢复官方背景）")})
 
 	case state.EffectGalleryClearCustomBackground:
 		s.restoreOfficialBackground()
-		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: "已恢复 Oddward 官方背景"})
+		s.Dispatch(state.Event{Kind: state.GalleryActionCompleted, Token: f.Token, Message: Localize("已恢复 Oddward 官方背景")})
 	}
 }

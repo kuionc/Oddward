@@ -36,6 +36,8 @@ const (
 // a mounted Shell view. All signals are touched strictly on the UI thread;
 // cross-thread wakes pass through Shell.wake() -> Context.Post.
 type shellSignals struct {
+	coverTurn      coverTurn
+	gearSelectedAt time.Time
 	page           *ui.Signal[state.Page]
 	pageDir        *ui.Signal[int8]
 	settingsSecDir *ui.Signal[int8]
@@ -346,6 +348,27 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 		return
 	}
 	var mask dirtyMask
+	if prev.Library != next.Library {
+		mask |= dirtyOverlay | dirtySettings
+	}
+	if prev.Station.Classic != next.Station.Classic {
+		mask |= dirtyAll
+	}
+	if prev.Station.Notices != next.Station.Notices {
+		mask |= dirtyChrome | dirtyOverlay
+	}
+	if prev.Station.Welcome != next.Station.Welcome {
+		mask |= dirtyOverlay
+	}
+	if prev.Station != next.Station {
+		mask |= dirtySettings
+		if prev.Station.Record != next.Station.Record {
+			mask |= dirtyGameData
+		}
+		if prev.Station.StationPreferences != next.Station.StationPreferences {
+			mask |= dirtyStage | dirtyHomeHero | dirtyHomeDock
+		}
+	}
 	if prev.Page != next.Page {
 		s.rx.sig.pageDir.Set(pageTransitionDir(prev.Page, next.Page))
 		mask |= dirtyStage | dirtyChrome | dirtyHomeHero | dirtyHomeDock
@@ -402,7 +425,7 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 		mask |= dirtyHomeHero | dirtyOverlay
 	}
 	if prev.CheckIn != next.CheckIn {
-		mask |= dirtyCheckIn | dirtyGameData | dirtyHomeDock
+		mask |= dirtyCheckIn | dirtyGameData | dirtyHomeDock | dirtyHomeHero
 	}
 	if prev.Wish != next.Wish {
 		mask |= dirtyWish | dirtyOverlay
@@ -439,12 +462,12 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 	if prev.SettingsSection != next.SettingsSection {
 		s.rx.sig.settingsSecDir.Set(settingsSectionDir(prev.SettingsSection, next.SettingsSection))
 	}
-	if prev.SettingsSection != next.SettingsSection || prev.CloseToTray != next.CloseToTray ||
+	if prev.SettingsSection != next.SettingsSection || prev.ShowMaintenance != next.ShowMaintenance || prev.CloseToTray != next.CloseToTray ||
 		prev.CheckUpdates != next.CheckUpdates || prev.Network != next.Network || prev.Update != next.Update ||
 		prev.Storage != next.Storage {
 		mask |= dirtySettings | dirtyChrome | dirtyOverlay
 	}
-	if (prev.SettingsSection != next.SettingsSection || prev.Page != next.Page) &&
+	if (prev.Page != next.Page || prev.SettingsSection != next.SettingsSection) &&
 		next.Page == state.LauncherSettings && next.SettingsSection == state.SettingsNetwork {
 		s.resetDownloadForm()
 	}
@@ -502,7 +525,7 @@ func (s *Shell) rescheduleTimers() {
 	}
 
 	// 1-second timer for running game duration, stamina countdown, or SMS cooldown.
-	needSecond := s.Model.Download.GameRunning || s.Model.PlayTime.ActiveRunning ||
+	needSecond := s.Model.PlayTime.UndoID != 0 || s.Model.Download.GameRunning || s.Model.PlayTime.ActiveRunning ||
 		(s.Model.Wish.Link.Phase == state.WishLinking && s.Model.Wish.Link.Step == state.WishLinkPhone && state.WishLinkCooldown(s.Model.Wish.Link.SMSUntil, s.now) > 0)
 	if !needSecond && s.Model.Page == state.Home && s.Model.Overlay == state.NoOverlay && s.Model.CheckIn.Linked && !s.Model.CheckIn.NeedsRelink {
 		if f, ok := state.ForecastStamina(s.Model.CheckIn.Role, s.now); ok && !f.Full {
@@ -514,6 +537,9 @@ func (s *Shell) rescheduleTimers() {
 			sig.secondCancel = c.After(time.Second, func() {
 				sig.secondCancel = nil
 				s.now = c.Now()
+				if s.Model.PlayTime.UndoID != 0 && !s.now.Before(s.Model.PlayTime.UndoUntil) {
+					s.Dispatch(state.Event{Kind: state.PlayTimeExpire, Now: s.now})
+				}
 				if s.Model.PlayTime.ActiveRunning {
 					today := s.now.Local().Format("2006-01-02")
 					if s.playtime.lastTickDate != "" && s.playtime.lastTickDate != today {
@@ -591,7 +617,7 @@ func (s *Shell) rescheduleTimers() {
 
 func (s *Shell) syncMediaPlayState() {
 	if s.Player != nil && !s.Model.MediaPreview {
-		occluded := s.Model.Page == state.LauncherSettings ||
+		occluded := s.radioHome() || s.Model.Page == state.LauncherSettings ||
 			(s.Model.Page == state.Gallery && (s.Model.Gallery.ViewerOpen || (s.Model.Gallery.ViewMode == state.GalleryViewCanvas && len(s.gallery.assets) > 0)))
 		play := !occluded && s.Model.AnimateBackground()
 		if play && !s.Player.Playing() {

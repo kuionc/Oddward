@@ -21,17 +21,23 @@ import (
 // drawn here instead of shipped as artwork: the launcher must not depend on
 // campaign media, and a generated ring stays legible on light and dark trays.
 func installTray(w *mygo.Window, s *launcher.Shell) {
-	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "显示主界面", Click: func(*mygo.MenuItem, *mygo.Window) { showLauncher(w) }},
-		mygo.Separator(),
-		{Label: "退出 Oddward", Click: func(*mygo.MenuItem, *mygo.Window) { quitFromTray(s) }},
-	})
-	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "oddward", Icon: trayIconPNG(), ToolTip: "Oddward", Menu: menu})
+	show := func() { s.WindowOperated(); showLauncher(w) }
+	menu := func() *mygo.Menu {
+		return mygo.NewMenu([]*mygo.MenuItem{
+			{Label: launcher.Localize("显示主界面"), Click: func(*mygo.MenuItem, *mygo.Window) { show() }},
+			mygo.Separator(),
+			{Label: launcher.Localize("退出 Oddward"), Click: func(*mygo.MenuItem, *mygo.Window) { quitFromTray(s) }},
+		})
+	}
+	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "oddward", Icon: trayIconPNG(), ToolTip: "Oddward", Menu: menu()})
 	if err != nil {
 		log.Printf("tray unavailable: %v", err)
 		return
 	}
-	tray.OnClick(func() { showLauncher(w) })
+	mygo.App.OnLocaleChanged(func(string) { tray.SetMenu(menu()) })
+	tray.OnClick(show)
+	s.WindowVisible = func() bool { return w.IsVisible() && !w.IsMinimized() }
+	s.ShowWindow = func() { showLauncher(w) }
 }
 
 func showLauncher(w *mygo.Window) {

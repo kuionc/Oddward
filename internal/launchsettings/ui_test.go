@@ -11,6 +11,13 @@ import (
 	"github.com/nerv-base/Oddward/internal/launchsettings"
 )
 
+func TestFreshInstallUsesRadioPalette(t *testing.T) {
+	store, _, _ := newStore(t)
+	if mustLoad(t, store).UI.AccentFollow {
+		t.Fatal("新安装应默认使用电台配色")
+	}
+}
+
 func TestLegacyUIChoicesDefaultOnAndImport(t *testing.T) {
 	ctx := context.Background()
 	store, db, file := newStore(t)

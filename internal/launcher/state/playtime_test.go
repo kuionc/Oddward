@@ -151,19 +151,20 @@ func TestPlayTimeConcurrentLoadDoesNotStrandBusyOrErrorBanner(t *testing.T) {
 }
 
 func TestFormatPlayTimeHelpers(t *testing.T) {
-	if got := FormatPlayTimePill(0); got != "0 分钟" {
+	source := func(v string) string { return v }
+	if got := FormatPlayTimePill(0, source); got != "0 分钟" {
 		t.Fatalf("pill 0 = %q", got)
 	}
-	if got := FormatPlayTimePill(45 * time.Second); got != "< 1 分钟" {
+	if got := FormatPlayTimePill(45*time.Second, source); got != "< 1 分钟" {
 		t.Fatalf("pill 45s = %q", got)
 	}
-	if got := FormatPlayTimePill(42 * time.Minute); got != "42 分钟" {
+	if got := FormatPlayTimePill(42*time.Minute, source); got != "42 分钟" {
 		t.Fatalf("pill 42m = %q", got)
 	}
-	if got := FormatPlayTimePill(12*time.Hour + 30*time.Minute); got != "12.5 小时" {
+	if got := FormatPlayTimePill(12*time.Hour+30*time.Minute, source); got != "12.5 小时" {
 		t.Fatalf("pill 12.5h = %q", got)
 	}
-	if got := FormatPlayTimePill(128*time.Hour + 40*time.Minute); got != "128 小时" {
+	if got := FormatPlayTimePill(128*time.Hour+40*time.Minute, source); got != "128 小时" {
 		t.Fatalf("pill 128h = %q", got)
 	}
 	if got := FormatPlayTimeLive(14*time.Minute + 7*time.Second); got != "14:07" {
@@ -172,7 +173,7 @@ func TestFormatPlayTimeHelpers(t *testing.T) {
 	if got := FormatPlayTimeLive(2*time.Hour + 5*time.Minute); got != "2h 05m" {
 		t.Fatalf("live 2h5m = %q", got)
 	}
-	if got := FormatPlayTimeFull(2*time.Hour + 15*time.Minute); got != "2 小时 15 分钟" {
+	if got := FormatPlayTimeFull(2*time.Hour+15*time.Minute, source); got != "2 小时 15 分钟" {
 		t.Fatalf("full 2h15m = %q", got)
 	}
 	if got := FormatPlayTimeShort(2*time.Hour + 5*time.Minute); got != "2h 5m" {

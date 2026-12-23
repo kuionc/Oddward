@@ -35,6 +35,7 @@ type wishPreparedRow struct {
 }
 
 type wishPoolCache struct {
+	locale     string
 	roleID     string
 	count      int
 	firstRec   gacha.Record
@@ -265,31 +266,35 @@ func (s *Shell) wishProjection() wishPageData {
 	}
 	switch w.Failure {
 	case state.WishFailureRoleMismatch:
-		data.FailureTitle, data.FailureBody = "角色档案不一致", "导入文件的角色与目标档案不一致。原档案已保留，请选择对应角色的 JSON。"
+		data.FailureTitle, data.FailureBody = Localize("角色档案不一致"), Localize("导入文件的角色与目标档案不一致。原档案已保留，请选择对应角色的 JSON。")
 	case state.WishFailureFormat:
-		data.FailureTitle, data.FailureBody = "无法识别导入格式", "请选择 Oddward 或 NTEUID 格式的 JSON。原档案已保留。"
+		data.FailureTitle, data.FailureBody = Localize("无法识别导入格式"), Localize("请选择 Oddward 或 NTEUID 格式的 JSON。原档案已保留。")
 	}
 	if w.Confirm.Kind != state.WishConfirmNone {
 		confirm := &wishPageConfirmation{
 			OnAccept: func() { s.Dispatch(state.Event{Kind: state.WishAcceptConfirm}) },
 			OnCancel: func() { s.Dispatch(state.Event{Kind: state.WishCancelConfirm}) },
 		}
+		displayRole := w.Confirm.RoleID
+		if s.Model.Station.Privacy {
+			displayRole = "••••••"
+		}
 		switch w.Confirm.Kind {
 		case state.WishConfirmDelete:
-			confirm.Title, confirm.Accept = "删除本地记录", "删除记录"
-			confirm.Body = fmt.Sprintf("将删除角色 %s 的 %d 条本地记录。此操作只删除启动器中的抽卡档案。", w.Confirm.RoleID, w.Confirm.Count)
+			confirm.Title, confirm.Accept = Localize("删除本地记录"), Localize("删除记录")
+			confirm.Body = fmt.Sprintf(Localize("将删除角色 %s 的 %d 条本地记录。此操作只删除启动器中的抽卡档案。"), displayRole, w.Confirm.Count)
 			if w.Failure == state.WishFailureCorrupt {
-				confirm.Body = fmt.Sprintf("角色 %s 的本地档案已损坏，记录条数无法读取。确认删除原文件？", w.Confirm.RoleID)
+				confirm.Body = fmt.Sprintf(Localize("角色 %s 的本地档案已损坏，记录条数无法读取。确认删除原文件？"), displayRole)
 			}
 		case state.WishConfirmImport:
-			confirm.Title, confirm.Accept = "新建角色档案", "新建并导入"
-			confirm.Body = fmt.Sprintf("导入文件包含角色 %s。将为该角色新建本地档案，导入 %d 条记录。", w.Confirm.RoleID, w.Confirm.Count)
+			confirm.Title, confirm.Accept = Localize("新建角色档案"), Localize("新建并导入")
+			confirm.Body = fmt.Sprintf(Localize("导入文件包含角色 %s。将为该角色新建本地档案，导入 %d 条记录。"), displayRole, w.Confirm.Count)
 		case state.WishConfirmUnlink:
-			confirm.Title, confirm.Accept = "解除塔吉多关联", "解除关联"
-			confirm.Body = "解除后将清除塔吉多关联，本地抽卡档案会保留。"
+			confirm.Title, confirm.Accept = Localize("解除塔吉多关联"), Localize("解除关联")
+			confirm.Body = Localize("解除后将清除塔吉多关联，本地抽卡档案会保留。")
 		case state.WishConfirmLossy:
-			confirm.Title, confirm.Accept = "导出 NTEUID 互通格式", "继续导出"
-			confirm.Body = "这个格式不含 luck 字段，导出时将丢失该字段及档案快照。Oddward 完整格式可保留全部信息。"
+			confirm.Title, confirm.Accept = Localize("导出 NTEUID 互通格式"), Localize("继续导出")
+			confirm.Body = Localize("这个格式不含 luck 字段，导出时将丢失该字段及档案快照。Oddward 完整格式可保留全部信息。")
 		}
 		data.Confirm = confirm
 	}

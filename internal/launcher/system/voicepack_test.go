@@ -700,6 +700,17 @@ func TestVoicePackSpacePreflightUsesDoubleDownloadPeak(t *testing.T) {
 	}
 }
 
+// 在扫描确认文件存在后、打开句柄前，同步执行另一次加载的回滚。
+type voiceScanDuringRollback struct {
+	*os.Root
+	rollback func()
+}
+
+func (r voiceScanDuringRollback) Open(name string) (*os.File, error) {
+	r.rollback()
+	return r.Root.Open(name)
+}
+
 func TestVoicePackLoadDoesNotRollbackWhileLocked(t *testing.T) {
 	seedPending := func(t *testing.T, f *voiceFixture, b *VoicePackBackend, txnID string) (existingFull, newFull, backupDir string, oldData, newData []byte) {
 		t.Helper()
@@ -875,6 +886,38 @@ func TestVoicePackLoadDoesNotRollbackWhileLocked(t *testing.T) {
 		}
 		if _, err := os.Stat(newFull); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("expected new file deleted after Switch recovery, err=%v", err)
+		}
+	})
+
+	t.Run("rollback_between_stat_and_open", func(t *testing.T) {
+		f := newVoiceFixture(t, true)
+		b := f.newBackend()
+		seedPending(t, f, b, "vp-stat-open")
+		root, err := os.OpenRoot(f.installRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		rel := voicepack.ContentPrefix + f.langFiles[voicepack.LangEN][1]
+		key := strings.ToUpper(rel)
+		cat := voicepack.Catalog{Languages: map[voicepack.Language]voicepack.LanguageCatalog{
+			voicepack.LangEN: {Resources: []voicepack.ResourceEntry{{Files: []string{rel}}}},
+		}}
+		stamps := map[string]voiceFileStamp{key: {}}
+		recovered := false
+		reader := voiceScanDuringRollback{Root: root, rollback: func() {
+			snap, err := b.Load(t.Context(), f.installRoot)
+			if err != nil || snap.RecoveryError != "" {
+				t.Fatalf("语音包回滚失败：%v %s", err, snap.RecoveryError)
+			}
+			recovered = true
+		}}
+		local, err := scanVoiceLocalStateWithStamps(reader, cat, voicepack.LangEN, stamps, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !recovered || len(local.Files) != 0 || len(stamps) != 0 {
+			t.Fatalf("回滚后仍有文件或指纹：recovered=%t files=%v stamps=%v", recovered, local.Files, stamps)
 		}
 	})
 

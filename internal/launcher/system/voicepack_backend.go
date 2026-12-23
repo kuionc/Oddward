@@ -179,17 +179,15 @@ func (b *VoicePackBackend) inspectLocalInputs(ctx context.Context, root string, 
 
 	switch recovery {
 	case voiceRecoveryLocked:
-		if err := b.recoverPendingVoiceTxnsLocked(ctx, cleanRoot, key); err != nil {
-			vc.recoveryErr = err
-		}
+		vc.recoveryErr = b.recoverPendingVoiceTxnsLocked(ctx, cleanRoot, key)
 	case voiceRecoveryTryLock:
-		if err := b.tryRecoverPendingVoiceTxns(ctx, cleanRoot, key); err != nil {
-			vc.recoveryErr = err
-		}
+		vc.recoveryErr = b.tryRecoverPendingVoiceTxns(ctx, cleanRoot, key)
 	default:
-		if err := b.pendingVoiceTxnError(ctx, key); err != nil {
-			vc.recoveryErr = err
-		}
+		vc.recoveryErr = b.pendingVoiceTxnError(ctx, key)
+	}
+	// 另一加载可能正在恢复设置或替换语音文件，不能把中间状态当成安装结果。
+	if vc.recoveryErr != nil {
+		return vc, nil
 	}
 
 	// 读取 GameUserSettings.ini（只读；缺失或解密失败不影响查看文件状态，但禁止切换）。
@@ -312,7 +310,7 @@ func scanVoiceLocalState(installRoot *os.Root, cat voicepack.Catalog, langFilter
 }
 
 func scanVoiceLocalStateWithStamps(
-	installRoot *os.Root,
+	installRoot voiceScanRoot,
 	cat voicepack.Catalog,
 	langFilter voicepack.Language,
 	stamps map[string]voiceFileStamp,
@@ -416,6 +414,10 @@ func (b *VoicePackBackend) buildSnapshot(ctx context.Context, root string, langF
 	}
 	if vc.recoveryErr != nil {
 		snap.RecoveryError = vc.recoveryErr.Error()
+		for i := range snap.Items {
+			snap.Items[i].Status = state.VoiceStatusUnavailable
+		}
+		return snap, vc, nil, nil
 	}
 	if vc.settingsErr != nil {
 		snap.SettingsWritable = false
@@ -445,7 +447,7 @@ func (b *VoicePackBackend) buildSnapshot(ctx context.Context, root string, langF
 	}
 	defer installRoot.Close()
 
-	persistStamps := vc.recoveryErr == nil && recovery != voiceRecoveryReadOnly
+	persistStamps := recovery != voiceRecoveryReadOnly
 	localState, serr := b.scanVoiceLocalStateCached(ctx, installRoot, vc.installKey, vc.catalog, langFilter, persistStamps)
 	if serr != nil {
 		snap.CatalogError = serr.Error()
@@ -493,34 +495,29 @@ func (b *VoicePackBackend) buildSnapshot(ctx context.Context, root string, langF
 			item.Status = state.VoiceStatusNotInstalled
 		default:
 			item.Status = state.VoiceStatusNeedsUpdate
-			if plan.CorruptCount > 0 || plan.OutdatedCount > 0 {
-				item.Note = fmt.Sprintf("缺失 %d 个，需更新或修复 %d 个。", plan.MissingCount, plan.CorruptCount+plan.OutdatedCount)
-			}
 		}
 
-		// 更新数据库索引（仅作缓存记录，不作为权威依据）；存在待恢复事务或无法取锁时跳过写入，避免记录中间态。
-		if vc.recoveryErr == nil {
-			dbState := "missing"
-			switch {
-			case plan.Complete():
-				dbState = "installed"
-			case plan.CorruptCount > 0:
-				dbState = "corrupt"
-			case plan.InstalledCount > 0 || plan.OutdatedCount > 0:
-				dbState = "outdated"
-			}
-			_ = b.saveVoiceInstall(ctx, voiceInstallRow{
-				InstallKey:    vc.installKey,
-				Language:      lang.Code(),
-				Branch:        vc.branch,
-				Version:       vc.version,
-				ListHash:      vc.listHash,
-				CatalogDigest: vc.catalog.Digest,
-				State:         dbState,
-				FilesJSON:     encodeDBInstalledFiles(plan.Files),
-				TotalBytes:    plan.TotalBytes,
-			})
+		// 安装索引仅作缓存，实际状态以本次对账为准。
+		dbState := "missing"
+		switch {
+		case plan.Complete():
+			dbState = "installed"
+		case plan.CorruptCount > 0:
+			dbState = "corrupt"
+		case plan.InstalledCount > 0 || plan.OutdatedCount > 0:
+			dbState = "outdated"
 		}
+		_ = b.saveVoiceInstall(ctx, voiceInstallRow{
+			InstallKey:    vc.installKey,
+			Language:      lang.Code(),
+			Branch:        vc.branch,
+			Version:       vc.version,
+			ListHash:      vc.listHash,
+			CatalogDigest: vc.catalog.Digest,
+			State:         dbState,
+			FilesJSON:     encodeDBInstalledFiles(plan.Files),
+			TotalBytes:    plan.TotalBytes,
+		})
 		snap.Items[i] = item
 	}
 	return snap, vc, plans, nil

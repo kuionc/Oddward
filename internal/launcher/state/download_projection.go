@@ -92,11 +92,18 @@ func PresentDownload(m Model) DownloadPresentation {
 		p.Note = DownloadNoteText("fallback-full")
 	}
 	if d.Kind == DownloadPreload && d.Phase == DownloadRunning && d.Stage == StageNetwork && d.GameRunning && !d.OfficialRunning && !d.pausePending && !d.cancelPending && p.Note == "" && p.Error == "" {
-		limit := 512
-		if user := d.Settings.RateLimitKiB; user > 0 && user < limit {
+		limit := int(m.Station.GameLimitKiB)
+		if limit <= 0 || limit > 1048576 {
+			limit = 0
+		}
+		if user := d.Settings.RateLimitKiB; user > 0 && (limit == 0 || user < limit) {
 			limit = user
 		}
-		p.Note = "游戏运行中，预下载限速上限为 " + strconv.Itoa(limit) + " KiB/s"
+		if m.Station.PausePreload {
+			p.Note = "游戏运行中，预下载将在游戏退出后继续"
+		} else if limit > 0 {
+			p.Note = "游戏运行中，预下载限速上限为 " + strconv.Itoa(limit) + " KiB/s"
+		}
 	}
 	p.ShowProgress = d.Total > 0 && downloadStageHasThroughput(d.Stage) && d.Phase != DownloadPreparing
 	activeThroughput := (d.Stage == StageNetwork && d.Phase == DownloadRunning) ||
@@ -104,6 +111,9 @@ func PresentDownload(m Model) DownloadPresentation {
 		(d.Stage == StageVerify && d.Phase == DownloadVerifying) ||
 		(d.Stage == StageApply && d.Phase == DownloadRebuilding) ||
 		(d.Stage == StageCommit && d.Phase == DownloadCommitting)
+	if d.Kind == DownloadPreload && d.GameRunning && m.Station.PausePreload && d.Stage == StageNetwork {
+		activeThroughput = false
+	}
 	if activeThroughput && !d.pausePending && !d.cancelPending {
 		p.Rate, p.ETA = d.Rate, d.ETA
 		p.ShowRate = d.Rate > 0

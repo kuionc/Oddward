@@ -5,6 +5,7 @@ package native
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui/state"
+	"github.com/nerv-base/Oddward/internal/uitext"
 )
 
 // ViewShell owns the pure MyGo UI presentation of the login window and welcome
@@ -243,7 +245,7 @@ func (v *ViewShell) preferences(c *ui.Context) (highContrast, transparencyEnable
 }
 
 func (v *ViewShell) loginTheme(highContrast bool) *ui.Theme {
-	t := *ui.LightTheme()
+	t := *ui.DarkTheme()
 	t.Background = colTransparent
 	t.Surface = colInputBg
 	t.SurfaceHover = colInputBg
@@ -256,12 +258,14 @@ func (v *ViewShell) loginTheme(highContrast bool) *ui.Theme {
 	t.AccentPressed = colPrimaryPress
 	t.AccentText = colPrimaryText
 	t.Selection = colSelection
-	t.Focus = colPrimaryText
-	t.Font = loginFont
+	t.Focus = colInputFocus
+	t.Font = uitext.Font()
 	t.FontSize = 14
 	t.Radius = 12
 	t.Scrollbar = colScrollbar
 	if highContrast {
+		t.Surface = colWhite
+		t.SurfaceHover = colWhite
 		t.Border = colBlack
 		t.Text = colBlack
 		t.TextMuted = colBlack
@@ -381,7 +385,7 @@ func (v *ViewShell) bannerView() {
 		style.Background(colTransparent),
 	).Children(func() {
 		pill := ui.Row().Key("banner_card").
-			Label("欢迎登录横幅").
+			Label(uitext.Localize("欢迎登录横幅")).
 			Style(
 				style.Padding(10, 22, 10, 18),
 				style.Gap(9),
@@ -415,11 +419,11 @@ func (v *ViewShell) bannerView() {
 						return fg
 					}),
 				)
-			bannerText := func() string { return v.stateSig.Get().Model.Banner }
+			bannerText := func() string { return welcomeCaption(v.stateSig.Get().Model.Banner) }
 			ui.Text(bannerText).Key("banner").
 				Label(bannerText).
 				Style(
-					style.Font(loginFont),
+					style.Font(uitext.Font()),
 					style.FontSize(15),
 					style.FontWeight(600),
 					style.SingleLine(true),
@@ -442,7 +446,7 @@ func (v *ViewShell) loginCard() {
 	c := v.ctx
 	card := ui.Box().Key("login_card").
 		Role(ui.RoleDialog).
-		Label("社区/非官方登录窗口").
+		Label(uitext.Localize("社区/非官方登录窗口")).
 		Style(
 			style.Width(cardWidth),
 			style.Height(cardHeight),
@@ -503,13 +507,13 @@ func (v *ViewShell) headerBar() {
 			style.Align(style.Center),
 		).Children(func() {
 			ui.Show(func() bool { return v.stateSig.Get().ShowBack() }, func() {
-				b := v.ghostIconButton("back", "返回", svgBack, 22, disabledFn)
+				b := v.ghostIconButton("back", uitext.Localize("返回"), svgBack, 22, disabledFn)
 				b.OnClick(func() {
 					v.Dispatch(state.Event{Kind: state.EvClickBack})
 				})
 			})
 			ui.Show(func() bool { return v.stateSig.Get().ShowHelp() }, func() {
-				b := v.ghostIconButton("help", "登录说明", svgHelp, 24, disabledFn)
+				b := v.ghostIconButton("help", uitext.Localize("登录说明"), svgHelp, 24, disabledFn)
 				b.OnClick(func() {
 					v.Dispatch(state.Event{Kind: state.EvClickHelp})
 				})
@@ -522,14 +526,14 @@ func (v *ViewShell) headerBar() {
 			style.Height(style.Fill),
 			style.Justify(style.Center),
 			style.Align(style.Center),
-		).Label("Oddward 社区启动器 · 非官方").Children(func() {
-			ui.Icon(svgBrandMark).Key("brand_mark").Style(style.Width(24), style.Height(24), style.TextColor(colWhite), style.NoShrink(true))
+		).Label(uitext.Localize("Oddward 社区启动器 · 非官方")).Children(func() {
+			ui.Icon(svgBrandMark).Key("brand_mark").Style(style.Width(24), style.Height(24), style.TextColor(colPrimaryTop), style.NoShrink(true))
 			ui.Box().Style(style.Width(9))
 			ui.Text("ODDWARD").Key("brand_wordmark").
 				Style(style.Font(wordmarkFont), style.FontSize(21), style.FontWeight(600), style.TextColor(colWhite), style.SingleLine(true))
 			ui.Box().Key("brand_tag").
 				Style(style.Margin(1, 0, 0, 9), style.Padding(1, 5, 2, 5), style.Radius(4), style.BorderWidth(1), style.BorderColor(colTagBorder)).Children(func() {
-				ui.Text("非官方").Style(style.Font(loginFont), style.FontSize(10), style.TextColor(colTagText), style.SingleLine(true))
+				ui.Text(uitext.Localize("非官方")).Style(style.Font(uitext.Font()), style.FontSize(10), style.TextColor(colTagText), style.SingleLine(true))
 			})
 		})
 
@@ -542,7 +546,7 @@ func (v *ViewShell) headerBar() {
 			style.Align(style.Center),
 		).Children(func() {
 			ui.Show(func() bool { return v.stateSig.Get().ShowClose() }, func() {
-				b := v.ghostIconButton("close", "关闭", svgClose, 22, func() bool { return false })
+				b := v.ghostIconButton("close", uitext.Localize("关闭"), svgClose, 22, func() bool { return false })
 				b.OnClick(func() {
 					v.Dispatch(state.Event{Kind: state.EvClickClose})
 				})
@@ -586,9 +590,9 @@ func (v *ViewShell) cardBody() {
 	ui.Column().Key("card_body").Style(style.Grow(1), style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 		// Heading.
 		ui.Column().Key("heading").Style(style.Width(style.Fill), style.Padding(14, 32, 0, 32), style.Align(style.Center)).Children(func() {
-			ui.Text(func() string { return v.stateSig.Get().Title() }).Key("title").
+			ui.Text(func() string { return uitext.Localize(v.stateSig.Get().Title()) }).Key("title").
 				Style(
-					style.Font(loginFont),
+					style.Font(uitext.Font()),
 					style.FontSize(16),
 					style.FontWeight(style.Bold),
 					style.TextAlign(style.Center),
@@ -602,9 +606,9 @@ func (v *ViewShell) cardBody() {
 				)
 			ui.Show(func() bool { return v.stateSig.Get().Model.Subtitle != "" }, func() {
 				ui.Box().Style(style.Height(2))
-				ui.Text(func() string { return v.stateSig.Get().Model.Subtitle }).Key("subtitle").
+				ui.Text(func() string { return uitext.Localize(v.stateSig.Get().Model.Subtitle) }).Key("subtitle").
 					Style(
-						style.Font(loginFont),
+						style.Font(uitext.Font()),
 						style.FontSize(12),
 						style.TextAlign(style.Center),
 						style.TextColor(func() style.Color {
@@ -639,9 +643,9 @@ func (v *ViewShell) cardBody() {
 								}),
 							)
 						chip.Children(func() {
-							ui.Text(func() string { return v.stateSig.Get().Model.Status }).Key("status").
-								Label("登录状态").
-								Style(style.Font(loginFont), style.FontSize(12.5), style.TextColor(colWhite))
+							ui.Text(func() string { return uitext.Localize(v.stateSig.Get().Model.Status) }).Key("status").
+								Label(uitext.Localize("登录状态")).
+								Style(style.Font(uitext.Font()), style.FontSize(12.5), style.TextColor(colWhite))
 						})
 					})
 			})
@@ -650,7 +654,7 @@ func (v *ViewShell) cardBody() {
 		// Scrollable form body (344px centered column).
 		ui.Box().Key("form_wrap").Style(style.Grow(1), style.Width(style.Fill), style.Padding(10, 24, 8, 24)).Children(func() {
 			ui.ScrollView().Key("form_scroll").
-				Label("登录表单").
+				Label(uitext.Localize("登录表单")).
 				TrackScroll(v.formScroll).
 				Style(style.Width(style.Fill), style.Height(style.Fill)).
 				Children(func() {
@@ -707,12 +711,12 @@ func (v *ViewShell) noticeForm() {
 	}
 	ui.For(sections, func(item indexedSection) int { return item.idx }, func(item indexedSection) {
 		if item.sec.Title != "" {
-			ui.Text(item.sec.Title).Key(fmt.Sprintf("notice_title_%d", item.idx)).
-				Style(style.Font(loginFont), style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(textCol), style.Margin(10, 0, 8, 0))
+			ui.Text(uitext.Localize(item.sec.Title)).Key(fmt.Sprintf("notice_title_%d", item.idx)).
+				Style(style.Font(uitext.Font()), style.FontSize(14), style.FontWeight(style.Bold), style.TextColor(textCol), style.Margin(10, 0, 8, 0))
 		}
 		if item.sec.Body != "" {
-			ui.Text(item.sec.Body).Key(fmt.Sprintf("notice_body_%d", item.idx)).
-				Style(style.Font(loginFont), style.FontSize(12.5), style.TextColor(textCol), style.Margin(4, 0, 8, 0))
+			ui.Text(uitext.Localize(item.sec.Body)).Key(fmt.Sprintf("notice_body_%d", item.idx)).
+				Style(style.Font(uitext.Font()), style.FontSize(12.5), style.TextColor(textCol), style.Margin(4, 0, 8, 0))
 		}
 	})
 }
@@ -752,7 +756,7 @@ func (v *ViewShell) phoneForm(formGen uint64) {
 func (v *ViewShell) loginTabSwitcher() {
 	c := v.ctx
 	disabledFn := func() bool { return !v.stateSig.Get().CanAct() }
-	ui.Row().Key("login_tabs").Role(ui.RoleTabList).Label("登录方式").Style(
+	ui.Row().Key("login_tabs").Role(ui.RoleTabList).Label(uitext.Localize("登录方式")).Style(
 		style.Width(fieldWidth),
 		style.Height(tabBarHeight),
 		style.Radius(tabBarHeight/2),
@@ -772,8 +776,8 @@ func (v *ViewShell) loginTabSwitcher() {
 			key, label string
 			tab        state.LoginTab
 		}{
-			{"tab_sms", "短信验证码", state.TabSMS},
-			{"tab_password", "密码登录", state.TabPassword},
+			{"tab_sms", uitext.Localize("短信验证码"), state.TabSMS},
+			{"tab_password", uitext.Localize("密码登录"), state.TabPassword},
 		}
 		for _, item := range tabs {
 			item := item
@@ -791,7 +795,7 @@ func (v *ViewShell) loginTabSwitcher() {
 					style.Radius((tabBarHeight-6)/2),
 					style.Justify(style.Center),
 					style.Align(style.Center),
-					style.FocusVisible(style.BorderWidth(1.5), style.BorderColor(colPrimaryText)),
+					style.FocusVisible(style.BorderWidth(1.5), style.BorderColor(colInputFocus)),
 				)
 			b.Children(func() {
 				ui.Show(selectedFn, func() {
@@ -825,7 +829,7 @@ func (v *ViewShell) loginTabSwitcher() {
 					ui.Box().Key("login_tab_pill").Style(pillAttrs...).PassThrough(true)
 				})
 				ui.Text(item.label).Style(
-					style.Font(loginFont),
+					style.Font(uitext.Font()),
 					style.FontSize(13),
 					style.FontWeight(style.Bold),
 					style.SingleLine(true),
@@ -875,12 +879,18 @@ func (v *ViewShell) smsInputs(formGen uint64) {
 	// Phone pill input with "+86" prefix.
 	phoneFocused := ui.NewSignal(false)
 	phoneShell := ui.Row().Key("phone_group").
-		Label("手机号").
+		Label(uitext.Localize("手机号")).
 		Style(
 			style.Width(fieldWidth),
 			style.Height(fieldHeight),
-			style.Radius(fieldHeight/2),
-			style.Background(colInputBg),
+			style.Radius(14),
+			style.Background(func() style.Color {
+				hc, _ := v.preferences(c)
+				if hc {
+					return colWhite
+				}
+				return colInputBg
+			}),
 			style.BorderWidth(1.5),
 			style.Align(style.Center),
 			style.Margin(0, 0, 10, 0),
@@ -897,13 +907,13 @@ func (v *ViewShell) smsInputs(formGen uint64) {
 		)
 	phoneShell.Children(func() {
 		ui.Box().Style(style.Width(22))
-		ui.Text("+86").Style(style.Font(loginFont), style.FontSize(15), style.FontWeight(style.Bold), style.TextColor(textCol), style.SingleLine(true), style.NoShrink(true))
+		ui.Text("+86").Style(style.Font(uitext.Font()), style.FontSize(15), style.FontWeight(style.Bold), style.TextColor(textCol), style.SingleLine(true), style.NoShrink(true))
 		ui.Box().Style(style.Width(14))
 		ui.Box().Style(style.Width(2), style.Height(24), style.Radius(1), style.Background(borderCol), style.NoShrink(true))
 		ui.Box().Style(style.Width(14))
 
 		phoneInput = ui.TextInput(v.phoneSig).
-			Placeholder("请输入手机号").
+			Placeholder(uitext.Localize("请输入手机号")).
 			MaxLength(11).
 			Keyboard(ui.KeyboardPhone).
 			OnSubmit(func() {
@@ -912,10 +922,10 @@ func (v *ViewShell) smsInputs(formGen uint64) {
 				}
 			})
 		phoneInput.Key(fmt.Sprintf("phone-%d", formGen)).
-			Label("请输入手机号").
+			Label(uitext.Localize("请输入手机号")).
 			Style(
 				style.PlaceholderColor(colMutedText),
-				style.Font(loginFont),
+				style.Font(uitext.Font()),
 				style.FontSize(15),
 				style.FontWeight(600),
 				style.TextColor(textCol),
@@ -948,12 +958,18 @@ func (v *ViewShell) smsInputs(formGen uint64) {
 	// Captcha pill input with embedded SMS button.
 	captchaFocused := ui.NewSignal(false)
 	captchaShell := ui.Row().Key("captcha_group").
-		Label("验证码").
+		Label(uitext.Localize("验证码")).
 		Style(
 			style.Width(fieldWidth),
 			style.Height(fieldHeight),
-			style.Radius(fieldHeight/2),
-			style.Background(colInputBg),
+			style.Radius(14),
+			style.Background(func() style.Color {
+				hc, _ := v.preferences(c)
+				if hc {
+					return colWhite
+				}
+				return colInputBg
+			}),
 			style.BorderWidth(1.5),
 			style.Align(style.Center),
 			style.Margin(0, 0, 14, 0),
@@ -971,7 +987,7 @@ func (v *ViewShell) smsInputs(formGen uint64) {
 	captchaShell.Children(func() {
 		ui.Box().Style(style.Width(22))
 		captchaInput = ui.TextInput(v.captchaSig).
-			Placeholder("请输入验证码").
+			Placeholder(uitext.Localize("请输入验证码")).
 			MaxLength(8).
 			Keyboard(ui.KeyboardNumber).
 			OnSubmit(func() {
@@ -980,10 +996,10 @@ func (v *ViewShell) smsInputs(formGen uint64) {
 				}
 			})
 		captchaInput.Key(fmt.Sprintf("captcha-%d", formGen)).
-			Label("请输入验证码").
+			Label(uitext.Localize("请输入验证码")).
 			Style(
 				style.PlaceholderColor(colMutedText),
-				style.Font(loginFont),
+				style.Font(uitext.Font()),
 				style.FontSize(15),
 				style.FontWeight(600),
 				style.TextColor(textCol),
@@ -1013,7 +1029,7 @@ func (v *ViewShell) smsInputs(formGen uint64) {
 
 		smsBtn := v.linkButton(
 			"send_sms",
-			func() string { return v.stateSig.Get().SMSLabel() },
+			func() string { return smsCaption(v.stateSig.Get().SMSLabel()) },
 			120,
 			36,
 			func() bool { return !v.stateSig.Get().CanSendSMS() },
@@ -1098,20 +1114,26 @@ func (v *ViewShell) passwordInputs(formGen uint64) {
 
 	var accountInput, passwordInput *ui.TextInputElement
 
-	accountPlaceholder := "请输入手机号"
+	accountPlaceholder := uitext.Localize("请输入手机号")
 	if v.stateSig.Peek().Model.CanAccountPassword {
-		accountPlaceholder = "请输入手机号或老虎账号"
+		accountPlaceholder = uitext.Localize("请输入手机号或老虎账号")
 	}
 
 	// Account / Phone pill input.
 	accountFocused := ui.NewSignal(false)
 	accountShell := ui.Row().Key("account_group").
-		Label("账号").
+		Label(uitext.Localize("账号")).
 		Style(
 			style.Width(fieldWidth),
 			style.Height(fieldHeight),
-			style.Radius(fieldHeight/2),
-			style.Background(colInputBg),
+			style.Radius(14),
+			style.Background(func() style.Color {
+				hc, _ := v.preferences(c)
+				if hc {
+					return colWhite
+				}
+				return colInputBg
+			}),
 			style.BorderWidth(1.5),
 			style.Align(style.Center),
 			style.Margin(0, 0, 10, 0),
@@ -1140,7 +1162,7 @@ func (v *ViewShell) passwordInputs(formGen uint64) {
 			Label(accountPlaceholder).
 			Style(
 				style.PlaceholderColor(colMutedText),
-				style.Font(loginFont),
+				style.Font(uitext.Font()),
 				style.FontSize(15),
 				style.FontWeight(600),
 				style.TextColor(textCol),
@@ -1173,12 +1195,18 @@ func (v *ViewShell) passwordInputs(formGen uint64) {
 	// Password pill input with inline visibility toggle.
 	passwordFocused := ui.NewSignal(false)
 	passwordShell := ui.Row().Key("password_group").
-		Label("密码").
+		Label(uitext.Localize("密码")).
 		Style(
 			style.Width(fieldWidth),
 			style.Height(fieldHeight),
-			style.Radius(fieldHeight/2),
-			style.Background(colInputBg),
+			style.Radius(14),
+			style.Background(func() style.Color {
+				hc, _ := v.preferences(c)
+				if hc {
+					return colWhite
+				}
+				return colInputBg
+			}),
 			style.BorderWidth(1.5),
 			style.Align(style.Center),
 			style.Margin(0, 0, 14, 0),
@@ -1197,7 +1225,7 @@ func (v *ViewShell) passwordInputs(formGen uint64) {
 		ui.Box().Style(style.Width(22))
 		passwordInput = ui.TextInput(v.passwordSig).
 			Password(func() bool { return !v.passwordVisibleSig.Get() }).
-			Placeholder("请输入密码").
+			Placeholder(uitext.Localize("请输入密码")).
 			MaxLength(128).
 			OnSubmit(func() {
 				if !v.composing {
@@ -1205,10 +1233,10 @@ func (v *ViewShell) passwordInputs(formGen uint64) {
 				}
 			})
 		passwordInput.Key(fmt.Sprintf("password-%d", formGen)).
-			Label("请输入密码").
+			Label(uitext.Localize("请输入密码")).
 			Style(
 				style.PlaceholderColor(colMutedText),
-				style.Font(loginFont),
+				style.Font(uitext.Font()),
 				style.FontSize(15),
 				style.FontWeight(600),
 				style.TextColor(textCol),
@@ -1238,9 +1266,9 @@ func (v *ViewShell) passwordInputs(formGen uint64) {
 
 		toggleLabel := func() string {
 			if v.passwordVisibleSig.Get() {
-				return "隐藏密码"
+				return uitext.Localize("隐藏密码")
 			}
-			return "显示密码"
+			return uitext.Localize("显示密码")
 		}
 		toggleBtn := ui.ButtonBase().Key("toggle_password").
 			Label(toggleLabel).
@@ -1257,7 +1285,7 @@ func (v *ViewShell) passwordInputs(formGen uint64) {
 				style.BorderColor(colTransparent),
 				style.Hover(style.Background(colLinkHoverBg)),
 				style.Disabled(style.Opacity(0.45)),
-				style.FocusVisible(style.BorderWidth(1.5), style.BorderColor(colPrimaryText)),
+				style.FocusVisible(style.BorderWidth(1.5), style.BorderColor(colInputFocus)),
 			)
 		toggleBtn.Children(func() {
 			ui.DynamicOn(v.passwordVisibleSig.Get, func(visible bool) {
@@ -1333,7 +1361,7 @@ func (v *ViewShell) accountsForm() {
 	disabledFn := func() bool { return !v.stateSig.Get().CanAct() }
 
 	ui.ScrollView().Key("accounts_scroll").
-		Label("保存的账号").
+		Label(uitext.Localize("保存的账号")).
 		TrackScroll(v.accountsScroll).
 		Style(style.Width(style.Fill), style.MaxHeight(accountsMaxH)).
 		Children(func() {
@@ -1349,11 +1377,11 @@ func (v *ViewShell) accountsForm() {
 		return !st.CanAct() || st.SelectedAccount() == nil
 	}
 	ui.Row().Key("accounts_tools").Style(style.Width(style.Fill), style.Justify(style.Center), style.Gap(8), style.Margin(8, 0, 0, 0)).Children(func() {
-		renameBtn := v.linkButton("rename", func() string { return "重命名" }, 0, 32, toolsDisabled)
+		renameBtn := v.linkButton("rename", func() string { return uitext.Localize("重命名") }, 0, 32, toolsDisabled)
 		renameBtn.OnClick(func() {
 			v.Dispatch(state.Event{Kind: state.EvBeginRename})
 		})
-		deleteBtn := v.linkButton("delete", func() string { return "删除账号" }, 0, 32, toolsDisabled)
+		deleteBtn := v.linkButton("delete", func() string { return uitext.Localize("删除账号") }, 0, 32, toolsDisabled)
 		deleteBtn.OnClick(func() {
 			v.Dispatch(state.Event{Kind: state.EvBeginDelete})
 		})
@@ -1362,6 +1390,7 @@ func (v *ViewShell) accountsForm() {
 
 func (v *ViewShell) accountItem(acc loginui.Account, disabled func() bool) {
 	c := v.ctx
+	acc.MaskedPhone = uitext.Localize(acc.MaskedPhone)
 	accessLabel := strings.TrimSpace(acc.Label + " " + acc.MaskedPhone)
 	isSelected := func() bool {
 		return v.stateSig.Get().Model.SelectedAccountID == acc.ID
@@ -1369,9 +1398,9 @@ func (v *ViewShell) accountItem(acc loginui.Account, disabled func() bool) {
 	colors := func() (bg, border, fg style.Color) {
 		selected := isSelected()
 		hc, _ := v.preferences(c)
-		bg, border, fg = colAccBg, colAccBg, colWhite
+		bg, border, fg = colInputBg, colInputBorder, colText
 		if selected {
-			bg, border, fg = colWhite, colWhite, colAccSelText
+			bg, border, fg = colAccBg, colInputFocus, colAccSelText
 		}
 		if hc {
 			if selected {
@@ -1433,7 +1462,7 @@ func (v *ViewShell) accountItem(acc loginui.Account, disabled func() bool) {
 			// Name + MaskedPhone.
 			ui.Column().Style(style.Grow(1)).Children(func() {
 				ui.Text(acc.Label).Style(
-					style.Font(loginFont),
+					style.Font(uitext.Font()),
 					style.FontSize(16),
 					style.FontWeight(style.Bold),
 					style.TextColor(fgColor),
@@ -1442,7 +1471,7 @@ func (v *ViewShell) accountItem(acc loginui.Account, disabled func() bool) {
 				)
 				if acc.MaskedPhone != "" {
 					ui.Text(acc.MaskedPhone).Style(
-						style.Font(loginFont),
+						style.Font(uitext.Font()),
 						style.FontSize(12.5),
 						style.FontWeight(600),
 						style.TextColor(func() style.Color { return fgColor().Alpha(0.80) }),
@@ -1452,8 +1481,8 @@ func (v *ViewShell) accountItem(acc loginui.Account, disabled func() bool) {
 					)
 				}
 			})
-			ui.Text("本机").Style(
-				style.Font(loginFont),
+			ui.Text(uitext.Localize("本机")).Style(
+				style.Font(uitext.Font()),
 				style.FontSize(11),
 				style.TextColor(func() style.Color { return fgColor().Alpha(0.70) }),
 				style.Margin(0, 0, 0, 8),
@@ -1494,12 +1523,12 @@ func (v *ViewShell) accountEditForm() {
 		return colInputBorder
 	}
 
-	heading := "修改账号名称"
+	heading := uitext.Localize("修改账号名称")
 	if deletion {
-		heading = "删除本机保存的账号？"
+		heading = uitext.Localize("删除本机保存的账号？")
 	}
 	ui.Text(heading).Key("edit_heading").Style(
-		style.Font(loginFont),
+		style.Font(uitext.Font()),
 		style.FontSize(14),
 		style.FontWeight(style.Bold),
 		style.TextColor(textCol),
@@ -1508,10 +1537,10 @@ func (v *ViewShell) accountEditForm() {
 
 	summary := acc.Label
 	if acc.MaskedPhone != "" {
-		summary = acc.Label + " · " + acc.MaskedPhone
+		summary = acc.Label + " · " + uitext.Localize(acc.MaskedPhone)
 	}
 	ui.Text(summary).Key("edit_summary").Style(
-		style.Font(loginFont),
+		style.Font(uitext.Font()),
 		style.FontSize(12.5),
 		style.TextColor(textCol),
 		style.Margin(0, 0, 10, 0),
@@ -1521,12 +1550,18 @@ func (v *ViewShell) accountEditForm() {
 		renameFocused := ui.NewSignal(false)
 		var labelIn *ui.TextInputElement
 		shell := ui.Row().Key("rename_group").
-			Label("账号名称").
+			Label(uitext.Localize("账号名称")).
 			Style(
 				style.Width(fieldWidth),
 				style.Height(fieldHeight),
-				style.Radius(fieldHeight/2),
-				style.Background(colInputBg),
+				style.Radius(14),
+				style.Background(func() style.Color {
+					hc, _ := v.preferences(c)
+					if hc {
+						return colWhite
+					}
+					return colInputBg
+				}),
 				style.BorderWidth(1.5),
 				style.Align(style.Center),
 				style.Margin(0, 0, 12, 0),
@@ -1540,7 +1575,7 @@ func (v *ViewShell) accountEditForm() {
 		shell.Children(func() {
 			ui.Box().Style(style.Width(22))
 			labelIn = ui.TextInput(v.renameSig).
-				Placeholder("账号名称").
+				Placeholder(uitext.Localize("账号名称")).
 				MaxLength(32).
 				OnSubmit(func() {
 					if !v.composing {
@@ -1548,10 +1583,10 @@ func (v *ViewShell) accountEditForm() {
 					}
 				})
 			labelIn.Key("account_label").
-				Label("账号名称").
+				Label(uitext.Localize("账号名称")).
 				Style(
 					style.PlaceholderColor(colMutedText),
-					style.Font(loginFont),
+					style.Font(uitext.Font()),
 					style.FontSize(15),
 					style.FontWeight(600),
 					style.TextColor(textCol),
@@ -1611,9 +1646,9 @@ func (v *ViewShell) accountEditForm() {
 		})
 	}
 
-	confirmKey, confirmLabel := "confirm_rename", "保存名称"
+	confirmKey, confirmLabel := "confirm_rename", uitext.Localize("保存名称")
 	if deletion {
-		confirmKey, confirmLabel = "confirm_delete", "确认删除"
+		confirmKey, confirmLabel = "confirm_delete", uitext.Localize("确认删除")
 	}
 	ui.Row().Key("confirm_row").Style(style.Width(style.Fill), style.Height(secondaryHeight)).Children(func() {
 		confirmBtn := v.secondaryButton(confirmKey, confirmLabel, disabledFn)
@@ -1627,7 +1662,7 @@ func (v *ViewShell) accountEditForm() {
 	})
 	ui.Box().Style(style.Height(6))
 	ui.Row().Style(style.Width(style.Fill), style.Justify(style.Center)).Children(func() {
-		cancelBtn := v.linkButton("cancel_edit", func() string { return "取消" }, 0, 32, func() bool { return false })
+		cancelBtn := v.linkButton("cancel_edit", func() string { return uitext.Localize("取消") }, 0, 32, func() bool { return false })
 		cancelBtn.OnClick(func() {
 			v.Dispatch(state.Event{Kind: state.EvCancelEdit})
 		})
@@ -1637,14 +1672,14 @@ func (v *ViewShell) accountEditForm() {
 func (v *ViewShell) cardFooter() {
 	disabledFn := func() bool { return !v.stateSig.Get().CanAct() }
 	ui.Column().Key("footer").
-		Label("登录操作").
+		Label(uitext.Localize("登录操作")).
 		Style(style.Width(style.Fill), style.Height(footerHeight+footerInset), style.Padding(0, 0, footerInset, 0), style.Align(style.Center)).
 		Children(func() {
 			ui.Column().Key("footer_inner").Style(style.Width(fieldWidth), style.Height(footerHeight)).Children(func() {
 				// Row 1: Primary action pill (52px).
 				prim := v.primaryButton(
 					"primary",
-					func() string { return v.stateSig.Get().PrimaryLabel() },
+					func() string { return uitext.Localize(v.stateSig.Get().PrimaryLabel()) },
 					func() bool { return !v.stateSig.Get().CanPrimary() },
 				)
 				prim.OnClick(func() {
@@ -1656,13 +1691,13 @@ func (v *ViewShell) cardFooter() {
 				// Row 2: Secondary pills (44px), split 50/50 when both visible.
 				ui.Row().Key("secondary_row").Style(style.Width(style.Fill), style.Height(secondaryHeight), style.Gap(10)).Children(func() {
 					ui.Show(func() bool { return v.stateSig.Get().ShowOtherAccount() }, func() {
-						otherBtn := v.secondaryButton("other_account", "其他账号", disabledFn)
+						otherBtn := v.secondaryButton("other_account", uitext.Localize("其他账号"), disabledFn)
 						otherBtn.OnClick(func() {
 							v.Dispatch(state.Event{Kind: state.EvClickOtherAccount})
 						})
 					})
 					ui.Show(func() bool { return v.stateSig.Get().ShowOfficial() }, func() {
-						offBtn := v.secondaryButton("official", "使用官方启动器", disabledFn)
+						offBtn := v.secondaryButton("official", uitext.Localize("使用官方启动器"), disabledFn)
 						offBtn.OnClick(func() {
 							v.Dispatch(state.Event{Kind: state.EvClickOfficial})
 						})
@@ -1738,7 +1773,7 @@ func (v *ViewShell) primaryButton(key string, label func() string, disabled func
 				case pressed.Get():
 					base = style.Of(style.Background(colPrimaryPress), style.BorderWidth(1.2), style.BorderColor(colPrimaryBorder))
 				case hovered.Get():
-					base = style.Of(style.Background(colWhite), style.BorderWidth(1.2), style.BorderColor(colInputFocus))
+					base = style.Of(style.Background(colPrimaryTop), style.BorderWidth(1.2), style.BorderColor(colInputFocus))
 				default:
 					base = style.Of(ui.GradientFill(ui.LinearGradient{From: colPrimaryTop, To: colPrimaryBot, Angle: 90}), style.BorderWidth(1.2), style.BorderColor(colPrimaryBorder))
 				}
@@ -1750,7 +1785,7 @@ func (v *ViewShell) primaryButton(key string, label func() string, disabled func
 		)
 		inner.Children(func() {
 			ui.Text(label).Style(
-				style.Font(loginFont),
+				style.Font(uitext.Font()),
 				style.FontSize(16),
 				style.FontWeight(style.Bold),
 				style.SingleLine(true),
@@ -1791,7 +1826,7 @@ func (v *ViewShell) secondaryButton(key, label string, disabled func() bool) ui.
 		Style(
 			style.Grow(1),
 			style.Height(secondaryHeight),
-			style.Radius(secondaryHeight/2),
+			style.Radius(14),
 			style.Padding(4, 14),
 			style.Justify(style.Center),
 			style.Align(style.Center),
@@ -1816,11 +1851,11 @@ func (v *ViewShell) secondaryButton(key, label string, disabled func() bool) ui.
 				}
 				return style.Of(style.Background(bg), style.BorderColor(colTransparent), style.Opacity(1))
 			}),
-			style.FocusVisible(style.BorderWidth(2), style.BorderColor(colPrimaryText)),
+			style.FocusVisible(style.BorderWidth(2), style.BorderColor(colInputFocus)),
 		)
 	b.Children(func() {
 		ui.Text(label).Style(
-			style.Font(loginFont),
+			style.Font(uitext.Font()),
 			style.FontSize(14),
 			style.FontWeight(style.Bold),
 			style.SingleLine(true),
@@ -1851,7 +1886,7 @@ func (v *ViewShell) linkButton(key string, label func() string, width, height fl
 		style.BorderColor(colTransparent),
 		style.Hover(style.Background(colLinkHoverBg)),
 		style.Disabled(style.Background(colTransparent)),
-		style.FocusVisible(style.BorderWidth(1.5), style.BorderColor(colPrimaryText)),
+		style.FocusVisible(style.BorderWidth(1.5), style.BorderColor(colInputFocus)),
 	}
 	if width > 0 {
 		attrs = append(attrs, style.Width(width), style.NoShrink(true))
@@ -1864,7 +1899,7 @@ func (v *ViewShell) linkButton(key string, label func() string, width, height fl
 		Style(attrs...)
 	b.Children(func() {
 		ui.Text(label).Style(
-			style.Font(loginFont),
+			style.Font(uitext.Font()),
 			style.FontSize(13),
 			style.FontWeight(style.Bold),
 			style.SingleLine(true),
@@ -1872,8 +1907,11 @@ func (v *ViewShell) linkButton(key string, label func() string, width, height fl
 				if disabled() {
 					return colLinkDisText
 				}
-				if hovered.Get() {
+				if hc, _ := v.preferences(v.ctx); hc {
 					return colBlack
+				}
+				if hovered.Get() {
+					return colWhite
 				}
 				return colLinkText
 			}),
@@ -1886,7 +1924,7 @@ func (v *ViewShell) rememberCheckbox(disabled func() bool) {
 	c := v.ctx
 	hovered := ui.NewSignal(false)
 	cb := ui.CheckboxBase(v.rememberSig).Key("remember").
-		Label("在此设备保存账号").
+		Label(uitext.Localize("在此设备保存账号")).
 		Disabled(disabled).
 		DimDisabled(false).
 		OnHover(func(in bool) { hovered.Set(in) }).
@@ -1916,14 +1954,18 @@ func (v *ViewShell) rememberCheckbox(disabled func() bool) {
 					ringBorder = colInputFocus
 				}
 				if cb.FocusVisible() {
-					ringBorder = colPrimaryText
+					ringBorder = colInputFocus
 					ringWidth = 2.2
 				}
 				if hc {
 					ringBorder = colBlack
 				}
 				if checked {
-					return style.Of(style.Background(colText), style.BorderWidth(ringWidth), style.BorderColor(colText))
+					fill := colAccBg
+					if hc {
+						fill = colBlack
+					}
+					return style.Of(style.Background(fill), style.BorderWidth(ringWidth), style.BorderColor(ringBorder))
 				}
 				return style.Of(style.Background(colWhite), style.BorderWidth(ringWidth), style.BorderColor(ringBorder))
 			}),
@@ -1933,8 +1975,8 @@ func (v *ViewShell) rememberCheckbox(disabled func() bool) {
 				ui.Icon(svgCheck).Style(style.Width(12), style.Height(12), style.TextColor(colWhite))
 			})
 		})
-		ui.Text("在此设备保存账号").Style(
-			style.Font(loginFont),
+		ui.Text(uitext.Localize("在此设备保存账号")).Style(
+			style.Font(uitext.Font()),
 			style.FontSize(12),
 			style.FontWeight(600),
 			style.SingleLine(true),
@@ -1947,4 +1989,20 @@ func (v *ViewShell) rememberCheckbox(disabled func() bool) {
 			}),
 		)
 	})
+}
+
+func smsCaption(label string) string {
+	if value, ok := strings.CutSuffix(label, " 秒后重发"); ok {
+		if seconds, err := strconv.Atoi(value); err == nil {
+			return fmt.Sprintf(uitext.Localize("%d 秒后重发"), seconds)
+		}
+	}
+	return uitext.Localize(label)
+}
+
+func welcomeCaption(label string) string {
+	if name, ok := strings.CutSuffix(label, "，欢迎登录"); ok {
+		return fmt.Sprintf(uitext.Localize("%s，欢迎登录"), name)
+	}
+	return uitext.Localize(label)
 }

@@ -81,13 +81,13 @@ func (s *Shell) applyDownloadEffect(f state.Effect) bool {
 			failed, located = state.DownloadCacheLocateFailed, state.DownloadCacheLocated
 		}
 		if s.PickGameDirectory == nil {
-			s.Dispatch(state.Event{Kind: failed, Token: f.Token, Message: "系统目录选择器不可用，请稍后重试"})
+			s.Dispatch(state.Event{Kind: failed, Token: f.Token, Message: Localize("系统目录选择器不可用，请稍后重试")})
 			return true
 		}
 		// The native picker creates a window and must run on the dispatch/UI thread.
 		root, err := s.PickGameDirectory(s.ctx)
 		if err != nil {
-			s.Dispatch(state.Event{Kind: failed, Token: f.Token, Message: "无法选择目录，请重试"})
+			s.Dispatch(state.Event{Kind: failed, Token: f.Token, Message: Localize("无法选择目录，请重试")})
 			return true
 		}
 		if root == "" {
@@ -211,7 +211,7 @@ func (s *Shell) startDownloadWork(req DownloadRequest, serial bool) {
 			case state.EffectSaveDownloads:
 				kind = state.DownloadSettingsFailed
 			}
-			post(state.Event{Kind: kind, Message: "游戏下载服务不可用，请稍后重试"}, true)
+			post(state.Event{Kind: kind, Message: Localize("游戏下载服务不可用，请稍后重试")}, true)
 			return
 		}
 		result := backend.HandleDownload(ctx, req, func(ev state.Event) {

@@ -29,15 +29,10 @@ var srgbLinearLUT = func() [256]float64 {
 	return lut
 }()
 
-// defaultAccent is the launch tone when no key art is loaded or the art has no
-// usable hue: a warm radiant amber-gold that reads crisply on dark glass.
+// 主视觉缺失或无法提取有效色调时使用黄色。
 var defaultAccent = style.Hex("#FFD84D")
 
-// ArtAccent borrows the dominant vivid hue of a version's key art and tunes it
-// into a jewel-saturated launch tone. Warm/bright hues pair with ink text at
-// high contrast; deep blue/indigo/violet hues stay vibrant and saturated instead
-// of bleaching into chalky pastel, pairing cleanly with crisp white text via
-// accentForeground.
+// 提取主视觉强调色，再由 accentForeground 选择对比度合适的文字颜色。
 func ArtAccent(img image.Image) (style.Color, bool) {
 	b := img.Bounds()
 	if b.Empty() {
@@ -136,9 +131,7 @@ func ArtAccent(img image.Image) (style.Color, bool) {
 		hue += 360
 	}
 	sat := min(max(ws/wt, .78), .95)
-	// Deep blue / indigo / violet hues have low perceptual luminance; forcing
-	// 7:1 against ink pushes them past L=0.78 into dusty pastel. Keep them in
-	// their luminous jewel range where pure white foreground reads crisply.
+	// 深蓝与紫色使用白色前景，避免过度提亮导致色彩变淡。
 	if hue >= 215 && hue <= 282 {
 		for l := .56; l >= .46; l -= .01 {
 			c := hslColor(hue, sat, l)
@@ -165,26 +158,22 @@ func accentForeground(bg style.Color) style.Color {
 	return pureWhite
 }
 
-// accentReadable lifts dark-luminance accents (such as electric cobalt/indigo)
-// gently when used as foreground text or small icons over dark glass so links
-// and status numbers always meet comfortable contrast.
+// 提高深色背景上文字和小图标的对比度。
 func accentReadable(c style.Color) style.Color {
-	darkGlass := style.Hex("#141722")
-	if contrastRatio(c, darkGlass) >= 5.2 {
+	darkSurface := style.Hex("#141722")
+	if contrastRatio(c, darkSurface) >= 5.2 {
 		return c
 	}
 	for t := float32(.12); t <= .60; t += .06 {
 		lifted := c.Mix(pureWhite, t)
-		if contrastRatio(lifted, darkGlass) >= 5.2 {
+		if contrastRatio(lifted, darkSurface) >= 5.2 {
 			return lifted
 		}
 	}
 	return c.Mix(pureWhite, .48)
 }
 
-// accentCompanion shifts the art-derived accent along the hue wheel to create a
-// harmonious prismatic split color for optical rim dispersion and ambient
-// sub-page caustics without hardcoding any single game version's palette.
+// 根据强调色计算子页背景的辅助色。
 func accentCompanion(c style.Color) style.Color {
 	h, s, v := hsv(float64(c.R)/255, float64(c.G)/255, float64(c.B)/255)
 	if s < .15 || v < .15 {

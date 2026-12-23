@@ -8,7 +8,7 @@ import "github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 
 // NoticeRevision identifies the authored login notice. Bump it whenever the
 // text below changes so every user has to acknowledge the new text.
-const NoticeRevision = 2
+const NoticeRevision = 3
 
 // noticeSections is the privacy notice shown before the first CN login. It
 // names what is sent to the login service and what is stored locally; nothing
@@ -28,8 +28,8 @@ func noticeSections() []loginui.Section {
 			Body:  "只有勾选“在此设备保存账号”时才会保存账号：保存的是设备标识和官方返回的登录令牌，使用当前 Windows 用户的 DPAPI 加密。不保存手机号明文、短信验证码或密码。",
 		},
 		{
-			Title: "不会做什么",
-			Body:  "Oddward 不收集遥测，不把登录信息发送给官方接口以外的任何服务器，也不向游戏进程注入代码。",
+			Title: "登录信息与可选统计",
+			Body:  "登录信息仅发往官方登录接口。Oddward 不向游戏进程注入代码。使用统计默认关闭，开启后向启动器统计服务发送日期、版本和每月轮换的随机标识。问题报告需单独确认，只发送报告编号、版本和错误码。",
 		},
 		{
 			Title: "游戏文件",

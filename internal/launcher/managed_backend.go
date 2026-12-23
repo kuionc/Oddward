@@ -108,7 +108,7 @@ func (s *Shell) beginManagedLoad(token uint64) {
 		}
 		if err != nil {
 			e.Kind = state.ManagedLoadFailed
-			e.Message = "保存的游戏设置不可用，请重新定位。"
+			e.Message = Localize("保存的游戏设置不可用，请重新定位。")
 		}
 		postManaged(ctx, out, wake, managedResult{event: e})
 	}()
@@ -125,7 +125,7 @@ func (s *Shell) beginManagedLocate(token uint64, path string, pick bool) {
 		if pick {
 			if picker == nil {
 				e.Kind = state.ManagedLocateFailed
-				e.Message = "系统目录选择器不可用，可粘贴游戏目录。"
+				e.Message = Localize("系统目录选择器不可用，可粘贴游戏目录。")
 				postManaged(ctx, out, wake, managedResult{event: e})
 				return
 			}
@@ -145,7 +145,7 @@ func (s *Shell) beginManagedLocate(token uint64, path string, pick bool) {
 		}
 		if backend == nil {
 			e.Kind = state.ManagedLocateFailed
-			e.Message = "游戏目录识别服务不可用。"
+			e.Message = Localize("游戏目录识别服务不可用。")
 		} else {
 			inspectCtx, stop := context.WithTimeout(ctx, 15*time.Second)
 			root, err := backend.Locate(inspectCtx, path)
@@ -181,7 +181,7 @@ func (s *Shell) beginManagedPrepareWithin(token uint64, timeout time.Duration) {
 		e := state.Event{Kind: state.ManagedPrepared, Token: token, Path: root}
 		if backend == nil {
 			e.Kind = state.ManagedPrepareFailed
-			e.Message = "游戏启动服务不可用。"
+			e.Message = Localize("游戏启动服务不可用。")
 			postManaged(deliveryCtx, out, wake, managedResult{event: e})
 			return
 		}
@@ -222,7 +222,7 @@ func (s *Shell) beginManagedPrepareWithin(token uint64, timeout time.Duration) {
 			e.Message = "无法启动游戏：" + state.BriefError(err)
 		} else if plan == nil {
 			e.Kind = state.ManagedPrepareFailed
-			e.Message = "游戏检查未返回启动计划。"
+			e.Message = Localize("游戏检查未返回启动计划。")
 		}
 		if !postManaged(deliveryCtx, out, wake, managedResult{event: e, plan: plan}) {
 			closeGamePlan(plan)
@@ -233,17 +233,17 @@ func (s *Shell) beginManagedPrepareWithin(token uint64, timeout time.Duration) {
 func managedStage(stage string) string {
 	switch stage {
 	case "checking":
-		return "检查游戏文件"
+		return Localize("检查游戏文件")
 	case "preparing":
-		return "准备本地登录窗口"
+		return Localize("准备本地登录窗口")
 	case "verifying":
-		return "校验文件"
+		return Localize("校验文件")
 	case "config":
-		return "读取登录配置"
+		return Localize("读取登录配置")
 	case "ready":
-		return "准备就绪"
+		return Localize("准备就绪")
 	}
-	return "检查游戏文件"
+	return Localize("检查游戏文件")
 }
 
 func (s *Shell) saveManagedSettings() {
@@ -257,7 +257,9 @@ func (s *Shell) saveManagedSettings() {
 			for {
 				select {
 				case value := <-queue:
-					if err := store.Save(ctx, value); err != nil && ctx.Err() == nil {
+					err := store.Save(ctx, value)
+					s.library.saving.Add(-1)
+					if err != nil && ctx.Err() == nil {
 						postManaged(ctx, out, wake, managedResult{event: state.Event{Kind: state.ManagedSaveFailed, Message: "未能保存游戏设置：" + state.BriefError(err)}})
 					}
 				case <-ctx.Done():
@@ -270,11 +272,13 @@ func (s *Shell) saveManagedSettings() {
 	if s.Model.Managed.RiskAccepted {
 		value.RiskVersion = state.ManagedConsentVersion
 	}
+	s.library.saving.Add(1)
 	select {
 	case s.managedSave <- value:
 	default:
 		select {
 		case <-s.managedSave:
+			s.library.saving.Add(-1)
 		default:
 		}
 		s.managedSave <- value

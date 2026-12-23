@@ -39,7 +39,15 @@ func (f *fakePlayTimeBackend) Load(_ context.Context, q PlayTimeQuery) (PlayTime
 	return snap, nil
 }
 
-func (f *fakePlayTimeBackend) Delete(_ context.Context, id int64) error {
+func (f *fakePlayTimeBackend) UndoDelete(_ context.Context, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.snapshot.Sessions = append(f.snapshot.Sessions, PlayTimeSession{ID: id})
+	f.snapshot.Summary.LaunchCount = len(f.snapshot.Sessions)
+	return nil
+}
+
+func (f *fakePlayTimeBackend) SoftDelete(_ context.Context, id int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deletedIDs = append(f.deletedIDs, id)
@@ -333,6 +341,9 @@ func TestPlayTimeDialogChartsCalendarDeleteAndExport(t *testing.T) {
 	}
 
 	// Verify yearly heatmap weekday labels and month labels align with matrix rows/columns.
+	if _, ok := tt.AccessByRole(ui.RoleGroup, "年度唱盘"); !ok {
+		t.Fatal("缺少年度唱盘")
+	}
 	matrix, ok := tt.AccessByRole(ui.RoleGroup, "年度活跃热力图")
 	if !ok {
 		t.Fatal("yearly heatmap matrix missing")

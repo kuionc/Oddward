@@ -16,7 +16,8 @@ param(
     [string]$ReleaseNotes = '',
     [string]$OutDir = 'artifacts/release',
     [switch]$Unsigned,
-    [switch]$NoInstaller
+    [switch]$NoInstaller,
+    [string]$TelemetryURL = 'https://oddward-api.nerv-base.com'
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -30,7 +31,7 @@ try {
     if (Test-Path -LiteralPath $release) { Remove-Item -LiteralPath $release -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $app, $publish | Out-Null
 
-    & "$PSScriptRoot/build-launcher.ps1" -Output (Join-Path $app 'oddward-launcher.exe') -Version $Version
+    & "$PSScriptRoot/build-launcher.ps1" -Output (Join-Path $app 'oddward-launcher.exe') -Version $Version -TelemetryURL $TelemetryURL
 
     if (!$ReleaseNotes) {
         $defaultNotes = Join-Path $root "docs/releases/v$Version.md"

@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/weboverlay"
+	"github.com/nerv-base/Oddward/internal/uitext"
 )
 
 // Run checks whether args invoke the isolated web activity overlay helper role
@@ -131,6 +132,7 @@ func RunStreams(in io.Reader, out io.Writer) int {
 	})
 	mygo.BindAs("WmBridge", bridge)
 
+	uitext.Register()
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.WhenReady(func() {
 		ctrl = newController(emit, finish, bridge)

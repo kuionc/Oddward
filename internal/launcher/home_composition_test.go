@@ -18,12 +18,12 @@ func TestNativeSingleGameHasFunctionalNavigation(t *testing.T) {
 	tt := ui.NewTester(s.View, 1280, 720)
 	for _, label := range []string{"游戏主页", "抽卡分析", "每日签到", "游戏数据", "相册"} {
 		item, ok := tt.AccessByRole(ui.RoleButton, label)
-		if !ok || item.Bounds.Y < skyBarTop || item.Bounds.Y+item.Bounds.H > skyBarTop+skyBarHeight || item.Bounds.W < 58 {
+		if !ok || item.Bounds.X < 0 || item.Bounds.X+item.Bounds.W > railWidth || item.Bounds.W < 58 {
 			t.Fatalf("top sky nav entry missing: %s %+v", label, item)
 		}
 	}
 	settings, ok := tt.Find("启动器设置")
-	if !ok || settings.Y < skyBarTop || settings.Y+settings.H > skyBarTop+skyBarHeight || settings.X < 900 {
+	if !ok || settings.Y < 600 || settings.X+settings.W > railWidth {
 		t.Fatalf("settings must sit in the top-right utility capsule, got %+v", settings)
 	}
 	if clickFailed(tt, "启动器设置") || clickFailed(tt, "关于") || (s.Model.Page != state.LauncherSettings || s.Model.Overlay != state.NoOverlay || s.Model.SettingsSection != state.SettingsAbout) {

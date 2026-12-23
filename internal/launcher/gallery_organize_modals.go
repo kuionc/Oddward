@@ -36,8 +36,7 @@ func (s *Shell) galleryAlbumModalOverlayMount() {
 	})
 }
 
-// galleryAlbumModalOverlay renders the centered flat frosted-glass dialog for
-// creating, renaming, deleting and assigning custom albums (zero nested boxes).
+// 管理自定义相册和照片归属。
 func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 	c := ui.Current()
 	sig := s.ensureSignals()
@@ -78,7 +77,7 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("gallery-album-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, closeModal)
 		wrap.Children(func() {
@@ -101,10 +100,10 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 				attrs = append(attrs, style.Background(tint), style.BorderWidth(1), style.BorderColor(muted))
 			}
 			panel := ui.Column().Key("gallery-album-panel").Style(attrs...).
-				Role(ui.RoleDialog).Label("管理自定义相册").
+				Role(ui.RoleDialog).Label(Localize("管理自定义相册")).
 				OnPressOutside(closeModal)
 			if !opaque {
-				panel.Material(liquidGlass{Tint: style.RGBA(14, 16, 24, .78), OpaqueFill: s.theme.Surface})
+				panel.Style(style.Background(albumBase))
 			}
 
 			panel.Children(func() {
@@ -116,29 +115,29 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 						targetAsset, hasTarget = s.galleryAssetByID(g.AlbumModalAssetID)
 					}
 					batchMode := !hasTarget && g.SelectMode && g.SelectedCnt > 0
-					title := "自定义相册"
-					subtitle := "删除相册仅移除分组，不会删除本地文件。"
+					title := Localize("自定义相册")
+					subtitle := Localize("删除相册仅移除分组，不会删除本地文件。")
 					if hasTarget {
-						title = "添加到相册"
+						title = Localize("添加到相册")
 						subtitle = targetAsset.FileName
 					} else if batchMode {
-						title = fmt.Sprintf("将已选 %d 项加入相册", g.SelectedCnt)
+						title = fmt.Sprintf(Localize("将已选 %d 项加入相册"), g.SelectedCnt)
 					}
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
 						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 							ui.Text(title).Style(style.FontSize(20), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
 							ui.Text(subtitle).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true)).Tooltip(subtitle)
 						})
-						iconButton("gallery-album-close", "关闭相册管理", "\uE8BB", 30, closeModal)
+						s.iconButton("gallery-album-close", Localize("关闭相册管理"), "\uE8BB", 30, closeModal)
 					})
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-					ui.TextInput(sig.galleryAlbum).
-						Placeholder("输入新相册名称…").
+					s.textField(sig.galleryAlbum).
+						Placeholder(Localize("输入新相册名称…")).
 						OnSubmit(submitNew).
 						Key("gallery-album-new-input").
-						Label("新相册名称").
+						Label(Localize("新相册名称")).
 						Style(style.Grow(1), style.Height(36), style.Padding(6, 10), style.Radius(8), style.FontSize(13), style.Background(style.RGBA(255, 255, 255, .05)), style.BorderWidth(1), style.BorderColor(hairline), style.TextColor(paper)).
 						AutoFocus().
 						Disabled(func() bool {
@@ -148,7 +147,7 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 						OnChange(func() {
 							s.gallery.albumNameInput = sig.galleryAlbum.Peek()
 						})
-					s.accentButton("gallery-album-create-btn", "新建相册").
+					s.accentButton("gallery-album-create-btn", Localize("新建相册")).
 						Style(style.Height(36), style.Radius(8), style.Padding(0, 14)).
 						Disabled(func() bool {
 							_ = sig.gallery.Get()
@@ -173,7 +172,7 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 
 						ui.Column().Style(style.Width(style.Fill)).Children(func() {
 							if len(s.gallery.albums) == 0 {
-								ui.Text("还没有自定义相册，可在上方直接新建。").Style(style.FontSize(13), style.TextColor(muted), style.Padding(16, 0))
+								ui.Text(Localize("还没有自定义相册，可在上方直接新建。")).Style(style.FontSize(13), style.TextColor(muted), style.Padding(16, 0))
 								return
 							}
 							for i, al := range s.gallery.albums {
@@ -197,23 +196,23 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 											})
 										}
 										ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-											ui.TextInput(sig.galleryRename).
+											s.textField(sig.galleryRename).
 												OnSubmit(saveRename).
 												Key(fmt.Sprintf("gallery-album-rename-input-%d", al.ID)).
-												Label("重命名相册").
+												Label(Localize("重命名相册")).
 												Style(style.Grow(1), style.Height(32), style.Padding(4, 10), style.Radius(8), style.FontSize(13), style.Background(style.RGBA(255, 255, 255, .06)), style.BorderWidth(1), style.BorderColor(tone.Alpha(.6)), style.TextColor(paper)).
 												OnChange(func() {
 													s.gallery.renameAlbumInput = sig.galleryRename.Peek()
 												})
 
-											s.gallerySmallButton(fmt.Sprintf("gallery-album-rename-save-%d", al.ID), "保存", false).
+											s.gallerySmallButton(fmt.Sprintf("gallery-album-rename-save-%d", al.ID), Localize("保存"), false).
 												Style(style.Height(30)).
 												Disabled(func() bool {
 													_ = sig.gallery.Get()
 													return s.Model.Gallery.Busy || strings.TrimSpace(sig.galleryRename.Get()) == ""
 												}).
 												OnClick(saveRename)
-											s.gallerySmallButton(fmt.Sprintf("gallery-album-rename-cancel-%d", al.ID), "取消", false).Style(style.Height(30)).OnClick(func() {
+											s.gallerySmallButton(fmt.Sprintf("gallery-album-rename-cancel-%d", al.ID), Localize("取消"), false).Style(style.Height(30)).OnClick(func() {
 												s.gallery.renamingAlbumID = 0
 												s.gallery.renameAlbumInput = ""
 												s.syncFormSignals()
@@ -229,35 +228,35 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 												nameColor = tone
 											}
 											ui.Text(al.Name).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(nameColor), style.SingleLine(true)).Tooltip(al.Name)
-											mono(fmt.Sprintf("%d 项", al.Count), 11).Style(style.TextColor(muted))
+											mono(fmt.Sprintf(Localize("%d 项"), al.Count), 11).Style(style.TextColor(muted))
 										})
 										if hasTarget {
 											if inAlbum {
-												s.gallerySmallButton(fmt.Sprintf("gallery-album-rm-item-%d", al.ID), "移出", g.Busy).Style(style.Height(30)).OnClick(func() {
+												s.gallerySmallButton(fmt.Sprintf("gallery-album-rm-item-%d", al.ID), Localize("移出"), g.Busy).Style(style.Height(30)).OnClick(func() {
 													s.Dispatch(state.Event{Kind: state.GalleryRemoveFromAlbum, Gallery: state.GalleryPayload{AlbumID: al.ID, AssetID: targetAsset.ID}})
 												})
 											} else {
-												s.gallerySmallButton(fmt.Sprintf("gallery-album-add-item-%d", al.ID), "加入", g.Busy).Style(style.Height(30)).OnClick(func() {
+												s.gallerySmallButton(fmt.Sprintf("gallery-album-add-item-%d", al.ID), Localize("加入"), g.Busy).Style(style.Height(30)).OnClick(func() {
 													s.Dispatch(state.Event{Kind: state.GalleryAddToAlbum, Gallery: state.GalleryPayload{AlbumID: al.ID, AssetID: targetAsset.ID}})
 												})
 											}
 										} else if batchMode {
-											s.gallerySmallButton(fmt.Sprintf("gallery-album-add-batch-%d", al.ID), "加入所选", g.Busy).Style(style.Height(30)).OnClick(func() {
+											s.gallerySmallButton(fmt.Sprintf("gallery-album-add-batch-%d", al.ID), Localize("加入所选"), g.Busy).Style(style.Height(30)).OnClick(func() {
 												s.Dispatch(state.Event{Kind: state.GalleryAddToAlbum, Gallery: state.GalleryPayload{AlbumID: al.ID}})
 											})
 										} else {
-											s.gallerySmallButton(fmt.Sprintf("gallery-album-filter-%d", al.ID), "查看", false).Style(style.Height(30)).OnClick(func() {
+											s.gallerySmallButton(fmt.Sprintf("gallery-album-filter-%d", al.ID), Localize("查看"), false).Style(style.Height(30)).OnClick(func() {
 												s.Dispatch(state.Event{Kind: state.GallerySetAlbum, Gallery: state.GalleryPayload{AlbumID: al.ID}})
 												s.Dispatch(state.Event{Kind: state.GalleryCloseAlbumModal})
 											})
 										}
-										iconButton(fmt.Sprintf("gallery-album-rename-%d", al.ID), "重命名相册", "\uE70F", 28, func() {
+										s.iconButton(fmt.Sprintf("gallery-album-rename-%d", al.ID), Localize("重命名相册"), "\uE70F", 28, func() {
 											s.gallery.renamingAlbumID = al.ID
 											s.gallery.renameAlbumInput = al.Name
 											s.syncFormSignals()
 											s.markDirty(dirtyGallery)
 										})
-										iconButton(fmt.Sprintf("gallery-album-del-%d", al.ID), "删除相册", "\uE74D", 28, func() {
+										s.iconButton(fmt.Sprintf("gallery-album-del-%d", al.ID), Localize("删除相册"), "\uE74D", 28, func() {
 											s.Dispatch(state.Event{Kind: state.GalleryDeleteAlbum, Gallery: state.GalleryPayload{AlbumID: al.ID}})
 										})
 									})
@@ -270,9 +269,9 @@ func (s *Shell) galleryAlbumModalOverlay(opaque bool) {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 					ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1)).Children(func() {
 						mono("ESC", 10).Style(style.Padding(2, 7), style.Radius(5), style.Background(style.RGBA(255, 255, 255, .06)), style.BorderWidth(1), style.BorderColor(hairline), style.TextColor(muted))
-						ui.Text("关闭").Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
+						ui.Text(Localize("关闭")).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 					})
-					s.gallerySmallButton("gallery-album-done", "完成", false).Style(style.Padding(0, 18)).OnClick(closeModal)
+					s.gallerySmallButton("gallery-album-done", Localize("完成"), false).Style(style.Padding(0, 18)).OnClick(closeModal)
 				})
 			})
 		})
@@ -301,8 +300,7 @@ func (s *Shell) galleryTagModalOverlayMount() {
 	})
 }
 
-// galleryTagModalOverlay renders the centered flat frosted-glass dialog for
-// attaching and removing tags without nested box borders.
+// 添加或移除标签。
 func (s *Shell) galleryTagModalOverlay(opaque bool) {
 	c := ui.Current()
 	sig := s.ensureSignals()
@@ -342,7 +340,7 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("gallery-tag-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, closeModal)
 		wrap.Children(func() {
@@ -365,10 +363,10 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 				attrs = append(attrs, style.Background(tint), style.BorderWidth(1), style.BorderColor(muted))
 			}
 			panel := ui.Column().Key("gallery-tag-panel").Style(attrs...).
-				Role(ui.RoleDialog).Label("管理标签").
+				Role(ui.RoleDialog).Label(Localize("管理标签")).
 				OnPressOutside(closeModal)
 			if !opaque {
-				panel.Material(liquidGlass{Tint: style.RGBA(14, 16, 24, .78), OpaqueFill: s.theme.Surface})
+				panel.Style(style.Background(albumBase))
 			}
 
 			panel.Children(func() {
@@ -379,32 +377,32 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 					if g.TagModalAssetID > 0 {
 						targetAsset, hasTarget = s.galleryAssetByID(g.TagModalAssetID)
 					}
-					title := "管理标签"
-					subtitle := "为所选作品添加标签，方便在搜索栏或标签菜单中筛选。"
+					title := Localize("管理标签")
+					subtitle := Localize("为所选作品添加标签，方便在搜索栏或标签菜单中筛选。")
 					if hasTarget {
-						title = "作品标签"
+						title = Localize("作品标签")
 						subtitle = targetAsset.FileName
 					} else if g.SelectedCnt > 0 {
-						title = fmt.Sprintf("为已选 %d 项添加标签", g.SelectedCnt)
+						title = fmt.Sprintf(Localize("为已选 %d 项添加标签"), g.SelectedCnt)
 					}
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
 						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 							ui.Text(title).Style(style.FontSize(20), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
 							ui.Text(subtitle).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true)).Tooltip(subtitle)
 						})
-						iconButton("gallery-tag-close", "关闭标签管理", "\uE8BB", 30, closeModal)
+						s.iconButton("gallery-tag-close", Localize("关闭标签管理"), "\uE8BB", 30, closeModal)
 					})
 				})
 
 				ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Align(style.Center)).Children(func() {
-					ui.TextInput(sig.galleryTag).
-						Placeholder("输入标签，例如 夜景、街拍…").
+					s.textField(sig.galleryTag).
+						Placeholder(Localize("输入标签，例如 夜景、街拍…")).
 						OnSubmit(func() {
 							s.gallery.tagNameInput = sig.galleryTag.Peek()
 							submitTag(s.gallery.tagNameInput)
 						}).
 						Key("gallery-tag-new-input").
-						Label("标签名称").
+						Label(Localize("标签名称")).
 						Style(style.Grow(1), style.Height(36), style.Padding(6, 10), style.Radius(8), style.FontSize(13), style.Background(style.RGBA(255, 255, 255, .05)), style.BorderWidth(1), style.BorderColor(hairline), style.TextColor(paper)).
 						AutoFocus().
 						Disabled(func() bool {
@@ -414,7 +412,7 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 						OnChange(func() {
 							s.gallery.tagNameInput = sig.galleryTag.Peek()
 						})
-					s.accentButton("gallery-tag-add-btn", "添加标签").
+					s.accentButton("gallery-tag-add-btn", Localize("添加标签")).
 						Style(style.Height(36), style.Radius(8), style.Padding(0, 14)).
 						Disabled(func() bool {
 							_ = sig.gallery.Get()
@@ -441,14 +439,14 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 						ui.Column().Style(style.Width(style.Fill), style.Gap(14)).Children(func() {
 							if hasTarget {
 								ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-									ui.Text("当前标签（点击移除）").Style(style.FontSize(12), style.TextColor(muted))
+									ui.Text(Localize("当前标签（点击移除）")).Style(style.FontSize(12), style.TextColor(muted))
 									if len(targetAsset.Tags) == 0 {
-										ui.Text("暂未添加标签").Style(style.FontSize(12), style.TextColor(muted))
+										ui.Text(Localize("暂未添加标签")).Style(style.FontSize(12), style.TextColor(muted))
 									} else {
 										ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8)).Children(func() {
 											for _, tag := range targetAsset.Tags {
 												tag := tag
-												b := ui.ButtonBase().Key("gallery-rm-tag-"+tag).Label("移除标签 "+tag).
+												b := ui.ButtonBase().Key("gallery-rm-tag-"+tag).Label(Localize("移除标签 ")+tag).
 													Style(style.Height(28), style.Padding(0, 10), style.Radius(14), style.Gap(6), style.Justify(style.Center), style.Background(tone.Alpha(.18)), style.TextColor(paper)).Disabled(g.Busy)
 												b.Children(func() {
 													ui.Text("#"+tag).Style(style.FontSize(12), style.FontWeight(500), style.SingleLine(true))
@@ -463,9 +461,9 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 							}
 
 							ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
-								ui.Text("已有标签（点击添加）").Style(style.FontSize(12), style.TextColor(muted))
+								ui.Text(Localize("已有标签（点击添加）")).Style(style.FontSize(12), style.TextColor(muted))
 								if len(s.gallery.tags) == 0 {
-									ui.Text("尚未创建过任何标签。").Style(style.FontSize(12), style.TextColor(muted))
+									ui.Text(Localize("尚未创建过任何标签。")).Style(style.FontSize(12), style.TextColor(muted))
 								} else {
 									ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(8)).Children(func() {
 										for _, t := range s.gallery.tags {
@@ -484,7 +482,7 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 													style.FocusVisible(style.Background(style.RGBA(255, 255, 255, .12))),
 												)
 											}
-											b := ui.ButtonBase().Key("gallery-quick-tag-" + t.Name).Label("添加标签 " + t.Name).
+											b := ui.ButtonBase().Key("gallery-quick-tag-" + t.Name).Label(Localize("添加标签 ") + t.Name).
 												Style(tagAttrs...).Disabled(g.Busy || attached)
 											b.Children(func() {
 												ui.Textf("#%s (%d)", t.Name, t.Count).Style(style.FontSize(12), style.SingleLine(true))
@@ -500,9 +498,9 @@ func (s *Shell) galleryTagModalOverlay(opaque bool) {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 					ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1)).Children(func() {
 						mono("ESC", 10).Style(style.Padding(2, 7), style.Radius(5), style.Background(style.RGBA(255, 255, 255, .06)), style.BorderWidth(1), style.BorderColor(hairline), style.TextColor(muted))
-						ui.Text("关闭").Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
+						ui.Text(Localize("关闭")).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 					})
-					s.gallerySmallButton("gallery-tag-done", "完成", false).Style(style.Padding(0, 18)).OnClick(closeModal)
+					s.gallerySmallButton("gallery-tag-done", Localize("完成"), false).Style(style.Padding(0, 18)).OnClick(closeModal)
 				})
 			})
 		})
@@ -560,7 +558,7 @@ func (s *Shell) galleryBatchDeleteArchiveConfirm(opaque bool) {
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("gallery-batch-delete-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, cancelBatch)
 		wrap.Children(func() {
@@ -576,23 +574,23 @@ func (s *Shell) galleryBatchDeleteArchiveConfirm(opaque bool) {
 				attrs = append(attrs, style.Background(tint), style.BorderWidth(1), style.BorderColor(muted))
 			}
 			dlg := ui.Column().Key("gallery-batch-delete-confirm").Style(attrs...).
-				Role(ui.RoleDialog).Label("批量删除归档副本").
+				Role(ui.RoleDialog).Label(Localize("批量删除归档副本")).
 				OnPressOutside(cancelBatch)
 			if !opaque {
-				dlg.Material(liquidGlass{Tint: style.RGBA(14, 16, 24, .80), OpaqueFill: s.theme.Surface})
+				dlg.Style(style.Background(albumBase))
 			}
 			dlg.Children(func() {
-				ui.Text("批量删除 Oddward 归档副本").Style(style.FontSize(wishTextDialog), style.FontWeight(700), style.TextColor(paper))
-				summary := fmt.Sprintf("将删除已选中的 %d 项归档副本，预计释放 %s 空间。", archCount, formatGalleryBytes(reclaimBytes))
+				ui.Text(Localize("批量删除 Oddward 归档副本")).Style(style.FontSize(wishTextDialog), style.FontWeight(700), style.TextColor(paper))
+				summary := fmt.Sprintf(Localize("将删除已选中的 %d 项归档副本，预计释放 %s 空间。"), archCount, formatGalleryBytes(reclaimBytes))
 				if archCount == 0 {
-					summary = "当前选中项里没有 Oddward 归档副本。"
+					summary = Localize("当前选中项里没有 Oddward 归档副本。")
 				}
 				ui.Text(summary).Style(style.FontSize(14), style.FontWeight(500), style.TextColor(paper), style.LineHeight(1.5))
-				ui.Text("仅删除 Oddward 归档目录中保存的独立副本，绝不会修改或删除游戏目录、系统图片/视频目录或自定义文件夹中的原始文件。").
+				ui.Text(Localize("仅删除 Oddward 归档目录中保存的独立副本，绝不会修改或删除游戏目录、系统图片/视频目录或自定义文件夹中的原始文件。")).
 					Style(style.FontSize(13), style.TextColor(muted), style.LineHeight(1.6))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(wishSpaceXL), style.Margin(4, 0, 0, 0)).Children(func() {
-					s.wishQuietButton("gallery-batch-delete-cancel", "取消", false).Style(style.Grow(1)).AutoFocus().OnClick(cancelBatch)
-					s.wishQuietButton("gallery-batch-delete-accept", "删除归档副本", archCount == 0).Style(style.Grow(1)).OnClick(func() {
+					s.wishQuietButton("gallery-batch-delete-cancel", Localize("取消"), false).Style(style.Grow(1)).AutoFocus().OnClick(cancelBatch)
+					s.wishQuietButton("gallery-batch-delete-accept", Localize("删除归档副本"), archCount == 0).Style(style.Grow(1)).OnClick(func() {
 						s.Dispatch(state.Event{Kind: state.GalleryConfirmBatchDeleteArchive})
 					})
 				})

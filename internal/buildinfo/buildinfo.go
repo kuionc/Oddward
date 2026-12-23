@@ -8,6 +8,9 @@ package buildinfo
 // it with -ldflags "-X github.com/nerv-base/Oddward/internal/buildinfo.Version=X.Y.Z".
 var Version = ""
 
+// TelemetryURL 由维护者在构建时指定 HTTPS 接收地址。
+var TelemetryURL = ""
+
 // Repository is the GitHub repository whose releases carry updates.
 const Repository = "nerv-base/Oddward"
 

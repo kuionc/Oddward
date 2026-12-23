@@ -40,10 +40,7 @@ func (s *Shell) gallerySettingsOverlayMount() {
 	})
 }
 
-// gallerySettingsOverlay renders the centered frosted-glass settings modal
-// aligned directly with Oddward's native launcherSettingsPage hierarchy:
-// open two-column typography separated by simple 1px hairlines, without nested
-// card borders, vertical callout bars or decorative badge clutter.
+// 相册设置沿用启动器设置的双栏布局。
 func (s *Shell) gallerySettingsOverlay(opaque bool) {
 	c := ui.Current()
 	sig := s.ensureSignals()
@@ -72,7 +69,7 @@ func (s *Shell) gallerySettingsOverlay(opaque bool) {
 			style.Justify(style.Center), style.Align(style.Center),
 			style.Padding(24),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("gallery-settings-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, closeSettings)
 		wrap.Children(func() {
@@ -95,10 +92,10 @@ func (s *Shell) gallerySettingsOverlay(opaque bool) {
 				attrs = append(attrs, style.Background(tint), style.BorderWidth(1), style.BorderColor(muted))
 			}
 			panel := ui.Column().Key("gallery-settings-panel").Style(attrs...).
-				Role(ui.RoleDialog).Label("相册设置").
+				Role(ui.RoleDialog).Label(Localize("相册设置")).
 				OnPressOutside(closeSettings)
 			if !opaque {
-				panel.Material(liquidGlass{Tint: style.RGBA(14, 16, 24, .76), OpaqueFill: s.theme.Surface})
+				panel.Style(style.Background(albumBase))
 			}
 
 			panel.Children(func() {
@@ -126,18 +123,18 @@ func (s *Shell) gallerySettingsOverlay(opaque bool) {
 					ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(28), style.Align(style.Start)).Children(func() {
 						// Left navigation column.
 						ui.Column().Key("gallery-settings-nav").Style(style.Width(gallerySettingsNavWidth), style.Height(style.Fill), style.NoShrink(true), style.Gap(16)).Children(func() {
-							ui.Text("相册设置").Style(style.FontSize(22), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
+							ui.Text(Localize("相册设置")).Style(style.FontSize(22), style.FontWeight(700), style.TextColor(paper), style.SingleLine(true))
 
 							ui.Column().Key("gallery-settings-tabs").Style(style.Width(style.Fill), style.Gap(4)).
-								Role(ui.RoleTabList).Label("相册设置分类").Orientation(ui.Vertical).FocusGroup(ui.Vertical).Children(func() {
+								Role(ui.RoleTabList).Label(Localize("相册设置分类")).Orientation(ui.Vertical).FocusGroup(ui.Vertical).Children(func() {
 								tabs := []struct {
 									id         int
 									key, label string
 									icon       string
 								}{
-									{gallerySettingsTabArchive, "gallery-set-tab-archive", "归档与备份", "\uE8F1"},
-									{gallerySettingsTabSources, "gallery-set-tab-sources", "媒体来源", "\uE8B7"},
-									{gallerySettingsTabCache, "gallery-set-tab-cache", "缓存与索引", "\uEDA2"},
+									{gallerySettingsTabArchive, "gallery-set-tab-archive", Localize("归档与备份"), "\uE8F1"},
+									{gallerySettingsTabSources, "gallery-set-tab-sources", Localize("媒体来源"), "\uE8B7"},
+									{gallerySettingsTabCache, "gallery-set-tab-cache", Localize("缓存与索引"), "\uEDA2"},
 								}
 								for _, tab := range tabs {
 									tab := tab
@@ -184,16 +181,16 @@ func (s *Shell) gallerySettingsOverlay(opaque bool) {
 							// Plain typographic storage summary — no nested card border.
 							ui.Column().Style(style.Width(style.Fill), style.Padding(0, 6), style.Gap(6)).Children(func() {
 								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-									ui.Text("已归档").Style(style.FontSize(12), style.TextColor(muted), style.Grow(1))
+									ui.Text(Localize("已归档")).Style(style.FontSize(12), style.TextColor(muted), style.Grow(1))
 									mono(formatGalleryBytes(g.ArchiveBytes), 12).Style(style.TextColor(paper))
 								})
 								ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-									ui.Text("缩略图").Style(style.FontSize(12), style.TextColor(muted), style.Grow(1))
+									ui.Text(Localize("缩略图")).Style(style.FontSize(12), style.TextColor(muted), style.Grow(1))
 									mono(formatGalleryBytes(g.ThumbCacheBytes), 12).Style(style.TextColor(paper))
 								})
 								if g.ArchiveFreeBytes > 0 {
 									ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-										ui.Text("磁盘剩余").Style(style.FontSize(12), style.TextColor(muted), style.Grow(1))
+										ui.Text(Localize("磁盘剩余")).Style(style.FontSize(12), style.TextColor(muted), style.Grow(1))
 										mono(formatGalleryBytes(g.ArchiveFreeBytes), 12).Style(style.TextColor(muted))
 									})
 								}
@@ -205,7 +202,7 @@ func (s *Shell) gallerySettingsOverlay(opaque bool) {
 							// Quiet close button aligned to top-right.
 							ui.Row().Style(style.Width(style.Fill), style.Height(28), style.Align(style.Center)).Children(func() {
 								ui.Box().Style(style.Grow(1))
-								iconButton("gallery-settings-close", "关闭相册设置", "\uE8BB", 30, closeSettings)
+								s.iconButton("gallery-settings-close", Localize("关闭相册设置"), "\uE8BB", 30, closeSettings)
 							})
 
 							ui.ScrollView().Key("gallery-settings-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Scrollbars(true).Children(func() {
@@ -228,9 +225,9 @@ func (s *Shell) gallerySettingsOverlay(opaque bool) {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 					ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Grow(1)).Children(func() {
 						mono("ESC", 10).Style(style.Padding(2, 7), style.Radius(5), style.Background(style.RGBA(255, 255, 255, .06)), style.BorderWidth(1), style.BorderColor(hairline), style.TextColor(muted))
-						ui.Text("关闭相册设置").Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
+						ui.Text(Localize("关闭相册设置")).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 					})
-					s.gallerySmallButton("gallery-settings-done", "完成", false).Style(style.Padding(0, 18)).OnClick(closeSettings)
+					s.gallerySmallButton("gallery-settings-done", Localize("完成"), false).Style(style.Padding(0, 18)).OnClick(closeSettings)
 				})
 			})
 		})
@@ -241,12 +238,12 @@ func (s *Shell) gallerySettingsArchiveTab(g state.GalleryState, tone style.Color
 	// Section 1: Auto-archive toggle — flat typography matching launcherSettingsPage.
 	ui.Column().Key("gallery-sec-auto-archive").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Height(36), style.Align(style.Center)).Children(func() {
-			caption := ui.Text("自动归档游戏内拍照").Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper), style.Grow(1))
+			caption := ui.Text(Localize("自动归档游戏内拍照")).Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper), style.Grow(1))
 			s.preferenceSwitchFor("gallery-auto-archive", caption, g.AutoArchive, g.Busy, func(on bool) state.Event {
 				return state.Event{Kind: state.GalleryToggleAutoArchive, Enabled: on}
 			})
 		})
-		ui.Text("默认关闭。开启后会将游戏拍照和录像缓存独立复制到归档目录，防止游戏清理缓存导致作品丢失；不提升画质，也不删除源文件。Oddward 关闭期间无法监听新拍摄的媒体。").
+		ui.Text(Localize("默认关闭。开启后会将游戏拍照和录像缓存独立复制到归档目录，防止游戏清理缓存导致作品丢失；不提升画质，也不删除源文件。Oddward 关闭期间无法监听新拍摄的媒体。")).
 			Style(style.FontSize(13), style.TextColor(muted), style.LineHeight(1.6))
 	})
 
@@ -255,12 +252,12 @@ func (s *Shell) gallerySettingsArchiveTab(g state.GalleryState, tone style.Color
 	// Section 2: Archive directory & photo/video storage breakdown.
 	ui.Column().Key("gallery-sec-archive-dir").Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Text("归档目录").Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper), style.Grow(1))
-			mono(fmt.Sprintf("%d 项 · %s", g.ArchivedCount, formatGalleryBytes(g.ArchiveBytes)), 12).Style(style.TextColor(muted))
+			ui.Text(Localize("归档目录")).Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper), style.Grow(1))
+			mono(fmt.Sprintf(Localize("%d 项 · %s"), g.ArchivedCount, formatGalleryBytes(g.ArchiveBytes)), 12).Style(style.TextColor(muted))
 		})
 		archivePath := g.EffectiveArchive
 		if archivePath == "" {
-			archivePath = "默认（系统图片目录\\Oddward\\Gallery）"
+			archivePath = Localize("默认（系统图片目录\\Oddward\\Gallery）")
 		}
 		ui.Text(archivePath).Style(style.Font(monoFont), style.FontSize(12), style.TextColor(muted), style.SingleLine(true)).Tooltip(archivePath)
 
@@ -282,23 +279,23 @@ func (s *Shell) gallerySettingsArchiveTab(g state.GalleryState, tone style.Color
 		ui.Row().Style(style.Width(style.Fill), style.Gap(14), style.Align(style.Center)).Children(func() {
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(tone))
-				ui.Textf("照片 %d 张 (%s)", g.ArchivePhotoCount, formatGalleryBytes(g.ArchivePhotoBytes)).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
+				ui.Textf(Localize("照片 %d 张 (%s)"), g.ArchivePhotoCount, formatGalleryBytes(g.ArchivePhotoBytes)).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 			})
 			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(wishWarningCool))
-				ui.Textf("视频 %d 段 (%s)", g.ArchiveVideoCount, formatGalleryBytes(g.ArchiveVideoBytes)).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
+				ui.Textf(Localize("视频 %d 段 (%s)"), g.ArchiveVideoCount, formatGalleryBytes(g.ArchiveVideoBytes)).Style(style.FontSize(12), style.TextColor(muted), style.SingleLine(true))
 			})
 		})
 
 		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Margin(4, 0, 0, 0), style.Align(style.Center)).Children(func() {
-			s.gallerySmallButton("gallery-pick-archive-dir", "更改目录", g.Busy || s.PickGalleryDirectory == nil).OnClick(func() {
+			s.gallerySmallButton("gallery-pick-archive-dir", Localize("更改目录"), g.Busy || s.PickGalleryDirectory == nil).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.GalleryPickArchiveDir})
 			})
-			s.gallerySmallButton("gallery-open-archive-dir", "打开目录", s.OpenFolder == nil || g.EffectiveArchive == "").OnClick(func() {
+			s.gallerySmallButton("gallery-open-archive-dir", Localize("打开目录"), s.OpenFolder == nil || g.EffectiveArchive == "").OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.GalleryOpenFolder, Path: g.EffectiveArchive})
 			})
 			ui.Box().Style(style.Grow(1))
-			s.gallerySmallButton("gallery-archive-existing", "归档已有媒体", g.Busy || g.CachedCount == 0).OnClick(func() {
+			s.gallerySmallButton("gallery-archive-existing", Localize("归档已有媒体"), g.Busy || g.CachedCount == 0).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.GalleryArchiveExisting})
 			})
 		})
@@ -308,12 +305,12 @@ func (s *Shell) gallerySettingsArchiveTab(g state.GalleryState, tone style.Color
 func (s *Shell) gallerySettingsSourcesTab(g state.GalleryState) {
 	ui.Column().Key("gallery-sec-auto-discover").Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Height(36), style.Align(style.Center)).Children(func() {
-			caption := ui.Text("自动发现游戏缓存").Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper), style.Grow(1))
+			caption := ui.Text(Localize("自动发现游戏缓存")).Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper), style.Grow(1))
 			s.preferenceSwitchFor("gallery-auto-discover", caption, g.AutoDiscoverGame, g.Busy, func(on bool) state.Event {
 				return state.Event{Kind: state.GalleryToggleAutoDiscover, Enabled: on}
 			})
 		})
-		ui.Text("从已定位的《异环》安装目录只读探测 Selfie 下的 ScreenShots（拍照）与 FFMpeg（录像）目录，绝不修改或删除游戏文件。系统图片与视频目录下的 NevernessToEverness 导出目录也会自动识别。").
+		ui.Text(Localize("从已定位的《异环》安装目录只读探测 Selfie 下的 ScreenShots（拍照）与 FFMpeg（录像）目录，绝不修改或删除游戏文件。系统图片与视频目录下的 NevernessToEverness 导出目录也会自动识别。")).
 			Style(style.FontSize(13), style.TextColor(muted), style.LineHeight(1.6))
 	})
 
@@ -321,8 +318,8 @@ func (s *Shell) gallerySettingsSourcesTab(g state.GalleryState) {
 
 	ui.Column().Key("gallery-sec-custom-sources").Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Text("自定义媒体来源").Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper), style.Grow(1))
-			s.gallerySmallButton("gallery-add-source", "添加文件夹", g.Busy || s.PickGalleryDirectory == nil).OnClick(func() {
+			ui.Text(Localize("自定义媒体来源")).Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper), style.Grow(1))
+			s.gallerySmallButton("gallery-add-source", Localize("添加文件夹"), g.Busy || s.PickGalleryDirectory == nil).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.GalleryAddCustomSource})
 			})
 		})
@@ -338,13 +335,13 @@ func (s *Shell) gallerySettingsSourcesTab(g state.GalleryState) {
 			}
 			ui.Row().Key(fmt.Sprintf("gallery-custom-src-%d", src.ID)).Style(style.Width(style.Fill), style.Height(36), style.Align(style.Center), style.Gap(10)).Children(func() {
 				ui.Text(src.RootPath).Style(style.Font(monoFont), style.FontSize(12), style.TextColor(paper), style.SingleLine(true), style.Grow(1), style.Shrink(1)).Tooltip(src.RootPath)
-				s.gallerySmallButton(fmt.Sprintf("gallery-remove-src-%d", src.ID), "移除", g.Busy).Style(style.Height(28)).OnClick(func() {
+				s.gallerySmallButton(fmt.Sprintf("gallery-remove-src-%d", src.ID), Localize("移除"), g.Busy).Style(style.Height(28)).OnClick(func() {
 					s.Dispatch(state.Event{Kind: state.GalleryRemoveCustomSource, Gallery: state.GalleryPayload{SourceID: src.ID}})
 				})
 			})
 		}
 		if customCount == 0 {
-			ui.Text("尚未添加自定义文件夹。移除自定义目录仅取消相册索引，不会删除你的本地文件。").
+			ui.Text(Localize("尚未添加自定义文件夹。移除自定义目录仅取消相册索引，不会删除你的本地文件。")).
 				Style(style.FontSize(13), style.TextColor(muted), style.LineHeight(1.6))
 		}
 	})
@@ -353,7 +350,7 @@ func (s *Shell) gallerySettingsSourcesTab(g state.GalleryState) {
 func (s *Shell) gallerySettingsCacheTab(g state.GalleryState, tone style.Color) {
 	ui.Column().Key("gallery-sec-thumb-cache").Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
-			ui.Text("缩略图磁盘缓存").Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper), style.Grow(1))
+			ui.Text(Localize("缩略图磁盘缓存")).Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper), style.Grow(1))
 			mono(fmt.Sprintf("%s / %d MB", formatGalleryBytes(g.ThumbCacheBytes), g.ThumbCacheMB), 12).Style(style.TextColor(muted))
 		})
 		budgetBytes := int64(max(g.ThumbCacheMB, 1)) << 20
@@ -363,7 +360,7 @@ func (s *Shell) gallerySettingsCacheTab(g state.GalleryState, tone style.Color) 
 				ui.Box().Style(style.Width(style.Percent(max(ratio*100, 2))), style.Height(style.Fill), style.Radius(2), style.Background(tone))
 			}
 		})
-		ui.Text("缓存仅保存已解码缩略图以加快浏览加载，超额时自动清理最久未访问条目，绝不影响原始文件与归档副本。").
+		ui.Text(Localize("缓存仅保存已解码缩略图以加快浏览加载，超额时自动清理最久未访问条目，绝不影响原始文件与归档副本。")).
 			Style(style.FontSize(13), style.TextColor(muted), style.LineHeight(1.6))
 
 		ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
@@ -397,17 +394,17 @@ func (s *Shell) gallerySettingsCacheTab(g state.GalleryState, tone style.Color) 
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(hairline))
 
 	ui.Column().Key("gallery-sec-maintenance").Style(style.Width(style.Fill), style.Gap(10)).Children(func() {
-		ui.Text("缓存与索引维护").Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper))
-		ui.Text("重建索引会保留收藏、自定义相册、标签和归档副本；清理失效索引仅移除源文件已消失且未归档的数据库条目，绝不删除本地文件。").
+		ui.Text(Localize("缓存与索引维护")).Style(style.FontSize(15), style.FontWeight(500), style.TextColor(paper))
+		ui.Text(Localize("重建索引会保留收藏、自定义相册、标签和归档副本；清理失效索引仅移除源文件已消失且未归档的数据库条目，绝不删除本地文件。")).
 			Style(style.FontSize(13), style.TextColor(muted), style.LineHeight(1.6))
 		ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Margin(2, 0, 0, 0)).Children(func() {
-			s.gallerySmallButton("gallery-clear-thumbs", "清理缩略图缓存", g.Busy).OnClick(func() {
+			s.gallerySmallButton("gallery-clear-thumbs", Localize("清理缩略图缓存"), g.Busy).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.GalleryClearThumbCache})
 			})
-			s.gallerySmallButton("gallery-prune-missing", fmt.Sprintf("清理失效索引 (%d)", g.MissingCount), g.Busy || g.MissingCount == 0).OnClick(func() {
+			s.gallerySmallButton("gallery-prune-missing", fmt.Sprintf(Localize("清理失效索引 (%d)"), g.MissingCount), g.Busy || g.MissingCount == 0).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.GalleryPruneMissing})
 			})
-			s.gallerySmallButton("gallery-rebuild-index", "重新建立索引", g.Busy).OnClick(func() {
+			s.gallerySmallButton("gallery-rebuild-index", Localize("重新建立索引"), g.Busy).OnClick(func() {
 				s.Dispatch(state.Event{Kind: state.GalleryRebuildIndex})
 			})
 		})
@@ -453,7 +450,7 @@ func (s *Shell) galleryDeleteArchiveConfirm(opaque bool) {
 			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 			style.Justify(style.Center), style.Align(style.Center),
 		}
-		wrapAttrs = append(wrapAttrs, s.overlayPanelMotionAttrs(style.Scale(0.96), style.Scale(0.97))...)
+		wrapAttrs = append(wrapAttrs, s.dialogMotionAttrs()...)
 		wrap := ui.Row().Key("gallery-delete-wrap").Style(wrapAttrs...).PassThrough(true).Modal()
 		wrap.OverlayShortcut(0, ui.KeyEscape, func() {
 			s.Dispatch(state.Event{Kind: state.GalleryCancelDeleteArchive})
@@ -466,16 +463,16 @@ func (s *Shell) galleryDeleteArchiveConfirm(opaque bool) {
 				style.Radius(sheetRadius),
 				style.Overflow(style.Clip),
 				style.Shadow(style.BoxShadow{X: 0, Y: 24, Blur: 60, Spread: 0, Color: style.RGBA(0, 0, 0, .52)}),
-			).Material(liquidGlass{Tint: style.RGBA(14, 16, 24, .78), OpaqueFill: s.theme.Surface}).
-				Role(ui.RoleDialog).Label("删除归档副本").Children(func() {
-				ui.Text("删除 Oddward 归档副本").Style(style.FontSize(wishTextDialog), style.FontWeight(700))
-				ui.Text("仅删除 Oddward 归档目录中保存的独立副本，绝不会修改或删除游戏目录或系统图片目录中的原始文件。").
+			).Style(style.Background(albumBase)).
+				Role(ui.RoleDialog).Label(Localize("删除归档副本")).Children(func() {
+				ui.Text(Localize("删除 Oddward 归档副本")).Style(style.FontSize(wishTextDialog), style.FontWeight(700))
+				ui.Text(Localize("仅删除 Oddward 归档目录中保存的独立副本，绝不会修改或删除游戏目录或系统图片目录中的原始文件。")).
 					Style(style.FontSize(wishTextHelp), style.TextColor(muted), style.LineHeight(wishBodyLineHeight))
 				ui.Row().Style(style.Width(style.Fill), style.Gap(wishSpaceXL)).Children(func() {
-					s.wishQuietButton("gallery-delete-cancel", "取消", false).Style(style.Grow(1)).AutoFocus().OnClick(func() {
+					s.wishQuietButton("gallery-delete-cancel", Localize("取消"), false).Style(style.Grow(1)).AutoFocus().OnClick(func() {
 						s.Dispatch(state.Event{Kind: state.GalleryCancelDeleteArchive})
 					})
-					s.wishQuietButton("gallery-delete-accept", "删除归档副本", false).Style(style.Grow(1)).OnClick(func() {
+					s.wishQuietButton("gallery-delete-accept", Localize("删除归档副本"), false).Style(style.Grow(1)).OnClick(func() {
 						s.Dispatch(state.Event{Kind: state.GalleryConfirmDeleteArchive})
 					})
 				})

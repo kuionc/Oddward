@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -619,6 +620,15 @@ func TestGalleryEmptyScanningFailedAndMultiUIDFlows(t *testing.T) {
 	if _, ok := ttMulti.AccessByRole(ui.RoleButton, "相册设置"); !ok {
 		t.Fatal("missing accessible 相册设置 button")
 	}
+	if clickFailed(ttMulti, "底片") || sMulti.Model.Gallery.ViewMode != state.GalleryViewFilm {
+		t.Fatal("缺少底片入口")
+	}
+	ttMulti.Frame()
+	ttMulti.Key(0, ui.KeyRight)
+	ttMulti.Frame()
+	if sMulti.Model.Gallery.FocusedID != sMulti.gallery.assets[1].ID {
+		t.Fatal("底片方向键未切换")
+	}
 	// Switch to 日期列表 and verify date headers render cleanly.
 	if clickFailed(ttMulti, "日期列表") || sMulti.Model.Gallery.ViewMode != state.GalleryViewTimeline {
 		t.Fatal("failed to switch to 日期列表 view")
@@ -1183,4 +1193,87 @@ func BenchmarkGalleryGridScroll10000(b *testing.B) {
 		tt.Wheel(ui.Point{X: 640, Y: 400}, 0, 240, false, 0)
 		tt.Frame()
 	}
+}
+
+func TestGalleryCanvasReusesVisibleTiles(t *testing.T) {
+	s := NewShell(settled(state.Ready))
+	defer s.Dispose()
+	s.Model.Page = state.Gallery
+	g := &s.Model.Gallery
+	g.Initialized = true
+	g.Phase = state.GalleryReady
+	g.ViewMode = state.GalleryViewCanvas
+	for i := range 1000 {
+		s.gallery.assets = append(s.gallery.assets, GalleryAsset{ID: int64(i + 1), FileName: fmt.Sprint(i), Available: true, HasCached: true, Width: 1280, Height: 720})
+	}
+	s.gallery.rowsRev++
+	tt := ui.NewTester(s.View, 1280, 720)
+	tt.Advance(time.Second)
+	start := tt.Stats()
+	s.gallery.canvas.camY += 1
+	s.markDirty(dirtyGalleryCanvas)
+	tt.Frame()
+	if made := tt.Stats().Made - start.Made; made != 0 {
+		t.Fatalf("可见范围未变的平移新建了 %d 个节点", made)
+	}
+}
+
+func TestGalleryDragTileBounds(t *testing.T) {
+	s := NewShell(settled(state.Ready))
+	defer s.Dispose()
+	s.Model.Page = state.Gallery
+	g := &s.Model.Gallery
+	g.Initialized = true
+	g.Phase = state.GalleryReady
+	g.ViewMode = state.GalleryViewCanvas
+	s.GalleryBackend = newFakeGalleryBackend()
+	tileColor := func(i int) color.RGBA { return color.RGBA{uint8(31*i + 25), uint8(53*i + 87), uint8(97*i + 69), 255} }
+	for i := range 24 {
+		img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+		for y := range 16 {
+			for x := range 16 {
+				img.SetRGBA(x, y, tileColor(i))
+			}
+		}
+		for _, edge := range []int{galleryThumbEdgeL1, 512, 768} {
+			s.gallery.images.remember(galleryThumbKey{assetID: int64(i + 1), edge: edge}, ui.NewBitmap(img))
+		}
+		s.gallery.assets = append(s.gallery.assets, GalleryAsset{ID: int64(i + 1), PrimaryPath: "fixture", FileName: fmt.Sprintf("photo%d.png", i), Width: 2560, Height: 1440, HasArchived: i < 16, Available: true, HasCached: true})
+	}
+	s.gallery.rowsRev++
+	tt := ui.NewTester(s.View, 1271, 706)
+	tt.Advance(time.Second)
+	tt.Press(ui.Point{X: 850, Y: 510}, 0)
+	for i := 1; i <= 25; i++ {
+		tt.MoveTo(ui.Point{X: 850 - float32(i)*17, Y: 510 - float32(i)*13})
+		tt.Advance(16 * time.Millisecond)
+		frame := tt.Image()
+		st := &s.gallery.canvas
+		q := st.ensureQuilt(s.gallery.assets, s.gallery.rowsRev)
+		for _, tile := range q.tiles {
+			rect := q.tileWorldRect(tile)
+			// 奇数宽度时，左右两侧各自对齐到最近的像素。
+			screenX := func(worldX float32) float32 {
+				return railWidth + float32(math.Round(float64((1271-railWidth)/2+worldX-st.camX)))
+			}
+			x, right := screenX(rect.X), screenX(rect.X+rect.W)
+			y := 353 + rect.Y - st.camY
+			if right <= railWidth || y+rect.H <= 0 || x >= 1271 || y >= 706 {
+				continue
+			}
+			a := s.gallery.assets[tile.assetIdx]
+			cx, cy := int((x+right)/2), int(y+rect.H/2)
+			if cx > int(railWidth) && cx < 1271 && cy > 180 && cy < 600 {
+				pixel := color.RGBAModel.Convert(frame.At(cx, cy)).(color.RGBA)
+				if pixel != tileColor(tile.assetIdx) {
+					t.Fatalf("第%d帧 %s (%d,%d) 实际%v 期望%v", i, a.FileName, cx, cy, pixel, tileColor(tile.assetIdx))
+				}
+			}
+			got, ok := tt.Find(galleryAssetAccessibleLabel(a))
+			if !ok || got.X != x || got.Y != y || got.X+got.W != right || got.H != rect.H {
+				t.Fatalf("第 %d 帧 %s 位置错误 %v，预期 %v %v %v %v", i, a.FileName, got, x, y, right-x, rect.H)
+			}
+		}
+	}
+	tt.Release(ui.Point{X: 425, Y: 185})
 }

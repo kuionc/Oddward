@@ -775,11 +775,11 @@ func TestNativeHelperChildOverlayLifecycleAndRecreation(t *testing.T) {
 		if bodyX < 0 || bodyX >= b.Dx() || bodyY < 0 || bodyY >= b.Dy() {
 			return false
 		}
-		return nearColor(img.RGBAAt(bodyX, bodyY), color.RGBA{R: 0xE3, G: 0xE3, B: 0xE3, A: 255}, 6)
+		return nearColor(img.RGBAAt(bodyX, bodyY), color.RGBA{R: 0x1B, G: 0x24, B: 0x31, A: 255}, 6)
 	})
-	// Check translucent backdrop corner is NOT pure white or opaque grey card.
+	// 背景遮罩应与卡片底色有明显区别。
 	corner := img.RGBAAt(4, 4)
-	if corner.R > 80 || corner.G > 80 || corner.B > 80 {
+	if corner.R > 80 || corner.G > 80 || corner.B > 80 || nearColor(corner, color.RGBA{R: 0x1B, G: 0x24, B: 0x31, A: 255}, 6) {
 		t.Fatalf("expected dark translucent mask at corner, got %+v", corner)
 	}
 
@@ -1081,16 +1081,20 @@ func TestNativeHelperWelcomeBannerIsolation(t *testing.T) {
 				return false
 			}
 			b := hostImg.Bounds()
-			lightPixels := 0
+			// 宿主底色为 #101820。只统计横幅区域内的深蓝卡面和亮色前景。
+			surfacePixels, lightPixels := 0, 0
 			for y := 40; y < 160 && y < b.Dy(); y++ {
-				for x := 0; x < b.Dx(); x++ {
+				for x := max(0, b.Dx()/2-200); x < min(b.Dx(), b.Dx()/2+200); x++ {
 					c := hostImg.RGBAAt(x, y)
+					if nearColor(c, color.RGBA{R: 0x1B, G: 0x24, B: 0x31, A: 255}, 6) {
+						surfacePixels++
+					}
 					if c.R > 180 && c.G > 180 && c.B > 180 {
 						lightPixels++
 					}
 				}
 			}
-			return lightPixels > 1000
+			return surfacePixels > 1000 && lightPixels > 40
 		})
 
 		// Verify mouse hit-testing passes completely through both pill and transparent area to host.

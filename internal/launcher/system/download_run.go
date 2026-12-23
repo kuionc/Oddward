@@ -156,14 +156,12 @@ func (b *GameDownloadBackend) runDownload(ctx context.Context, req launcher.Down
 	if p.kind == state.DownloadPreload {
 		start, progress = state.PreloadStarted, state.PreloadProgress
 		updateLimits = func(game bool) error {
-			files, connections := defaultFilesInFlight, defaultConnectionsPerFile
-			if game {
-				files, connections = min(files, 2), min(connections, 2)
-			}
-			if err := e.SetConcurrencyLimits(files, connections); err != nil {
+			rate, pause := b.preloadGameRate(int64(prefs.RateLimitKiB), game)
+			if err := e.SetRateLimitKiB(rate); err != nil {
 				return err
 			}
-			return e.SetRateLimitKiB(preloadGameRate(int64(prefs.RateLimitKiB), game))
+			e.SetNetworkPaused(pause)
+			return nil
 		}
 		if err := updateLimits(processes.game); err != nil {
 			return event, err
@@ -262,14 +260,32 @@ func downloadDiskPause(event state.Event, err error) (state.Event, bool) {
 	return event, true
 }
 
-func preloadGameRate(configured int64, game bool) int64 {
+// SetGamePreloadPolicy 由启动器设置更新，运行中的任务在下一轮进程检查时应用。
+func (b *GameDownloadBackend) SetGamePreloadPolicy(limitKiB int64, pause bool) {
+	if limitKiB < 0 || limitKiB > 1048576 {
+		limitKiB = 0
+	}
+	p := &b.preloadPolicy
+	p.Lock()
+	p.limit, p.pause = limitKiB, pause
+	p.Unlock()
+}
+
+func (b *GameDownloadBackend) preloadGameRate(configured int64, game bool) (int64, bool) {
 	if !game {
-		return configured
+		return configured, false
 	}
-	if configured == 0 {
-		return 512
+	p := &b.preloadPolicy
+	p.RLock()
+	limit, pause := p.limit, p.pause
+	p.RUnlock()
+	if limit == 0 {
+		return configured, pause
 	}
-	return min(configured, 512)
+	if configured > 0 {
+		limit = min(limit, configured)
+	}
+	return limit, pause
 }
 
 func (b *GameDownloadBackend) watchDownloadProcesses(ctx context.Context, stop context.CancelFunc, done chan<- struct{}, report func(state.Event), updateLimits func(bool) error) {
@@ -454,10 +470,11 @@ func (b *GameDownloadBackend) verifyWithEngine(ctx context.Context, p *downloadP
 				}
 			}()
 		}
+	dispatchJobs:
 		for i := range toVerify {
 			select {
 			case <-wctx.Done():
-				i = len(toVerify)
+				break dispatchJobs
 			case jobs <- i:
 			}
 		}

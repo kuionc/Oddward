@@ -34,7 +34,7 @@ func newFakeVoicePackBackend(root string) *fakeVoicePackBackend {
 				{Language: "zh", Name: "中文", Status: state.VoiceStatusActive, TotalBytes: 2231096663, InstalledBytes: 2231096663, Active: true},
 				{Language: "ja", Name: "日语", Status: state.VoiceStatusNotInstalled, TotalBytes: 2113394027, DownloadBytes: 2113394027, MissingFiles: 56},
 				{Language: "en", Name: "英语", Status: state.VoiceStatusInstalled, TotalBytes: 2292116751, InstalledBytes: 2292116751},
-				{Language: "ko", Name: "韩语", Status: state.VoiceStatusNeedsUpdate, TotalBytes: 2509297477, InstalledBytes: 1200000000, DownloadBytes: 1309297477, CorruptFiles: 2, Note: "缺失 0 个，需更新或修复 2 个。"},
+				{Language: "ko", Name: "韩语", Status: state.VoiceStatusNeedsUpdate, TotalBytes: 2509297477, InstalledBytes: 1200000000, DownloadBytes: 1309297477, CorruptFiles: 2},
 			},
 		},
 	}
@@ -50,7 +50,6 @@ func (f *fakeVoicePackBackend) Load(_ context.Context, _ string) (state.VoicePac
 func (f *fakeVoicePackBackend) Download(_ context.Context, _ string, lang string, switchAfter bool, report func(VoicePackProgress)) (state.VoicePackSnapshot, error) {
 	f.mu.Lock()
 	f.dlCalls = append(f.dlCalls, lang)
-	snap := f.snap
 	f.mu.Unlock()
 	if report != nil {
 		report(VoicePackProgress{Language: lang, Phase: state.VoicePhaseDownloading, Downloaded: 500 << 20, Total: 2000 << 20, Rate: 25 << 20, ETASecs: 60})
@@ -80,8 +79,7 @@ func (f *fakeVoicePackBackend) Download(_ context.Context, _ string, lang string
 			}
 		}
 	}
-	snap = f.snap
-	return snap, nil
+	return f.snap, nil
 }
 
 func (f *fakeVoicePackBackend) Switch(_ context.Context, _ string, lang string) (state.VoicePackSnapshot, error) {
@@ -128,6 +126,10 @@ func TestVoicePackPanelLoadsAndSwitchesAndLabels(t *testing.T) {
 		t.Fatal("voice pack snapshot did not load in time")
 	}
 
+	if clickFailed(tt, "管理语音包") {
+		t.Fatal("语音包管理不可达")
+	}
+	tt.Frame()
 	for _, label := range []string{
 		"语音包管理",
 		"刷新语音包状态",
@@ -140,6 +142,14 @@ func TestVoicePackPanelLoadsAndSwitchesAndLabels(t *testing.T) {
 		}
 	}
 
+	defer tt.SetLocale("")
+	tt.SetLocale("en")
+	tt.Frame()
+	if !tt.HasText("Missing: 0 · Update or repair: 2") {
+		t.Error("语音包数量未随界面语言刷新")
+	}
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
 	// 滚动到语音包区域以确保按钮在可视区域并点击切换。
 	tt.Scroll(ui.Point{X: 640, Y: 420}, 0, 260)
 	tt.Frame()
@@ -184,6 +194,9 @@ func TestVoicePackPanelGameRunningDisablesActionsAndHighContrast(t *testing.T) {
 	}
 	if !s.Model.VoicePack.Loaded {
 		t.Fatal("voice pack snapshot did not load")
+	}
+	if clickFailed(tt, "管理语音包") {
+		t.Fatal("语音管理不可达")
 	}
 	if _, ok := tt.Find("游戏正在运行，请先退出游戏后再提交或切换语音包。"); !ok {
 		t.Fatal("expected running-game blocking banner")

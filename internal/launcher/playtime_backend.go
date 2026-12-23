@@ -44,6 +44,7 @@ type PlayTimeDay struct {
 
 // PlayTimeSummary holds overview metrics projected from real observed sessions.
 type PlayTimeSummary struct {
+	Hourly          [24]time.Duration
 	TotalDuration   time.Duration
 	TodayDuration   time.Duration
 	WeekDuration    time.Duration
@@ -64,6 +65,8 @@ type PlayTimeQuery struct {
 
 // PlayTimeSnapshot is one consistent, immutable projection of local playtime.
 type PlayTimeSnapshot struct {
+	UndoID        int64
+	UndoUntil     time.Time
 	FetchedAt     time.Time
 	Summary       PlayTimeSummary
 	Recent7       []PlayTimeDay
@@ -80,7 +83,8 @@ type PlayTimeSnapshot struct {
 // PlayTimeBackend provides local-only playtime reads, deletion and export off the UI thread.
 type PlayTimeBackend interface {
 	Load(ctx context.Context, query PlayTimeQuery) (PlayTimeSnapshot, error)
-	Delete(ctx context.Context, id int64) error
+	SoftDelete(ctx context.Context, id int64) error
+	UndoDelete(ctx context.Context, id int64) error
 	Export(ctx context.Context, path string, format state.PlayTimeExportFormat) error
 	Changes() <-chan struct{}
 }
