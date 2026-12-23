@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package session
 
 import (
@@ -13,7 +11,6 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/cnproto"
 	"github.com/nerv-base/Oddward/internal/cnlogin/laohu"
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
-	"github.com/nerv-base/Oddward/internal/cnlogin/sdkhost"
 )
 
 // loginState is the whole mutable state of one login attempt. Only the loop
@@ -685,7 +682,7 @@ func message(err error) string {
 		return "请输入有效的中国大陆手机号。"
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return "登录已取消。"
-	case errors.Is(err, sdkhost.ErrIdentity), errors.Is(err, sdkhost.ErrClosed):
+	case hostDisconnected(err):
 		return "与游戏的连接已断开，请重启游戏。"
 	default:
 		return "登录失败，请重试。"

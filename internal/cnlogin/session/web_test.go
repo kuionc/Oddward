@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package session
 
 import (
@@ -11,9 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nerv-base/Oddward/internal/cnlogin/broker"
 	"github.com/nerv-base/Oddward/internal/cnlogin/cnproto"
-	"github.com/nerv-base/Oddward/internal/cnlogin/sdkhost"
 	"github.com/nerv-base/Oddward/internal/cnlogin/weboverlay"
 )
 
@@ -352,35 +348,5 @@ func TestSessionWebOverlayUnavailableFallsBackToSystemBrowser(t *testing.T) {
 	}
 	if starts.Load() != 1 {
 		t.Fatalf("helper respawned after unavailable: starts=%d", starts.Load())
-	}
-}
-
-func TestBrokerHostForwardsOpenURLEvent(t *testing.T) {
-	fake := &fakeBrokerHost{events: make(chan broker.Event, 4)}
-	host := newBrokerHost(fake)
-	defer host.Close()
-
-	const rawURL = "https://act.example.com/event?k=v"
-	fake.events <- broker.Event{
-		Kind: sdkhost.EventOpenURL,
-		OpenURL: cnproto.OpenURLRequest{
-			URL:        []byte(rawURL),
-			ExtraJSON:  []byte(`{"percent":0.8}`),
-			Identifier: "uniwebviewid_2",
-			WebView:    true,
-			ShowTopBar: true,
-		},
-	}
-	select {
-	case ev := <-host.Events():
-		if ev.Kind != HostOpenURL {
-			t.Fatalf("kind = %d, want HostOpenURL", ev.Kind)
-		}
-		if string(ev.OpenURL.URL) != rawURL || string(ev.OpenURL.ExtraJSON) != `{"percent":0.8}` || ev.OpenURL.Identifier != "uniwebviewid_2" || !ev.OpenURL.WebView || !ev.OpenURL.ShowTopBar {
-			t.Fatalf("openurl mismatch: url=%q id=%q webview=%v topbar=%v", ev.OpenURL.URL, ev.OpenURL.Identifier, ev.OpenURL.WebView, ev.OpenURL.ShowTopBar)
-		}
-		ev.OpenURL.Zero()
-	case <-time.After(2 * time.Second):
-		t.Fatal("openurl event not forwarded through remoteHost")
 	}
 }
