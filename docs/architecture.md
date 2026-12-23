@@ -81,7 +81,7 @@ cmd/launcher
 
 ## 国服登录
 
-`internal/cnlogin/session` 编排配置加载、HTTP 登录、准入、身份投递和窗口生命周期。相关子包各自负责一项能力：
+`internal/cnlogin/session` 编排配置加载、HTTP 登录、准入、身份投递和窗口生命周期。登录状态机与平台实现分离：`Host`、`Game`、`UI`、`Accounts` 接口位于平台无关核心，Windows 装配集中在 `plan_windows.go` 与 `wiring_windows.go`，核心流程的 fake 测试可在非 Windows 平台直接运行。相关子包各自负责一项能力：
 
 - `launch`：安装和 SDK 兼容性检查、单实例约束、启动环境、游戏进程身份。
 - `sdkhost`：SDK 管道、宿主窗口和原生回调。

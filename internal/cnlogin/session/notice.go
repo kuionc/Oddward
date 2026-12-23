@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package session
 
 import "github.com/nerv-base/Oddward/internal/cnlogin/loginui"
