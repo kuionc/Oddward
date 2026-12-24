@@ -88,6 +88,7 @@ cmd/launcher
 - `sdkhost`：SDK 管道、宿主窗口和原生回调。
 - `elevatedipc`、`broker`：受限宿主启动、私有 IPC、身份校验及请求转发。`broker` 的协议、客户端和 `EventKind` 与平台无关，Windows 侧保留 `elevatedipc` 装配和 overlay 绑定，helper 复用同一个 `serve` 与消息定义。
 - `helperipc`：Linux 启动器与 `cmd/cnhelper` 之间的 loopback 一次性 token 双向挑战握手；只负责认证并把流交给 broker，不提供帧加密、心跳或重连。
+- `runner`：Linux 侧通过 Proton 启动 `cmd/cnhelper`，负责 runner 路径与进程组生命周期；路径映射到 Wine 的 `Z:`，不关闭 prefix 的 wineserver。
 - `laohu`、`bootcfg`、`cnproto`：登录客户端、配置解析和 SDK 消息编码。
 - `accounts`：DPAPI、私有目录权限及账号保存事务。
 - `loginui`：与独立登录 UI 助手（`oddward.exe --cnlogin-ui`）的有界帧通信。
