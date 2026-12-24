@@ -46,6 +46,7 @@ jobs:
           go test -count=1 \
             ./internal/cnlogin/broker \
             ./internal/cnlogin/helperipc \
+            ./internal/cnlogin/runner \
             ./internal/cnlogin/session \
             ./internal/cnlogin/cnproto \
             ./internal/cnlogin/laohu \
@@ -60,6 +61,7 @@ jobs:
           go vet \
             ./internal/cnlogin/broker \
             ./internal/cnlogin/helperipc \
+            ./internal/cnlogin/runner \
             ./internal/cnlogin/session \
             ./internal/cnlogin/cnproto \
             ./internal/cnlogin/laohu \
