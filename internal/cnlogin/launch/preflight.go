@@ -110,33 +110,39 @@ func inspect(ctx context.Context, root string, resolve profileResolver) (Info, e
 // installation root. Retail builds use the fhd tree; older test and install
 // trees use the original Client tree.
 var installLayouts = []struct {
-	game, client string
+	game, client, savedDirSuffix string
 }{
-	{"fhd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "fhd/Client"},
-	{"Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "Client"},
+	{"fhd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "fhd/Client", "Fhd"},
+	{"Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "Client", ""},
 }
 
-// findGameExecutable returns the existing game executable and its client
-// directory for root. The caller distinguishes a missing layout from a layout
-// that cannot yet be statted (BuildPlan tests use synthetic Windows roots).
-func findGameExecutable(root string) (string, string, bool) {
+// findGameLayout returns the existing game executable, its client directory
+// and the official -saveddirsuffix value for root. The caller distinguishes a
+// missing layout from a layout that cannot yet be statted (BuildPlan tests use
+// synthetic Windows roots).
+func findGameLayout(root string) (string, string, string, bool) {
 	for _, layout := range installLayouts {
 		exe := filepath.Join(root, filepath.FromSlash(layout.game))
 		if s, err := os.Stat(exe); err == nil && s.Mode().IsRegular() {
-			return exe, filepath.Join(root, filepath.FromSlash(layout.client)), true
+			return exe, filepath.Join(root, filepath.FromSlash(layout.client)), layout.savedDirSuffix, true
 		}
 	}
-	return "", "", false
+	return "", "", "", false
 }
 
-func gamePathsForRoot(root string) (string, string, bool) {
-	if exe, client, ok := findGameExecutable(root); ok {
-		return exe, client, true
+func findGameExecutable(root string) (string, string, bool) {
+	exe, client, _, ok := findGameLayout(root)
+	return exe, client, ok
+}
+
+func gamePathsForRoot(root string) (string, string, string, bool) {
+	if exe, client, suffix, ok := findGameLayout(root); ok {
+		return exe, client, suffix, true
 	}
 	// Preserve the historical default when the path cannot be inspected (for
 	// example a pure BuildPlan test with a synthetic Windows root).
 	layout := installLayouts[len(installLayouts)-1]
-	return filepath.Join(root, filepath.FromSlash(layout.game)), filepath.Join(root, filepath.FromSlash(layout.client)), false
+	return filepath.Join(root, filepath.FromSlash(layout.game)), filepath.Join(root, filepath.FromSlash(layout.client)), layout.savedDirSuffix, false
 }
 
 func isWindowsDrivePath(s string) bool {

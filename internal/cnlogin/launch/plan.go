@@ -80,11 +80,14 @@ func BuildPlan(o BuildOptions) (LaunchPlan, error) {
 	for _, k := range keys {
 		entries = append(entries, env[k])
 	}
+	image, clientDir, savedDirSuffix, _ := gamePathsForRoot(root)
 	args := RequiredArguments
+	if savedDirSuffix != "" {
+		args += " --saveddirsuffix=" + savedDirSuffix
+	}
 	if o.AdditionalArguments != "" {
 		args += " " + o.AdditionalArguments
 	}
-	image, clientDir, _ := gamePathsForRoot(root)
 	return LaunchPlan{Image: image, CommandLine: args, Directory: clientDir, Environment: entries}, nil
 }
 

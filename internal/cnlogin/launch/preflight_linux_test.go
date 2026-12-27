@@ -99,6 +99,34 @@ func TestBuildPlanLinuxFHDLayout(t *testing.T) {
 	if plan.Directory != filepath.Join(f.root, "fhd", "Client") {
 		t.Fatalf("directory = %q", plan.Directory)
 	}
+	if plan.CommandLine != RequiredArguments+" --saveddirsuffix=Fhd" {
+		t.Fatalf("command line = %q", plan.CommandLine)
+	}
+}
+
+func TestBuildPlanLinuxLegacyLayoutHasNoSavedDirSuffix(t *testing.T) {
+	f := newLinuxInstall(t)
+	legacyBin := filepath.Join(f.root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64")
+	writeLinuxTestFile(t, filepath.Join(legacyBin, "HTGame.exe"), "legacy-game-placeholder")
+	if err := os.Remove(f.game); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := BuildPlan(BuildOptions{
+		Root:                f.root,
+		Bridge:              f.bridge,
+		PipeName:            `\\.\pipe\Collapse.NTE.Login.test`,
+		LogDirectory:        filepath.Join(t.TempDir(), "logs"),
+		AdditionalArguments: "-dx12",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Image != filepath.Join(legacyBin, "HTGame.exe") || plan.Directory != filepath.Join(f.root, "Client") {
+		t.Fatalf("legacy layout: %+v", plan)
+	}
+	if plan.CommandLine != RequiredArguments+" -dx12" {
+		t.Fatalf("command line = %q", plan.CommandLine)
+	}
 }
 
 func TestResolveBridgePathRejectsTraversalAndEscapes(t *testing.T) {
