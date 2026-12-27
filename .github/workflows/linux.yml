@@ -79,4 +79,4 @@ jobs:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: '0'
-        run: go build -trimpath -o "$RUNNER_TEMP/cnhelper.exe" ./cmd/cnhelper
+        run: go build -trimpath -ldflags "-H=windowsgui" -o "$RUNNER_TEMP/cnhelper.exe" ./cmd/cnhelper
