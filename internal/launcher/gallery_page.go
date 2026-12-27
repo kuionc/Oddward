@@ -217,7 +217,7 @@ func (s *Shell) galleryWallMount() {
 		}
 
 		ui.Dynamic(func() {
-			if s.stationTheme() && !isCanvasWall() && ui.Current().Size().Get().Width >= 1180 {
+			if s.stationTheme() && !isCanvasWall() && c.Size().Get().Width >= 1180 {
 				ui.Box().Style(style.Position(style.Absolute), style.Left(stationInset), style.Right(stationInset), style.Top(stationHeaderRule), style.Height(1), style.Background(hairline)).PassThrough(true)
 			}
 		})
@@ -234,7 +234,7 @@ func (s *Shell) galleryWallMount() {
 				if isCanvasWall() {
 					return style.Px(galleryCanvasBarTop)
 				}
-				if s.stationTheme() && ui.Current().Size().Get().Width >= 1180 {
+				if s.stationTheme() && c.Size().Get().Width >= 1180 {
 					return style.Px(stationHeadingTop + 10)
 				}
 				return style.Px(galleryHeaderTop)
@@ -243,7 +243,7 @@ func (s *Shell) galleryWallMount() {
 		).PassThrough(true).Children(func() {
 			s.galleryToolbarMount(isCanvasWall)
 			ui.Dynamic(func() {
-				if s.stationTheme() && !isCanvasWall() && ui.Current().Size().Get().Width >= 1180 {
+				if s.stationTheme() && !isCanvasWall() && c.Size().Get().Width >= 1180 {
 					ui.Box().Style(style.Height(20))
 				}
 			})
@@ -312,11 +312,12 @@ func (s *Shell) gallerySmallButton(key, label string, disabled bool) ui.Element 
 }
 
 func (s *Shell) galleryToolbarMount(isCanvasWall func() bool) {
+	c := ui.Current()
 	sig := s.ensureSignals()
 
 	ui.Row().Key("gallery-toolbar").Style(
 		style.Width(style.Fill), style.Dynamic(func() style.Attr {
-			if s.stationTheme() && !isCanvasWall() && ui.Current().Size().Get().Width >= 1180 {
+			if s.stationTheme() && !isCanvasWall() && c.Size().Get().Width >= 1180 {
 				return style.Padding(0, 116, 0, 0)
 			}
 			return style.Padding(0)
@@ -334,7 +335,7 @@ func (s *Shell) galleryToolbarMount(isCanvasWall func() bool) {
 					}
 					return
 				}
-				if s.stationTheme() && ui.Current().Size().Get().Width >= 1180 {
+				if s.stationTheme() && c.Size().Get().Width >= 1180 {
 					stationTitle(Localize("海特洛相册"), s.toneText())
 				} else {
 					ui.Text(Localize("海特洛相册")).Style(style.FontSize(26), style.FontWeight(700), style.SingleLine(true))
