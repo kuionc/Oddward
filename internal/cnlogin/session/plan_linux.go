@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux
+
+package session
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nerv-base/Oddward/internal/cnlogin/broker"
+	"github.com/nerv-base/Oddward/internal/cnlogin/helperipc"
+	"github.com/nerv-base/Oddward/internal/cnlogin/laohu"
+	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
+	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
+	"github.com/nerv-base/Oddward/internal/cnlogin/runner"
+)
+
+// Plan is a prepared native CN login on Linux. The site inspection is
+// read-only until Start launches the Windows helper inside the Proton prefix.
+type Plan struct {
+	cfg  Config
+	info launch.Info
+
+	mu      sync.Mutex
+	started bool
+	closed  bool
+	proc    *runner.Process
+	client  *broker.Client
+}
+
+// Prepare inspects root and returns a plan that starts the native login flow.
+func Prepare(ctx context.Context, cfg Config) (*Plan, error) {
+	if cfg.Accounts == nil {
+		return nil, errors.New("cnlogin/session: accounts store is required")
+	}
+	if cfg.Root == "" {
+		return nil, errors.New("cnlogin/session: game root is required")
+	}
+	if cfg.Proton == nil {
+		return nil, errors.New("cnlogin/session: proton configuration is required")
+	}
+	info, err := launch.InspectLocal(ctx, cfg.Root)
+	if err != nil {
+		return nil, err
+	}
+	return &Plan{cfg: cfg, info: info}, nil
+}
+
+// Summary describes the plan for the launcher's compatibility line.
+func (p *Plan) Summary() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	info := p.info
+	return "国服原生登录：" + info.Profile.Name + "（SDK " + info.Profile.SDKVersion +
+		"，NTEGame.exe " + shortHash(info.Profile.LauncherSHA256) + "…）"
+}
+
+// Start launches cnhelper.exe through Proton, completes the helper IPC
+// handshake and asks the helper to start the game inside the prefix.
+func (p *Plan) Start(ctx context.Context) (*Session, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, ErrClosed
+	}
+	if p.started {
+		return nil, ErrStarted
+	}
+	pc := p.cfg.Proton
+	if pc.Path == "" || pc.CompatData == "" || pc.HelperPath == "" {
+		return nil, runner.ErrInvalidConfig
+	}
+	timeout := pc.StartTimeout
+	if timeout <= 0 {
+		timeout = helperipc.DefaultStartTimeout
+	}
+	server, err := helperipc.Listen(helperipc.Options{StartTimeout: timeout})
+	if err != nil {
+		return nil, err
+	}
+	env := server.Env()
+	proc, err := runner.Start(ctx, runner.Proton{
+		Path:              pc.Path,
+		CompatData:        pc.CompatData,
+		WorkDir:           pc.WorkDir,
+		ClientInstallPath: pc.ClientInstallPath,
+		Env:               pc.Env,
+		Wrapper:           pc.Wrapper,
+	}, pc.HelperPath, env)
+	if err != nil {
+		_ = server.Close()
+		return nil, err
+	}
+	cleanup := func() {
+		_ = server.Close()
+		_ = proc.Terminate(2 * time.Second)
+	}
+	conn, err := server.Accept(ctx)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	root := strings.TrimSpace(pc.WindowsRoot)
+	if root == "" {
+		root, err = windowsRootForLocal(p.cfg.Root)
+		if err != nil {
+			_ = conn.Close()
+			cleanup()
+			return nil, err
+		}
+	}
+	startCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	client, err := broker.StartConn(startCtx, conn, root)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	p.started = true
+	p.proc = proc
+	p.client = client
+	p.info.InstalledVersion = client.InstalledVersion()
+	s := newSession(p.deps(newBrokerHost(client), client))
+	go s.loop()
+	return s, nil
+}
+
+// Close releases an unused plan. It does not stop a started session.
+func (p *Plan) Close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil
+	}
+	p.closed = true
+	return nil
+}
+
+func windowsRootForLocal(root string) (string, error) {
+	clean := filepath.Clean(root)
+	for _, marker := range []string{string(filepath.Separator) + "drive_c" + string(filepath.Separator), string(filepath.Separator) + "dosdevices" + string(filepath.Separator) + "c" + string(filepath.Separator)} {
+		if i := strings.Index(clean, marker); i >= 0 {
+			rest := clean[i+len(marker):]
+			if rest == "" {
+				break
+			}
+			return `C:\` + strings.ReplaceAll(rest, "/", `\`), nil
+		}
+	}
+	return "", errors.New("cnlogin/session: cannot derive Windows game root; configure WindowsRoot")
+}
+
+// deps binds the Linux broker-backed host and the isolated login window to the
+// shared login flow.
+func (p *Plan) deps(host Host, game Game) deps {
+	now := p.cfg.Now
+	if now == nil {
+		now = time.Now
+	}
+	client := p.cfg.HTTPClient
+	uiConfig := loginui.Config{Executable: p.cfg.LoginUI, Args: p.cfg.LoginUIArgs}
+	return deps{
+		host:     host,
+		game:     game,
+		accounts: p.cfg.Accounts,
+		ui: func(ctx context.Context, model loginui.Model) (UI, error) {
+			return loginui.Start(ctx, uiConfig, model)
+		},
+		welcome: func(ctx context.Context, model loginui.Model) (UI, error) {
+			return loginui.Start(ctx, uiConfig, model)
+		},
+		loadConfig: func(ctx context.Context, key [16]byte) (laohu.Config, error) {
+			return loadBootConfig(ctx, p.cfg.Root, key)
+		},
+		newClient: func(ctx context.Context, cfg laohu.Config, key laohu.AppKey, deviceID string) (*laohu.Client, error) {
+			c, err := laohu.NewClient(cfg, laohu.Options{
+				HTTPClient:       client,
+				InstalledVersion: p.installedVersion(),
+				DeviceID:         deviceID,
+				OSVersion:        p.osVersion(),
+				AppKey:           key,
+				Now:              now,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if err := c.Init(ctx); err != nil {
+				c.Close()
+				return nil, err
+			}
+			return c, nil
+		},
+		openURL:    p.cfg.OpenURL,
+		appVersion: p.installedVersion(),
+		osVersion:  p.osVersion(),
+		now:        now,
+	}
+}
+
+func (p *Plan) installedVersion() string {
+	if version := p.info.InstalledVersion; version != "" {
+		return version
+	}
+	version, err := launch.NormalizeVersion(p.cfg.LauncherVersion)
+	if err != nil {
+		return "0.0.0.0"
+	}
+	return version
+}
+
+func (p *Plan) osVersion() string {
+	if p.cfg.OSVersion != "" {
+		return p.cfg.OSVersion
+	}
+	return "Microsoft Windows NT 10.0"
+}

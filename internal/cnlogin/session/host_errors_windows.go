@@ -10,6 +10,8 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/sdkhost"
 )
 
+func hostIdentityMismatch() error { return sdkhost.ErrIdentity }
+
 // hostDisconnected recognizes the host failures that mean the SDK connection
 // can no longer carry frames.
 func hostDisconnected(err error) bool {

@@ -197,6 +197,45 @@ exec sleep 30
 	_ = proc.Wait()
 }
 
+func TestStartUsesWrapperPrefixWithoutShell(t *testing.T) {
+	cfg, helper := testProton(t, `#!/bin/sh
+printf '%s\n' "$@" > "$FAKE_ARGS"
+exit 0
+`, "FAKE_ARGS=placeholder")
+	dir := filepath.Join(filepath.Dir(cfg.Path), "空格 中文")
+	wrapper := filepath.Join(dir, "gamescope wrapper")
+	writeExecutable(t, wrapper, `#!/bin/sh
+printf '%s\n' "$@" > "$WRAPPER_ARGS"
+shift
+exec "$@"
+`)
+	argsPath := filepath.Join(filepath.Dir(cfg.Path), "args")
+	wrapperArgsPath := filepath.Join(filepath.Dir(cfg.Path), "wrapper-args")
+	cfg.Env = []string{"FAKE_ARGS=" + argsPath, "WRAPPER_ARGS=" + wrapperArgsPath, "MANGOHUD=1"}
+	cfg.Wrapper = []string{wrapper, "--fullscreen", "--"}
+
+	proc, err := Start(context.Background(), cfg, helper, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proc.Wait(); err != nil {
+		t.Fatalf("wrapper process failed: %v", err)
+	}
+	gotArgs := strings.Split(strings.TrimSpace(waitFile(t, argsPath)), "\n")
+	wantWin, err := ToWindowsPath(helper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gotArgs) != 2 || gotArgs[0] != "run" || gotArgs[1] != wantWin {
+		t.Fatalf("proton args = %q, want run %q", gotArgs, wantWin)
+	}
+	gotWrapper := strings.Split(strings.TrimSpace(waitFile(t, wrapperArgsPath)), "\n")
+	wantWrapper := []string{"--fullscreen", "--", cfg.Path, "run", wantWin}
+	if strings.Join(gotWrapper, "\n") != strings.Join(wantWrapper, "\n") {
+		t.Fatalf("wrapper args = %q, want %q", gotWrapper, wantWrapper)
+	}
+}
+
 func TestStartValidatesConfiguration(t *testing.T) {
 	dir := t.TempDir()
 	proton := filepath.Join(dir, "proton")
@@ -221,6 +260,9 @@ func TestStartValidatesConfiguration(t *testing.T) {
 		{"reserved extra env", func(p *Proton) { p.Env = []string{helperipc.TokenEnv + "=x"} }, helper, nil, ErrInvalidConfig},
 		{"unexpected helper env", func(p *Proton) {}, helper, []string{"PYTHONHOME=/bad"}, ErrInvalidConfig},
 		{"invalid extra env", func(p *Proton) { p.Env = []string{"NO_EQUALS"} }, helper, nil, ErrInvalidConfig},
+		{"empty wrapper", func(p *Proton) { p.Wrapper = []string{""} }, helper, nil, ErrInvalidConfig},
+		{"wrapper with NUL", func(p *Proton) { p.Wrapper = []string{"gamescope", "bad\x00arg"} }, helper, nil, ErrInvalidConfig},
+		{"missing wrapper", func(p *Proton) { p.Wrapper = []string{filepath.Join(dir, "missing-wrapper")} }, helper, nil, ErrInvalidConfig},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -258,6 +300,14 @@ func TestFindProtonInHome(t *testing.T) {
 	if err != nil || got != proton {
 		t.Fatalf("findProtonIn = %q, %v; want %q", got, err, proton)
 	}
+
+	dw := filepath.Join(home, ".local", "share", "Steam", "compatibilitytools.d", "DW-Proton Latest", "proton")
+	writeExecutable(t, dw, "#!/bin/sh\n")
+	got, err = findProtonIn(home)
+	if err != nil || got != dw {
+		t.Fatalf("findProtonIn preference = %q, %v; want DW-Proton %q", got, err, dw)
+	}
+
 	if _, err := findProtonIn(t.TempDir()); !errors.Is(err, ErrProton) {
 		t.Fatalf("empty home error = %v", err)
 	}

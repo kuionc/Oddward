@@ -11,8 +11,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -54,12 +56,19 @@ func inspect(ctx context.Context, root string, resolve profileResolver) (Info, e
 		return Info{}, ErrFilesMissing
 	}
 	root = filepath.Clean(root)
-	info := Info{Root: root, GameExecutable: filepath.Join(root, `Client\WindowsNoEditor\HT\Binaries\Win64\HTGame.exe`), LauncherDirectory: filepath.Join(root, "NTELauncher"), LauncherExecutable: filepath.Join(root, `NTELauncher\NTEGame.exe`), ConfigFile: filepath.Join(root, `NTELauncher\Config\Config.ini`)}
-	for _, path := range []string{info.GameExecutable, info.LauncherExecutable} {
-		s, err := os.Stat(path)
-		if err != nil || !s.Mode().IsRegular() {
-			return Info{}, ErrFilesMissing
-		}
+	gameExecutable, _, ok := findGameExecutable(root)
+	if !ok {
+		return Info{}, ErrFilesMissing
+	}
+	info := Info{
+		Root:               root,
+		GameExecutable:     gameExecutable,
+		LauncherDirectory:  filepath.Join(root, "NTELauncher"),
+		LauncherExecutable: filepath.Join(root, "NTELauncher", "NTEGame.exe"),
+		ConfigFile:         filepath.Join(root, "NTELauncher", "Config", "Config.ini"),
+	}
+	if s, err := os.Stat(info.LauncherExecutable); err != nil || !s.Mode().IsRegular() {
+		return Info{}, ErrFilesMissing
 	}
 	if err := checkOneAppID(info.ConfigFile); err != nil {
 		return Info{}, err
@@ -72,11 +81,11 @@ func inspect(ctx context.Context, root string, resolve profileResolver) (Info, e
 	if err != nil {
 		return Info{}, ErrFilesMissing
 	}
-	bridge := strings.TrimSpace(pointer)
-	if !filepath.IsAbs(bridge) || strings.ContainsRune(bridge, 0) || !strings.EqualFold(filepath.Base(bridge), "WPGameClientSDK_64.dll") {
-		return Info{}, ErrFilesMissing
+	bridge, err := resolveBridgePath(root, pointer)
+	if err != nil {
+		return Info{}, err
 	}
-	info.Bridge = filepath.Clean(bridge)
+	info.Bridge = bridge
 	launcherHash, err := hashFile(ctx, info.LauncherExecutable)
 	if err != nil {
 		return Info{}, err
@@ -95,6 +104,112 @@ func inspect(ctx context.Context, root string, resolve profileResolver) (Info, e
 	info.Patcher = readPatcher(root)
 	info.InstalledVersion = readInstalledVersion(root)
 	return info, nil
+}
+
+// installLayouts lists the supported Windows game layouts under the
+// installation root. Retail builds use the fhd tree; older test and install
+// trees use the original Client tree.
+var installLayouts = []struct {
+	game, client string
+}{
+	{"fhd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "fhd/Client"},
+	{"Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "Client"},
+}
+
+// findGameExecutable returns the existing game executable and its client
+// directory for root. The caller distinguishes a missing layout from a layout
+// that cannot yet be statted (BuildPlan tests use synthetic Windows roots).
+func findGameExecutable(root string) (string, string, bool) {
+	for _, layout := range installLayouts {
+		exe := filepath.Join(root, filepath.FromSlash(layout.game))
+		if s, err := os.Stat(exe); err == nil && s.Mode().IsRegular() {
+			return exe, filepath.Join(root, filepath.FromSlash(layout.client)), true
+		}
+	}
+	return "", "", false
+}
+
+func gamePathsForRoot(root string) (string, string, bool) {
+	if exe, client, ok := findGameExecutable(root); ok {
+		return exe, client, true
+	}
+	// Preserve the historical default when the path cannot be inspected (for
+	// example a pure BuildPlan test with a synthetic Windows root).
+	layout := installLayouts[len(installLayouts)-1]
+	return filepath.Join(root, filepath.FromSlash(layout.game)), filepath.Join(root, filepath.FromSlash(layout.client)), false
+}
+
+func isWindowsDrivePath(s string) bool {
+	if len(s) < 3 {
+		return false
+	}
+	c := s[0]
+	return (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') && s[1] == ':' && (s[2] == '/' || s[2] == '\\')
+}
+
+// resolveBridgePath validates the absolute bridge pointer in
+// GameLauncher.config. Inside a Wine/Proton prefix the pointer names a C: path
+// while the launcher inspects the local drive_c directory.
+func resolveBridgePath(root, raw string) (string, error) {
+	bridge := strings.TrimSpace(raw)
+	if bridge == "" || strings.ContainsRune(bridge, 0) {
+		return "", ErrFilesMissing
+	}
+	normalized := strings.ReplaceAll(bridge, `\`, "/")
+	if !strings.EqualFold(path.Base(normalized), "WPGameClientSDK_64.dll") {
+		return "", ErrFilesMissing
+	}
+	if filepath.IsAbs(bridge) && !isWindowsDrivePath(bridge) {
+		return filepath.Clean(bridge), nil
+	}
+	if !isWindowsDrivePath(bridge) {
+		return "", ErrFilesMissing
+	}
+	if runtime.GOOS == "windows" {
+		return filepath.Clean(bridge), nil
+	}
+	driveC := driveCDirectory(root)
+	if driveC == "" {
+		return "", ErrFilesMissing
+	}
+	rest := path.Clean("/" + strings.ReplaceAll(bridge[3:], `\`, "/"))
+	if rest == "/" {
+		return "", ErrFilesMissing
+	}
+	candidate := filepath.Join(driveC, filepath.FromSlash(strings.TrimPrefix(rest, "/")))
+	if !pathWithin(root, candidate) {
+		return "", ErrFilesMissing
+	}
+	// Resolve links after the lexical check so a link inside the install
+	// cannot redirect the bridge hash outside the inspected game root.
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", ErrFilesMissing
+	}
+	resolvedCandidate, err := filepath.EvalSymlinks(candidate)
+	if err != nil || !pathWithin(resolvedRoot, resolvedCandidate) {
+		return "", ErrFilesMissing
+	}
+	return candidate, nil
+}
+
+func driveCDirectory(root string) string {
+	clean := filepath.Clean(root)
+	sep := string(filepath.Separator)
+	parts := strings.Split(clean, sep)
+	for i, part := range parts {
+		if strings.EqualFold(part, "drive_c") {
+			return strings.Join(parts[:i+1], sep)
+		}
+	}
+	return ""
+}
+
+func pathWithin(root, candidate string) bool {
+	root = filepath.Clean(root)
+	candidate = filepath.Clean(candidate)
+	sep := string(filepath.Separator)
+	return candidate == root || strings.HasPrefix(candidate, root+sep)
 }
 
 var oneAppIDPattern = regexp.MustCompile(`(?m)^OneAppId=([0-9]+)\s*$`)
@@ -136,8 +251,9 @@ func readInstalledVersion(root string) string {
 		path    string
 		pattern *regexp.Regexp
 	}{
-		{filepath.Join(root, `NTELauncher\UserData\Patcher\PatcherSDK\config.xml`), resVersionPattern},
-		{filepath.Join(root, `.collapse-nte\installed\1289\ResList.xml`), resListVersionPattern},
+		{filepath.Join(root, "NTELauncher", "UserData", "Patcher", "fhd", "PatcherSDK", "config.xml"), resVersionPattern},
+		{filepath.Join(root, "NTELauncher", "UserData", "Patcher", "PatcherSDK", "config.xml"), resVersionPattern},
+		{filepath.Join(root, ".collapse-nte", "installed", "1289", "ResList.xml"), resListVersionPattern},
 	} {
 		if version := readVersionMatch(file.path, file.pattern); version != "" {
 			return version
@@ -254,8 +370,8 @@ func hashFile(ctx context.Context, path string) (string, error) {
 	return strings.ToUpper(hex.EncodeToString(h.Sum(nil))), nil
 }
 func readPatcher(root string) PatcherPaths {
-	dir := filepath.Join(root, `NTELauncher\ResFilesM\1289\PatcherConfig`)
-	user := filepath.Join(root, `NTELauncher\UserData`)
+	dir := filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")
+	user := filepath.Join(root, "NTELauncher", "UserData")
 	s, err := os.Stat(user)
 	if err != nil || !s.IsDir() {
 		return PatcherPaths{}
@@ -316,5 +432,6 @@ func readPatcher(root string) PatcherPaths {
 	if err != nil || n != 1289 {
 		return PatcherPaths{}
 	}
-	return PatcherPaths{Config: dir + `\`, UserData: user + `\`, Log: filepath.Join(user, `Log\Patcher\log\Game`)}
+	sep := string(filepath.Separator)
+	return PatcherPaths{Config: dir + sep, UserData: user + sep, Log: filepath.Join(user, "Log", "Patcher", "log", "Game")}
 }

@@ -84,7 +84,8 @@ func BuildPlan(o BuildOptions) (LaunchPlan, error) {
 	if o.AdditionalArguments != "" {
 		args += " " + o.AdditionalArguments
 	}
-	return LaunchPlan{Image: filepath.Join(root, `Client\WindowsNoEditor\HT\Binaries\Win64\HTGame.exe`), CommandLine: args, Directory: filepath.Join(root, "Client"), Environment: entries}, nil
+	image, clientDir, _ := gamePathsForRoot(root)
+	return LaunchPlan{Image: image, CommandLine: args, Directory: clientDir, Environment: entries}, nil
 }
 
 // EnvironmentBlock creates the sorted, double-NUL terminated UTF-16 Windows block.

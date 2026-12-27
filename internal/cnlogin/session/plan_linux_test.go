@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux
+
+package session
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/nerv-base/Oddward/internal/cnlogin/accounts"
+	"github.com/nerv-base/Oddward/internal/cnlogin/runner"
+)
+
+func writeLinuxSessionFile(t *testing.T, path, content string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func linuxSessionFixture(t *testing.T) (prefix, root, helper string) {
+	t.Helper()
+	prefix = filepath.Join(t.TempDir(), "prefix 空格")
+	root = filepath.Join(prefix, "drive_c", "Neverness To Everness")
+	client := filepath.Join(root, "fhd", "Client")
+	bin := filepath.Join(client, "WindowsNoEditor", "HT", "Binaries", "Win64")
+	writeLinuxSessionFile(t, filepath.Join(bin, "HTGame.exe"), "game", 0o644)
+	writeLinuxSessionFile(t, filepath.Join(root, "NTELauncher", "NTEGame.exe"), "launcher", 0o644)
+	writeLinuxSessionFile(t, filepath.Join(root, "NTELauncher", "Config", "Config.ini"), "[General]\nOneAppId=1289\n", 0o644)
+	writeLinuxSessionFile(t, filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll"), "bridge", 0o644)
+	writeLinuxSessionFile(t, filepath.Join(bin, "GameLauncher.config"), "C:/Neverness To Everness/NTELauncher/WPGameClientSDK_64.dll\r\n", 0o644)
+	writeLinuxSessionFile(t, filepath.Join(root, "NTELauncher", "UserData", "Patcher", "fhd", "PatcherSDK", "config.xml"), "<config><ResVersion>1.6.9</ResVersion></config>", 0o644)
+	helper = filepath.Join(t.TempDir(), "cnhelper.exe")
+	writeLinuxSessionFile(t, helper, "fake helper", 0o600)
+	return prefix, root, helper
+}
+
+func TestWindowsRootForLocal(t *testing.T) {
+	cases := []struct {
+		root string
+		want string
+		ok   bool
+	}{
+		{"/data/pfx/drive_c/Neverness To Everness", `C:\Neverness To Everness`, true},
+		{"/data/dosdevices/c/Neverness To Everness/", `C:\Neverness To Everness`, true},
+		{"/data/pfx/drive_c/", "", false},
+		{"/tmp/game", "", false},
+	}
+	for _, tc := range cases {
+		got, err := windowsRootForLocal(tc.root)
+		if tc.ok {
+			if err != nil || got != tc.want {
+				t.Errorf("windowsRootForLocal(%q) = %q, %v; want %q", tc.root, got, err, tc.want)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("windowsRootForLocal(%q) = %q, want error", tc.root, got)
+		}
+	}
+}
+
+func TestPrepareLinuxValidationAndSummary(t *testing.T) {
+	prefix, root, helper := linuxSessionFixture(t)
+	base := Config{
+		Root:        root,
+		Accounts:    accounts.NewMemoryStore(),
+		LoginUI:     "/tmp/oddward",
+		LoginUIArgs: []string{"--cnlogin-ui"},
+		Proton: &ProtonConfig{
+			Path:       "/tmp/proton",
+			CompatData: prefix,
+			HelperPath: helper,
+		},
+	}
+	if _, err := Prepare(context.Background(), Config{Root: root, Proton: base.Proton}); err == nil {
+		t.Fatal("Prepare without accounts succeeded")
+	}
+	if _, err := Prepare(context.Background(), Config{Accounts: base.Accounts, Proton: base.Proton}); err == nil {
+		t.Fatal("Prepare without root succeeded")
+	}
+	if _, err := Prepare(context.Background(), Config{Root: root, Accounts: base.Accounts}); err == nil {
+		t.Fatal("Prepare without proton succeeded")
+	}
+	plan, err := Prepare(context.Background(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Summary() == "" || !strings.Contains(plan.Summary(), "1.6.9") && !strings.Contains(plan.Summary(), "国服原生登录") {
+		t.Fatalf("unexpected summary: %q", plan.Summary())
+	}
+	if err := plan.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.Close(); err != nil {
+		t.Fatalf("idempotent close = %v", err)
+	}
+	if _, err := plan.Start(context.Background()); !errors.Is(err, ErrClosed) {
+		t.Fatalf("start after close = %v, want ErrClosed", err)
+	}
+}
+
+func TestPlanStartRejectsInvalidProtonConfig(t *testing.T) {
+	prefix, root, helper := linuxSessionFixture(t)
+	plan, err := Prepare(context.Background(), Config{
+		Root:     root,
+		Accounts: accounts.NewMemoryStore(),
+		Proton: &ProtonConfig{
+			Path:       "",
+			CompatData: prefix,
+			HelperPath: helper,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plan.Start(context.Background()); !errors.Is(err, runner.ErrInvalidConfig) {
+		t.Fatalf("Start = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestPlanStartCancellationCleansUpHelperProcess(t *testing.T) {
+	prefix, root, helper := linuxSessionFixture(t)
+	proton := filepath.Join(t.TempDir(), "proton")
+	pidPath := filepath.Join(t.TempDir(), "pid")
+	script := "#!/bin/sh\nprintf '%s' \"$$\" > \"$PIDFILE\"\nexec sleep 30\n"
+	writeLinuxSessionFile(t, proton, script, 0o700)
+	plan, err := Prepare(context.Background(), Config{
+		Root:     root,
+		Accounts: accounts.NewMemoryStore(),
+		Proton: &ProtonConfig{
+			Path:         proton,
+			CompatData:   prefix,
+			HelperPath:   helper,
+			Env:          []string{"PIDFILE=" + pidPath},
+			StartTimeout: 5 * time.Second,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	session, err := plan.Start(ctx)
+	if err == nil || session != nil {
+		t.Fatalf("Start = %v, %v; want timeout error", session, err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Start error = %v, want context deadline", err)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("Start cleanup took %v", elapsed)
+	}
+	pidText, readErr := os.ReadFile(pidPath)
+	var pid int
+	if readErr == nil {
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(pidText)))
+	}
+	if pid > 0 {
+		deadline := time.Now().Add(time.Second)
+		for {
+			err := syscall.Kill(pid, 0)
+			if errors.Is(err, syscall.ESRCH) {
+				break
+			}
+			if time.Now().After(deadline) {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+				t.Fatalf("helper process %d still alive after cleanup", pid)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}

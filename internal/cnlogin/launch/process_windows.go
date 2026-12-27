@@ -59,8 +59,7 @@ func prepare(ctx context.Context, root string, resolve profileResolver, check fu
 	if !filepath.IsAbs(root) {
 		return nil, ErrFilesMissing
 	}
-	stat, err := os.Stat(filepath.Join(root, `Client\WindowsNoEditor\HT\Binaries\Win64\HTGame.exe`))
-	if err != nil || !stat.Mode().IsRegular() {
+	if _, _, ok := findGameExecutable(root); !ok {
 		return nil, ErrFilesMissing
 	}
 	if err := check(ctx); err != nil {

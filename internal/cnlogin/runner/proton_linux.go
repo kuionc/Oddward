@@ -44,6 +44,10 @@ type Proton struct {
 	// not be used for the helper IPC endpoint or token; pass those as
 	// helperEnv to Start.
 	Env []string
+	// Wrapper is an optional argv prefix placed before Proton, for example
+	// []string{"gamescope", "--fullscreen", "--"}, []string{"gamemoderun"} or
+	// []string{"mangohud"}. The wrapper is executed directly without a shell.
+	Wrapper []string
 }
 
 type resolvedProto struct {
@@ -52,6 +56,7 @@ type resolvedProto struct {
 	workDir           string
 	clientInstallPath string
 	env               []string
+	wrapper           []string
 }
 
 func (p Proton) resolve() (resolvedProto, error) {
@@ -86,12 +91,20 @@ func (p Proton) resolve() (resolvedProto, error) {
 	if err != nil {
 		return resolvedProto{}, err
 	}
+	wrapper := make([]string, 0, len(p.Wrapper))
+	for i, token := range p.Wrapper {
+		if strings.ContainsRune(token, 0) || (i == 0 && token == "") {
+			return resolvedProto{}, fmt.Errorf("%w: invalid wrapper prefix", ErrInvalidConfig)
+		}
+		wrapper = append(wrapper, token)
+	}
 	return resolvedProto{
 		path:              filepath.Clean(p.Path),
 		compatData:        filepath.Clean(p.CompatData),
 		workDir:           filepath.Clean(workDir),
 		clientInstallPath: filepath.Clean(clientInstallPath),
 		env:               extra,
+		wrapper:           wrapper,
 	}, nil
 }
 
@@ -218,7 +231,17 @@ func (p Proton) command(ctx context.Context, helperPath string, helperEnv []stri
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(r.path, "run", helperWin)
+	name := r.path
+	args := []string{"run", helperWin}
+	if len(r.wrapper) > 0 {
+		resolved, err := exec.LookPath(r.wrapper[0])
+		if err != nil {
+			return nil, fmt.Errorf("%w: wrapper executable not found", ErrInvalidConfig)
+		}
+		name = resolved
+		args = append(append([]string(nil), r.wrapper[1:]...), r.path, "run", helperWin)
+	}
+	cmd := exec.Command(name, args...)
 	cmd.Dir = r.workDir
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
