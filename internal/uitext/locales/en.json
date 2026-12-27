@@ -1085,6 +1085,7 @@
   "本周 %s": "This week %s",
   "本周 / 本月": "This Week / This Month",
   "本地保存": "Local storage",
+  "Linux 首版只在本次启动期间把账号保存在内存中，不写入磁盘；退出启动器后不会保留。不保存手机号明文、短信验证码或密码。": "The first Linux release keeps accounts only in memory for this launch and never writes them to disk; they are not retained after the launcher exits. It never saves plain-text phone numbers, SMS codes or passwords.",
   "本地塔吉多关联数据已损坏，请前往「抽卡分析」重新关联。": "Local Tajiduo link data is corrupted. Relink in Draw Analysis.",
   "本地数据与缓存": "Local Data & Cache",
   "本地数据占用、安全缓存清理与目录位置": "Local storage usage, cache cleanup, and folder locations",
