@@ -97,6 +97,8 @@ cmd/launcher
 
 helper IPC 由 Linux 侧 `helperipc.Listen` 绑定 `127.0.0.1:0` 并生成每会话 32 字节随机 token，endpoint 和 token 只通过专用环境变量 `ODDWARD_CNHELPER_ENDPOINT` / `ODDWARD_CNHELPER_TOKEN` 交给 runner 启动的 helper，不进入 argv、日志或持久化文件；helper 在连接前读取并立即从自身环境移除，随后启动游戏时不继承。TCP loopback 无法使用 `SO_PEERCRED`，因此不校验对端 UID，同 UID 进程视为可信边界；双方用基于 token 的 HMAC 挑战响应互相确认，认证成功后首个连接独占会话并关闭监听和其他待认证连接，token 随即清零，整体启动超时/取消同样清理。握手有 5 秒单连接超时、整个启动总超时、并发握手上限和固定预认证读取上限；单条连接失败只关闭该连接，不影响合法 helper。首版不提供心跳、重连和额外帧加密。helper 的 `start.root` 使用 Wine 内 Windows 路径语义，helper 自行校验安装和内置 profile 后才启动固定游戏；helper 不启用窗口嵌入。IPC 断开不等于游戏退出：游戏启动后断开只清理连接和挂起请求，helper 保留 SDK host 直到真实游戏退出。
 
+Linux 首版由 `cmd/launcher` 的 `main_linux.go` 提供最小主界面入口：可定位已有游戏根目录、选择 Proton/前缀/helper，并在主界面触发 Proton 启动与原生登录。`--wrapper` 与可重复的 `--wrapper-arg` 在不经 shell 的前提下把 gamescope、MangoHud 等命令前缀放在 Proton 之前，`--proton-env KEY=VALUE`（可重复）透传额外环境变量（例如 OptiScaler 所需的 `WINEDLLOVERRIDES` 或 DW-Proton 选项）；`--proton-env` 拒绝保留的 `ODDWARD_CNHELPER_*` 变量，界面不下载或安装 Proton。`runner.DiscoverProton` 在常见 Steam 目录及 `compatibilitytools.d` 中优先选择 DW-Proton，手动配置优先。Linux 登录首版只使用进程内 `accounts.MemoryStore`，不落盘；Secret Service 与账号持久化留待后续阶段。Linux 不绑定或嵌入登录窗口，`--cnlogin-ui` 使用独立的普通顶层窗口，欢迎横幅只有淡入淡出与停留动画，网页活动走系统浏览器降级。下载、安装、更新、账号管理、抽卡与相册仍为后续阶段，当前 Linux 入口不包含这些事务。
+
 登录预检先按官启程序和桥接 DLL 的完整 SHA-256 配对查[内置表](../internal/cnlogin/cnproto/profile.go)，命中时不请求版本清单。官启 `1.0.7.1216_2` 的桥接构建 `2.0.9.0.1870f4a` 与上一版使用相同的注册版本 `2.0.9.0`，不能只按版本号放行。
 
 未命中时，[自动发现](../internal/cnlogin/launch/sdk_windows.go) 只接受官启目录下的标准桥接路径。对两个文件分别用禁止写入和删除共享的只读句柄执行 [Windows Authenticode 验签](../internal/cnlogin/launch/publisher_windows.go)，检查撤销状态并固定已验证签名链叶证书的公钥指纹，再以同一文件句柄重算 SHA-256。只读解析 AMD64 DLL 的 `.rdata`，要求唯一构建标记、独立完整构建串、独立注册版本相符，且注册版本已有内置协议支持；不加载 DLL。签名密钥轮换或协议变化须重新审查。

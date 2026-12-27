@@ -47,6 +47,7 @@ jobs:
             ./internal/cnlogin/broker \
             ./internal/cnlogin/helperipc \
             ./internal/cnlogin/runner \
+            ./internal/cnlogin/launch \
             ./internal/cnlogin/session \
             ./internal/cnlogin/cnproto \
             ./internal/cnlogin/laohu \
@@ -54,6 +55,7 @@ jobs:
             ./internal/cnlogin/bootcfg \
             ./internal/cnlogin/ecb \
             ./internal/cnlogin/loginui \
+            ./internal/cnlogin/loginui/native \
             ./internal/cnlogin/loginui/state \
             ./internal/cnlogin/weboverlay
       - name: Vet
@@ -62,6 +64,7 @@ jobs:
             ./internal/cnlogin/broker \
             ./internal/cnlogin/helperipc \
             ./internal/cnlogin/runner \
+            ./internal/cnlogin/launch \
             ./internal/cnlogin/session \
             ./internal/cnlogin/cnproto \
             ./internal/cnlogin/laohu \

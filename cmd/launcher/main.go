@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//go:build windows
+
 // Launcher uses the normal locate -> native CN login -> explicit launch flow.
 package main
 
