@@ -101,7 +101,10 @@ func launchOwned(ctx context.Context, root string) (*owned, error) {
 	if err != nil {
 		return nil, err
 	}
-	game, err := prepared.Start(ctx, launch.Options{IncludeImage: true, PipeName: host.PipeName(), ConnectedClientPID: host.ConnectedClientPID})
+	// UE parses the first non-switch command-line token as the map. The game's
+	// required arguments already begin with the map path, so the command line
+	// must stay arguments-only (no argv[0] image prefix).
+	game, err := prepared.Start(ctx, launch.Options{PipeName: host.PipeName(), ConnectedClientPID: host.ConnectedClientPID})
 	if game == nil {
 		_ = host.Close()
 		if err == nil {

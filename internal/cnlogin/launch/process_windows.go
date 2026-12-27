@@ -25,8 +25,9 @@ import (
 type Options struct {
 	PipeName, AdditionalArguments string
 	ParentEnvironment             []string
-	// IncludeImage uses standard Windows argv[0] framing when an elevated
-	// host starts the game without its environment-losing elevation bootstrap.
+	// IncludeImage prepends argv[0] to the Windows command line. Retail HTGame
+	// expects arguments-only framing (the first token is the UE map path);
+	// enable this only for callers that explicitly need an image prefix.
 	IncludeImage  bool
 	PriorityClass uint32
 	PriorityBoost *bool
