@@ -78,7 +78,7 @@ func (s *Store) verifyReadEntries(record InstallRecord, requireManifestMatch boo
 	// When verify.json is from an earlier manifest (for example, an install
 	// updated by an older launcher release), keep only entries whose (Path, MD5,
 	// Size) still match the current baseline; verifyMatches still checks live
-	// Size, Mtime and NTFS FileID on disk before trusting any entry.
+	// Size, Mtime and filesystem file ID on disk before trusting any entry.
 	targets := make(map[string]InstallTarget, len(record.Targets))
 	for _, t := range record.Targets {
 		targets[t.Path] = t
@@ -659,7 +659,7 @@ func verifyHashFileOpts(ctx context.Context, r *os.Root, target InstallTarget, o
 }
 
 // TargetFingerprintMatches reports whether target currently matches a persisted
-// full-MD5 verification entry (size, mtime, and non-unknown NTFS file ID).
+// full-MD5 verification entry (size, mtime, and non-unknown filesystem file ID).
 func (s *Store) TargetFingerprintMatches(root string, target InstallTarget) bool {
 	if s == nil || root == "" {
 		return false

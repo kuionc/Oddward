@@ -2,7 +2,7 @@
 
 //go:build linux
 
-package protonprefix
+package launch
 
 import (
 	"errors"

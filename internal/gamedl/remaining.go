@@ -14,7 +14,7 @@ import (
 )
 
 // Remaining conservatively counts bytes that are not in verified cache blobs or
-// CRC-checked durable partial chunks. It uses persisted NTFS handle+sample
+// CRC-checked durable partial chunks. It uses persisted handle+sample
 // stamps on the fast path and bounded parallel fallback only for unstamped
 // blobs on disk. It does not repair state or use HTTP.
 func (e *Engine) Remaining(ctx context.Context, transfers []Transfer) (int64, error) {

@@ -41,7 +41,6 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher/system"
 	"github.com/nerv-base/Oddward/internal/launchsettings"
 	"github.com/nerv-base/Oddward/internal/news"
-	"github.com/nerv-base/Oddward/internal/protonprefix"
 	"github.com/nerv-base/Oddward/internal/uitext"
 )
 
@@ -145,7 +144,7 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	if strings.TrimSpace(b.cfg.proton) == "" {
 		return nil, errors.New("未找到 Proton，请用 --proton 指定 proton 入口")
 	}
-	prefix := protonprefix.ResolvePrefix(root, b.cfg.prefix)
+	prefix := launch.ResolvePrefix(root, b.cfg.prefix)
 	if strings.TrimSpace(prefix) == "" {
 		return nil, errors.New("缺少 Proton 前缀路径（使用 --prefix 指定）")
 	}
@@ -567,7 +566,7 @@ func main() {
 		candidate, galleryErr := system.NewGalleryBackendWithOptions(db, system.GalleryBackendOptions{
 			DataRoot:      dataDir,
 			ThumbCacheDir: filepath.Join(cacheRoot, "cache", "gallery", "thumbnails"),
-			ProtonPrefix:  protonprefix.ResolvePrefix(cfg.gameRoot, cfg.prefix),
+			ProtonPrefix:  launch.ResolvePrefix(cfg.gameRoot, cfg.prefix),
 		})
 		if galleryErr != nil {
 			log.Printf("gallery backend unavailable: %v", galleryErr)

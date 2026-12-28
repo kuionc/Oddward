@@ -331,7 +331,7 @@ func (e *Engine) run(ctx context.Context, task Task, report func(Progress), read
 		return e.store.UpdateTransfer(context.Background(), task.ID, i, tr.BytesDone, tr.State)
 	}
 	pending := make([]int, 0, len(task.Transfers))
-	// Fast-path: check NTFS handle + sample stamps first, then verify any
+	// Fast-path: check handle + sample stamps first, then verify any
 	// unstamped blobs on disk in parallel (largest-first) before downloading.
 	type transferCheck struct {
 		err  error

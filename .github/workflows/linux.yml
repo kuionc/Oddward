@@ -59,6 +59,10 @@ jobs:
             ./internal/cnlogin/loginui/state \
             ./internal/cnlogin/weboverlay \
             ./cmd/launcher \
+            ./internal/gamedl \
+            ./internal/gameinstall \
+            ./internal/game \
+            ./internal/gamelocate \
             ./internal/gallery \
             ./internal/launchsettings \
             ./internal/news \
@@ -86,6 +90,10 @@ jobs:
             ./internal/cnlogin/weboverlay \
             ./internal/launcher/system \
             ./cmd/launcher \
+            ./internal/gamedl \
+            ./internal/gameinstall \
+            ./internal/game \
+            ./internal/gamelocate \
             ./internal/gallery \
             ./internal/launchsettings \
             ./internal/news \

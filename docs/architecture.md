@@ -35,7 +35,7 @@ cmd/launcher
 | `internal/cnlogin/weboverlay/native` | 基于 MyGo 内置 Windows Edge WebView2 的普通权限隔离活动叠加层进程与 `WebViewJavascriptBridge` 桥接 |
 | `internal/checkin` | 逐日签到记录、自动开关及跨进程互斥 |
 | `internal/overlaywin` | Windows 窗口与进程身份适配：PID＋创建时间校验、WinEvent 监听、DPI 上下文与 HWND 绑定 |
-| `internal/game`、`gamelocate` | 只读安装检查与用户所选目录规范化 |
+| `internal/game`、`gamelocate` | 只读安装检查与用户所选目录规范化；跨平台路径安全与本地卷校验（Windows 使用 Win32，Linux 使用 POSIX/`statfs`） |
 | `internal/gameres` | 游戏资源元数据解析、补丁图和分资源组下载计划 |
 | `internal/voicepack` | 国服语音包纯逻辑：`resconfig.data` 解密与动态收集、路径安全校验、官方 `ManageResTag` 计划、`managerestagdelete.data` 解析与 `GameUserSettings.ini` 的 `AudioCulture` 精确读写 |
 | `internal/process` | PID＋创建时间的进程身份及退出观察 |
@@ -84,7 +84,7 @@ cmd/launcher
 
 `internal/cnlogin/session` 编排配置加载、HTTP 登录、准入、身份投递和窗口生命周期。登录状态机与平台实现分离：`Host`、`Game`、`UI`、`Accounts` 接口位于平台无关核心，Windows 装配集中在 `plan_windows.go` 与 `wiring_windows.go`，核心流程的 fake 测试可在非 Windows 平台直接运行。相关子包各自负责一项能力：
 
-- `launch`：安装和 SDK 兼容性检查、单实例约束、启动环境、游戏进程身份。
+- `launch`：安装和 SDK 兼容性检查、单实例约束、启动环境、游戏进程身份；Linux 还提供 Proton/Wine 前缀推断、解析以及新安装目录必须位于可用前缀 `drive_c`/`pfx/drive_c` 内的校验（尚未接入下载流程）。
 - `sdkhost`：SDK 管道、宿主窗口和原生回调。
 - `elevatedipc`、`broker`：受限宿主启动、私有 IPC、身份校验及请求转发。`broker` 的协议、客户端和 `EventKind` 与平台无关，Windows 侧保留 `elevatedipc` 装配和 overlay 绑定，helper 复用同一个 `serve` 与消息定义。
 - `helperipc`：Linux 启动器与 `cmd/cnhelper` 之间的 loopback 一次性 token 双向挑战握手；只负责认证并把流交给 broker，不提供帧加密、心跳或重连。
@@ -103,7 +103,7 @@ Linux 账号默认按 `--account-backend auto`（或环境变量 `ODDWARD_ACCOUN
 
 Linux 的磁盘持久化统一以有效 home 和 `$XDG_DATA_HOME/oddward`、`$XDG_CONFIG_HOME/oddward`、`$XDG_CACHE_HOME/oddward` 全部通过私有目录校验为前提；不满足时禁用所有磁盘持久化，账号回退内存。满足时共享 `oddward.db` 仍服务设置（`launchsettings.NewStore`，镜像 `$XDG_CONFIG_HOME/oddward/launcher-v1.json`）、抽卡档案、相册、公告/品牌缓存与主题资源缓存，`radio.json` 位于 `$XDG_CONFIG_HOME/oddward/radio.json`。主题资源复用 `internal/launchmedia`（`$XDG_CACHE_HOME/oddward/cache/launcher-media`）、`internal/brandingcache`（`$XDG_DATA_HOME/oddward/branding`）、公告缓存（`$XDG_CACHE_HOME/oddward/cache/news`），支持 `--background`、`--background-still`、`--logo`、`--slogan`、`--news-art` 与 `ODDWARD_*` 本地覆盖；Linux 视频播放使用 MyGo `ui/video` 的 GStreamer 后端，缺少运行库或打开失败时停留在静态海报并记日志。抽卡使用 `system.WishArchives`（`$XDG_DATA_HOME/oddward`）、`system.WishImages`（`$XDG_CACHE_HOME/oddward/cache/gamemedia`）与可选 BWIKI 缓存（`$XDG_CACHE_HOME/oddward/cache/bwiki`），`WishLinkBackend` 保持为空。相册通过 `system.NewGalleryBackendWithOptions` 使用 `$XDG_DATA_HOME/oddward` 作为自定义背景目录、`$XDG_CACHE_HOME/oddward/cache/gallery/thumbnails` 作为缩略图缓存，并扫描所选 Proton 前缀的导出媒体。Linux 不包含游戏下载、安装、更新、校验、语音包、游戏时长、塔吉多关联、抽卡云同步、每日签到、游戏数据与云端功能。
 
-`internal/launcher/system` 中下载、更新、语音包、塔吉多、原生系统与迁移等 Windows 专属文件以 `//go:build windows` 隔离，Linux 仅编译并复用背景、公告、抽卡档案、愿望图片与相册适配器；`wish_archives_other.go` 提供 Linux 的同目录原子替换与目录同步原语。
+`internal/launcher/system` 中下载、更新、语音包、塔吉多、原生系统与迁移等 Windows 专属文件以 `//go:build windows` 隔离，Linux 仅编译并复用背景、公告、抽卡档案、愿望图片与相册适配器；`wish_archives_other.go` 提供 Linux 的同目录原子替换与目录同步原语。底层 `internal/gamedl`、`internal/gameinstall` 与 `internal/game` 的平台差异按 `//go:build windows` / linux 文件拆分：Windows 保留原有 Win32 句柄、卷和重解析点语义，Linux 使用 `flock`、设备/inode 身份、`statfs` 本地文件系统校验与逐级符号链接拒绝。
 
 登录预检先按官启程序和桥接 DLL 的完整 SHA-256 配对查[内置表](../internal/cnlogin/cnproto/profile.go)，命中时不请求版本清单。官启 `1.0.7.1216_2` 的桥接构建 `2.0.9.0.1870f4a` 与上一版使用相同的注册版本 `2.0.9.0`，不能只按版本号放行。
 

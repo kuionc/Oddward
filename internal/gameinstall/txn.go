@@ -51,7 +51,7 @@ type TxnProgress struct {
 	FilesDone, FilesTotal int
 }
 
-// VerifiedBlobStamp carries a caller-verified NTFS handle identity for a
+// VerifiedBlobStamp carries a caller-verified filesystem handle identity for a
 // staged source blob (produced by gamedl's stamp-checked cache). Commit checks
 // the live handle identity under the installation lease before trusting MD5;
 // any mismatch falls back to full MD5 verification.
@@ -796,7 +796,7 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 	}
 
 	// Phase C: stage verified candidates into txn/<id>/staged/*. Same-volume
-	// renames preserve NTFS FileID so post-rename verification hits the ledger.
+	// renames preserve filesystem file identity so post-rename verification hits the ledger.
 	stagedDir := txnDir(j) + "/staged"
 	stagedDirReady := false
 	for i, e := range j.Files {

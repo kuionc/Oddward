@@ -43,7 +43,7 @@ type safeDirKey struct {
 	dir  string
 }
 
-// txnLedger caches verified (volume, NTFS file ID, size, mtime) -> MD5 mappings
+// txnLedger caches verified (volume, file ID, size, mtime) -> MD5 mappings
 // and verified safe directory prefixes strictly within a single Commit or
 // cleanup invocation under an unbroken lease.
 type txnLedger struct {

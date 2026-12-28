@@ -90,24 +90,6 @@ func computeBlobStamp(f *os.File, obj gameres.Object) (BlobStamp, error) {
 	}, nil
 }
 
-func checkSingleLink(f *os.File, path, op string) error {
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return failure(ErrPathUnsafe, op, path, nil)
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || st == nil {
-		return failure(ErrPathUnsafe, "blob identity", path, nil)
-	}
-	if st.Nlink != 1 {
-		return failure(ErrPathUnsafe, "hardlinked blob", path, nil)
-	}
-	return nil
-}
-
 func rootDevice(path string) (uint64, error) {
 	info, err := os.Stat(path)
 	if err != nil {

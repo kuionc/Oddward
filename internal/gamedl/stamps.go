@@ -29,7 +29,8 @@ const (
 )
 
 // BlobStamp binds a cryptographically verified cache blob to its filesystem handle
-// identity (NTFS on Windows, device/inode on Linux) and head/tail content sample. A matching stamp avoids rehashing
+// identity (NTFS on Windows, device/inode on Linux) and head/tail content sample.
+// A matching stamp avoids rehashing
 // multi-GB immutable blobs across restarts and pipeline stages while any size,
 // timestamp, file-ID, link-count, or sample change falls back to full MD5.
 type BlobStamp struct {
@@ -357,7 +358,7 @@ func blobVerifyWorkerCount(n int) int {
 
 // AdoptBlob transfers or copies one verified blob from src's cache into e's
 // cache without hardlinks. When move is true and both caches live on the same
-// NTFS volume, the blob is moved by atomic rename while preserving its verified
+// filesystem volume, the blob is moved by atomic rename while preserving its verified
 // stamp; otherwise it is stream-copied with full MD5 verification. Stamp
 // mutations stay in memory until Close (or Run/Recover/Publish) flushes the
 // ledger once per batch, avoiding O(N^2) serialization during bulk adoption.
