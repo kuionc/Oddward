@@ -117,7 +117,7 @@ func TestPatcherConfigurationReadOnlyAndBounded(t *testing.T) {
 	for _, config := range []string{`{"appId":1289}`, `{"appId":"1289"}`} {
 		addPatcher(t, f.root, config)
 		p := readPatcher(f.root)
-		if p.Config != filepath.Join(f.root, `NTELauncher\ResFilesM\1289\PatcherConfig`)+`\` || p.UserData != filepath.Join(f.root, `NTELauncher\UserData`)+`\` || p.Log == "" {
+		if p.Res != f.root || p.SDK != filepath.Join(f.root, `NTELauncher`)+`\UserData/Patcher/PatcherSDK` || p.Config != filepath.Join(f.root, `NTELauncher\ResFilesM\1289\PatcherConfig`)+`\` || p.UserData != filepath.Join(f.root, `NTELauncher\UserData`)+`\` || p.Log != filepath.Join(f.root, `NTELauncher\UserData\Log\Patcher\log\Game`) {
 			t.Fatalf("patcher %+v", p)
 		}
 	}

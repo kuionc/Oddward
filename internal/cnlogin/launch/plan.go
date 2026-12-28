@@ -13,7 +13,10 @@ import (
 const RequiredArguments = "/Game/LoginAndCreate/Map/Updater/Updater_P -SAVEWINPOS=1"
 
 // PatcherPaths is either entirely empty or a validated public patcher layout.
-type PatcherPaths struct{ Config, UserData, Log string }
+// Res and SDK point at the active game branch (for retail FHD: fhd and
+// UserData/Patcher/fhd/PatcherSDK); Config, UserData and Log are the paths
+// consumed by the in-game PatcherSDK.
+type PatcherPaths struct{ Res, SDK, Config, UserData, Log string }
 
 // BuildOptions supplies public paths and inherited environment to the pure builder.
 // Building a plan does not authorize starting a process; Prepare enforces the gate.
@@ -31,12 +34,17 @@ type LaunchPlan struct {
 
 func BuildPlan(o BuildOptions) (LaunchPlan, error) {
 	bad := errors.New("launch: invalid launch options")
-	for _, s := range []string{o.Root, o.Bridge, o.PipeName, o.LogDirectory, o.AdditionalArguments, o.Patcher.Config, o.Patcher.UserData, o.Patcher.Log} {
+	for _, s := range []string{o.Root, o.Bridge, o.PipeName, o.LogDirectory, o.AdditionalArguments, o.Patcher.Res, o.Patcher.SDK, o.Patcher.Config, o.Patcher.UserData, o.Patcher.Log} {
 		if strings.ContainsRune(s, 0) {
 			return LaunchPlan{}, bad
 		}
 	}
 	if !filepath.IsAbs(o.Root) || !filepath.IsAbs(o.Bridge) || !filepath.IsAbs(o.LogDirectory) || !strings.EqualFold(filepath.Base(o.Bridge), "WPGameClientSDK_64.dll") || len(utf16.Encode([]rune(o.AdditionalArguments))) > 8192 {
+		return LaunchPlan{}, bad
+	}
+	hasPatcher := o.Patcher.Res != "" || o.Patcher.SDK != "" || o.Patcher.Config != "" || o.Patcher.UserData != "" || o.Patcher.Log != ""
+	completePatcher := o.Patcher.Res != "" && o.Patcher.SDK != "" && o.Patcher.Config != "" && o.Patcher.UserData != "" && o.Patcher.Log != ""
+	if hasPatcher && !completePatcher {
 		return LaunchPlan{}, bad
 	}
 	root := filepath.Clean(o.Root)
@@ -58,10 +66,15 @@ func BuildPlan(o BuildOptions) (LaunchPlan, error) {
 	}
 	set("ArcGameP", pipe)
 	set("ArcGameSDKSharePath", o.Bridge[:len(o.Bridge)-len("_64.dll")])
-	set("_PATCHER_RES_PATH_", root)
-	// The mixed separators are part of the upstream launch contract.
-	set("_PATCHER_SDK_PATH_", filepath.Join(root, "NTELauncher")+`\UserData/Patcher/PatcherSDK`)
-	if o.Patcher.Config != "" && o.Patcher.UserData != "" && o.Patcher.Log != "" {
+	patcherRes := root
+	// The mixed separators are part of the upstream legacy launch contract.
+	patcherSDK := filepath.Join(root, "NTELauncher") + `\UserData/Patcher/PatcherSDK`
+	if completePatcher {
+		patcherRes, patcherSDK = o.Patcher.Res, o.Patcher.SDK
+	}
+	set("_PATCHER_RES_PATH_", patcherRes)
+	set("_PATCHER_SDK_PATH_", patcherSDK)
+	if completePatcher {
 		set("_PATCHER_CONFIG_PATH_", o.Patcher.Config)
 		set("_PATCHER_USERDATA_PATH_", o.Patcher.UserData)
 		set("_PATCHER_LOG_PATH_", o.Patcher.Log)

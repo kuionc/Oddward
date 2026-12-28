@@ -39,6 +39,9 @@ func newLinuxInstall(t *testing.T) linuxInstall {
 	writeLinuxTestFile(t, f.bridge, "bridge-placeholder")
 	writeLinuxTestFile(t, f.pointer, "C:/Neverness To Everness/NTELauncher/WPGameClientSDK_64.dll\r\n")
 	writeLinuxTestFile(t, f.version, "<config><ResVersion>1.6.9</ResVersion></config>")
+	patcherConfig := filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")
+	writeLinuxTestFile(t, filepath.Join(patcherConfig, "PatcherPath.json"), "{}")
+	writeLinuxTestFile(t, filepath.Join(patcherConfig, "fhd", "PatcherConfig.json"), `{"appId":"1289"}`)
 	return f
 }
 
@@ -70,6 +73,16 @@ func TestInspectLinuxFHDLayoutAndPointer(t *testing.T) {
 	if VerifiedProfile(got.Profile) && got.Profile.LauncherSHA256 != sha256LinuxFile(t, filepath.Join(f.root, "NTELauncher", "NTEGame.exe")) {
 		t.Fatal("built-in profile does not match fixture hashes")
 	}
+	wantPatcher := PatcherPaths{
+		Res:      filepath.Join(f.root, "fhd"),
+		SDK:      filepath.Join(f.root, "NTELauncher", "UserData", "Patcher", "fhd", "PatcherSDK"),
+		Config:   filepath.Join(f.root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig", "fhd"),
+		UserData: filepath.Join(f.root, "NTELauncher", "UserData"),
+		Log:      filepath.Join(f.root, "NTELauncher", "UserData", "Log"),
+	}
+	if got.Patcher != wantPatcher {
+		t.Fatalf("patcher = %+v, want %+v", got.Patcher, wantPatcher)
+	}
 }
 
 func sha256LinuxFile(t *testing.T, path string) string {
@@ -84,11 +97,16 @@ func sha256LinuxFile(t *testing.T, path string) string {
 
 func TestBuildPlanLinuxFHDLayout(t *testing.T) {
 	f := newLinuxInstall(t)
+	info, err := InspectLocal(context.Background(), f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	plan, err := BuildPlan(BuildOptions{
 		Root:         f.root,
 		Bridge:       f.bridge,
 		PipeName:     `\\.\pipe\Collapse.NTE.Login.test`,
 		LogDirectory: filepath.Join(t.TempDir(), "logs"),
+		Patcher:      info.Patcher,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -96,11 +114,43 @@ func TestBuildPlanLinuxFHDLayout(t *testing.T) {
 	if plan.Image != f.game {
 		t.Fatalf("image = %q, want %q", plan.Image, f.game)
 	}
-	if plan.Directory != filepath.Join(f.root, "fhd", "Client") {
+	if plan.Directory != filepath.Join(f.root, "fhd") {
 		t.Fatalf("directory = %q", plan.Directory)
 	}
 	if plan.CommandLine != RequiredArguments+" --saveddirsuffix=Fhd" {
 		t.Fatalf("command line = %q", plan.CommandLine)
+	}
+	env := map[string]string{}
+	for _, entry := range plan.Environment {
+		key, value, ok := splitEnvironment(entry)
+		if !ok {
+			t.Fatalf("bad environment entry %q", entry)
+		}
+		env[strings.ToUpper(key)] = value
+	}
+	want := map[string]string{
+		"_PATCHER_RES_PATH_":      filepath.Join(f.root, "fhd"),
+		"_PATCHER_SDK_PATH_":      filepath.Join(f.root, "NTELauncher", "UserData", "Patcher", "fhd", "PatcherSDK"),
+		"_PATCHER_CONFIG_PATH_":   filepath.Join(f.root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig", "fhd"),
+		"_PATCHER_USERDATA_PATH_": filepath.Join(f.root, "NTELauncher", "UserData"),
+		"_PATCHER_LOG_PATH_":      filepath.Join(f.root, "NTELauncher", "UserData", "Log"),
+	}
+	for key, value := range want {
+		if env[key] != value {
+			t.Fatalf("%s = %q, want %q", key, env[key], value)
+		}
+	}
+}
+
+func TestReadPatcherFHDDoesNotFallBackToLegacyConfig(t *testing.T) {
+	f := newLinuxInstall(t)
+	dir := filepath.Join(f.root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")
+	writeLinuxTestFile(t, filepath.Join(dir, "PatcherConfig.json"), `{"appId":"1289"}`)
+	if err := os.Remove(filepath.Join(dir, "fhd", "PatcherConfig.json")); err != nil {
+		t.Fatal(err)
+	}
+	if p := readPatcher(f.root); p != (PatcherPaths{}) {
+		t.Fatalf("FHD layout fell back to legacy patcher config: %+v", p)
 	}
 }
 

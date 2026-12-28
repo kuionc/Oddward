@@ -28,6 +28,16 @@ var (
 	ErrInvalidPath = errors.New("cnlogin/runner: invalid path")
 )
 
+// Internal note (2026-12-28, Oddward Linux #47): after native login, launching
+// HTGame.exe through Proton showed "游戏资源下载失败 错误码1000 请更换角色后重新尝试".
+// This was not a Proton, Wayland or network failure. The helper launched the fhd
+// game without the official fhd-based _PATCHER_* environment, so the in-game
+// PatcherSDK wrote to the legacy Patcher tree and could not obtain resources.
+// The early standalone Proton probe worked because it exported all five
+// _PATCHER_* paths exactly like the official launcher. Keep the paths in
+// launch.PatcherPaths/BuildPlan tied to the active game layout; this runner
+// only forwards the helper environment.
+
 // Proton describes how to run one helper inside a Proton prefix.
 type Proton struct {
 	// Path is the absolute Linux path of the Proton "proton" entry point.

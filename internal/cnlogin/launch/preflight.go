@@ -110,13 +110,16 @@ func inspect(ctx context.Context, root string, resolve profileResolver) (Info, e
 // installation root. Retail builds use the fhd tree; older test and install
 // trees use the original Client tree.
 var installLayouts = []struct {
-	game, client, savedDirSuffix string
+	game, directory, savedDirSuffix string
 }{
-	{"fhd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "fhd/Client", "Fhd"},
+	// The official fhd launcher starts HTGame.exe with its working directory
+	// at the resource root, so relative resource paths such as
+	// Client/WindowsNoEditor/... resolve inside fhd.
+	{"fhd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "fhd", "Fhd"},
 	{"Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "Client", ""},
 }
 
-// findGameLayout returns the existing game executable, its client directory
+// findGameLayout returns the existing game executable, its working directory
 // and the official -saveddirsuffix value for root. The caller distinguishes a
 // missing layout from a layout that cannot yet be statted (BuildPlan tests use
 // synthetic Windows roots).
@@ -124,25 +127,25 @@ func findGameLayout(root string) (string, string, string, bool) {
 	for _, layout := range installLayouts {
 		exe := filepath.Join(root, filepath.FromSlash(layout.game))
 		if s, err := os.Stat(exe); err == nil && s.Mode().IsRegular() {
-			return exe, filepath.Join(root, filepath.FromSlash(layout.client)), layout.savedDirSuffix, true
+			return exe, filepath.Join(root, filepath.FromSlash(layout.directory)), layout.savedDirSuffix, true
 		}
 	}
 	return "", "", "", false
 }
 
 func findGameExecutable(root string) (string, string, bool) {
-	exe, client, _, ok := findGameLayout(root)
-	return exe, client, ok
+	exe, directory, _, ok := findGameLayout(root)
+	return exe, directory, ok
 }
 
 func gamePathsForRoot(root string) (string, string, string, bool) {
-	if exe, client, suffix, ok := findGameLayout(root); ok {
-		return exe, client, suffix, true
+	if exe, directory, suffix, ok := findGameLayout(root); ok {
+		return exe, directory, suffix, true
 	}
 	// Preserve the historical default when the path cannot be inspected (for
 	// example a pure BuildPlan test with a synthetic Windows root).
 	layout := installLayouts[len(installLayouts)-1]
-	return filepath.Join(root, filepath.FromSlash(layout.game)), filepath.Join(root, filepath.FromSlash(layout.client)), layout.savedDirSuffix, false
+	return filepath.Join(root, filepath.FromSlash(layout.game)), filepath.Join(root, filepath.FromSlash(layout.directory)), layout.savedDirSuffix, false
 }
 
 func isWindowsDrivePath(s string) bool {
@@ -385,7 +388,17 @@ func readPatcher(root string) PatcherPaths {
 	if _, err := readBounded(filepath.Join(dir, "PatcherPath.json"), 1<<20); err != nil {
 		return PatcherPaths{}
 	}
-	b, err := readBounded(filepath.Join(dir, "PatcherConfig.json"), 1<<20)
+	fhd := false
+	if s, err := os.Stat(filepath.Join(root, filepath.FromSlash("fhd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe"))); err == nil && s.Mode().IsRegular() {
+		fhd = true
+	}
+	configDir := dir
+	configFile := filepath.Join(dir, "PatcherConfig.json")
+	if fhd {
+		configDir = filepath.Join(dir, "fhd")
+		configFile = filepath.Join(configDir, "PatcherConfig.json")
+	}
+	b, err := readBounded(configFile, 1<<20)
 	if err != nil {
 		return PatcherPaths{}
 	}
@@ -438,6 +451,24 @@ func readPatcher(root string) PatcherPaths {
 	if err != nil || n != 1289 {
 		return PatcherPaths{}
 	}
+	if fhd {
+		// Retail FHD starts HTGame.exe from the resource tree. PatcherSDK reads
+		// these five variables directly; pointing them at the root or the legacy
+		// Patcher locations makes in-game resource checks fail with error 1000.
+		return PatcherPaths{
+			Res:      filepath.Join(root, "fhd"),
+			SDK:      filepath.Join(root, "NTELauncher", "UserData", "Patcher", "fhd", "PatcherSDK"),
+			Config:   configDir,
+			UserData: user,
+			Log:      filepath.Join(user, "Log"),
+		}
+	}
 	sep := string(filepath.Separator)
-	return PatcherPaths{Config: dir + sep, UserData: user + sep, Log: filepath.Join(user, "Log", "Patcher", "log", "Game")}
+	return PatcherPaths{
+		Res:      root,
+		SDK:      filepath.Join(root, "NTELauncher") + `\UserData/Patcher/PatcherSDK`,
+		Config:   dir + sep,
+		UserData: user + sep,
+		Log:      filepath.Join(user, "Log", "Patcher", "log", "Game"),
+	}
 }
