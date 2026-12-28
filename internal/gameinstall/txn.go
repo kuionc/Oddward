@@ -64,6 +64,8 @@ type VerifiedBlobStamp struct {
 	IndexLow     uint32
 	MtimeUnix    int64
 	ChangeTime   int64
+	Dev          uint64
+	Ino          uint64
 }
 
 // TxnInput requires the caller to hold the same gamedl.Acquire(WorkRoot) lease
@@ -480,7 +482,7 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 			if serr != nil || changeTime != tb.ChangeTime || !st.valid() {
 				continue
 			}
-			if st.VolumeSerial == tb.VolumeSerial && st.IndexHigh == tb.IndexHigh && st.IndexLow == tb.IndexLow && st.Size == tb.Size && st.MtimeUnix == tb.MtimeUnix {
+			if st.VolumeSerial == tb.VolumeSerial && st.IndexHigh == tb.IndexHigh && st.IndexLow == tb.IndexLow && st.Dev == tb.Dev && st.Ino == tb.Ino && st.Size == tb.Size && st.MtimeUnix == tb.MtimeUnix {
 				ledger.put(st, tb.MD5)
 			}
 		}

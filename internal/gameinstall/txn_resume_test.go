@@ -68,11 +68,8 @@ func TestTxnPublishedCleanupFailureKeepsLaunchAllowed(t *testing.T) {
 		return nil
 	}
 	_, _ = s.Commit(context.Background(), in)
-	held, e := os.Open(filepath.Join(in.WorkRoot, "txn", in.TxnID, "backup", "0"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer held.Close()
+	release := blockPathForRemoval(t, filepath.Join(in.WorkRoot, "txn", in.TxnID, "backup", "0"))
+	defer release()
 	st, e := s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard)
 	if e == nil || st.LaunchBlocked || !st.Published || st.Action != "cleanup_pending" {
 		t.Fatalf("cleanup failure misclassified %+v %v", st, e)
@@ -81,7 +78,7 @@ func TestTxnPublishedCleanupFailureKeepsLaunchAllowed(t *testing.T) {
 	if e != nil || st.LaunchBlocked || !st.Published {
 		t.Fatalf("published cleanup gates launch %+v %v", st, e)
 	}
-	held.Close()
+	release()
 	if _, e = s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard); e != nil {
 		t.Fatal(e)
 	}
@@ -170,16 +167,13 @@ func TestTxnRetainedBackupsExpireAfterValidatedPublication(t *testing.T) {
 	if e := s.stateWrite(name, j, nil); e != nil {
 		t.Fatal(e)
 	}
-	held, e := os.Open(filepath.Join(in.WorkRoot, "txn", in.TxnID, "backup", "0"))
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer held.Close()
+	release := blockPathForRemoval(t, filepath.Join(in.WorkRoot, "txn", in.TxnID, "backup", "0"))
+	defer release()
 	st, e := s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard)
 	if !errors.Is(e, ErrCleanupPending) || st.LaunchBlocked || !st.Published {
 		t.Fatalf("archive removal blocked published install: %+v %v", st, e)
 	}
-	held.Close()
+	release()
 	if _, e := s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard); e != nil {
 		t.Fatal(e)
 	}

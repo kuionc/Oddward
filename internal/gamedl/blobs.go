@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/nerv-base/Oddward/internal/gameres"
-	"golang.org/x/sys/windows"
 )
 
 // BlobSource returns a freshly verified work-root-relative cache path.
@@ -57,12 +56,8 @@ func (e *Engine) BlobPath(obj gameres.Object) (string, error) {
 	if !info.Mode().IsRegular() || info.Size() != obj.Size {
 		return "", failure(ErrChecksum, "blob size", obj.String(), nil)
 	}
-	var handleInfo windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &handleInfo); err != nil {
+	if err := checkSingleLink(f, path, "blob path"); err != nil {
 		return "", err
-	}
-	if handleInfo.NumberOfLinks != 1 {
-		return "", failure(ErrPathUnsafe, "hardlinked blob", path, nil)
 	}
 	return path, nil
 }
@@ -183,12 +178,8 @@ func (e *Engine) publish(ctx context.Context, obj gameres.Object, part string, v
 			err = verifySize(f, obj)
 		}
 	}
-	var info windows.ByHandleFileInformation
 	if err == nil {
-		err = windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info)
-		if err == nil && info.NumberOfLinks != 1 {
-			err = failure(ErrPathUnsafe, "hardlinked blob", part, nil)
-		}
+		err = checkSingleLink(f, part, "blob publish")
 	}
 	f.Close()
 	if err != nil {

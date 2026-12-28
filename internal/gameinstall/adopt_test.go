@@ -125,7 +125,7 @@ func TestInstallStoreMissingAtomicValidatedAndRootKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := InstallKey(strings.ToUpper(root) + string(filepath.Separator))
+	other, err := InstallKey(filepath.Join(root, "..", filepath.Base(root)))
 	if err != nil || key != other || len(key) != 16 {
 		t.Fatalf("canonical key: %q %q %v", key, other, err)
 	}

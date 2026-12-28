@@ -489,6 +489,8 @@ func TestTxnCommitTrustedBlobsSkipsCandidateRehashAndCatchesTamper(t *testing.T)
 				VolumeSerial: st.VolumeSerial,
 				IndexHigh:    st.IndexHigh,
 				IndexLow:     st.IndexLow,
+				Dev:          st.Dev,
+				Ino:          st.Ino,
 				MtimeUnix:    st.MtimeUnix,
 				ChangeTime:   changed,
 			})

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/nerv-base/Oddward/internal/voicepack"
@@ -274,6 +275,9 @@ func TestMeasureUsageDeduplicatesHardlinksAndPrefersHigherCategory(t *testing.T)
 
 func TestMeasureUsageRejectsLinksAndEscapes(t *testing.T) {
 	t.Run("junction", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("directory junctions are Windows-specific; Linux symlink coverage is in the symlink subtest")
+		}
 		base := t.TempDir()
 		root := filepath.Join(base, "game")
 		outside := filepath.Join(base, "outside")
@@ -322,6 +326,9 @@ func TestMeasureUsageRejectsLinksAndEscapes(t *testing.T) {
 	})
 
 	t.Run("root-junction", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("directory junctions are Windows-specific")
+		}
 		base := t.TempDir()
 		realRoot := filepath.Join(base, "real")
 		usageWriteFile(t, realRoot, "Client/WindowsNoEditor/HT/Content/Paks/a.pak", bytes.Repeat([]byte("a"), 4096))

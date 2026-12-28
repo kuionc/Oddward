@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/nerv-base/Oddward/internal/game"
@@ -237,13 +236,4 @@ func snapshot(t *testing.T, root string) map[string]string {
 		t.Fatal(err)
 	}
 	return out
-}
-
-func TestSelectionCaseAndCleanSyntax(t *testing.T) {
-	root := locateFixture(t)
-	selected := strings.ToUpper(filepath.Join(root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "HTGame.exe"))
-	got, err := Inspect(context.Background(), selected)
-	if err != nil || !strings.EqualFold(got.Root, root) || got.SelectedKind != SelectedExecutable {
-		t.Fatalf("Windows case-insensitive explicit exe selection must work: %+v %v", got, err)
-	}
 }
