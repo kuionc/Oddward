@@ -144,7 +144,8 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	if strings.TrimSpace(b.cfg.proton) == "" {
 		return nil, errors.New("未找到 Proton，请用 --proton 指定 proton 入口")
 	}
-	if strings.TrimSpace(b.cfg.prefix) == "" {
+	prefix := resolveLinuxProtonPrefix(root, b.cfg.prefix)
+	if strings.TrimSpace(prefix) == "" {
 		return nil, errors.New("缺少 Proton 前缀路径（使用 --prefix 指定）")
 	}
 	login := b.opener
@@ -168,7 +169,7 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 		OpenURL:         openExternal,
 		Proton: &session.ProtonConfig{
 			Path:        b.cfg.proton,
-			CompatData:  b.cfg.prefix,
+			CompatData:  prefix,
 			HelperPath:  b.cfg.helper,
 			WindowsRoot: b.cfg.windowsRoot,
 			Env:         b.cfg.protonEnv,
@@ -342,11 +343,6 @@ func main() {
 	if cfg.proton != "" {
 		if abs, err := filepath.Abs(cfg.proton); err == nil {
 			cfg.proton = abs
-		}
-	}
-	if cfg.prefix == "" {
-		if dataHome, err := os.UserHomeDir(); err == nil {
-			cfg.prefix = filepath.Join(dataHome, ".local", "share", "oddward", "proton")
 		}
 	}
 	if cfg.prefix != "" {
@@ -561,7 +557,7 @@ func main() {
 		candidate, galleryErr := system.NewGalleryBackendWithOptions(db, system.GalleryBackendOptions{
 			DataRoot:      dataDir,
 			ThumbCacheDir: filepath.Join(cacheRoot, "cache", "gallery", "thumbnails"),
-			ProtonPrefix:  cfg.prefix,
+			ProtonPrefix:  resolveLinuxProtonPrefix(cfg.gameRoot, cfg.prefix),
 		})
 		if galleryErr != nil {
 			log.Printf("gallery backend unavailable: %v", galleryErr)
