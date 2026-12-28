@@ -33,9 +33,10 @@ Linux 版本提供启动器主界面、Proton 启动与原生登录窗口、本�
 - **主题资源与外观**：读取国服官方背景视频 `bg.mp4`、静态海报 `bg_0`、Logo、标语、版本名、公告与轮播并缓存到本地，离线时回退缓存。可用 `--background`、`--background-still`、`--logo`、`--slogan`、`--news-art` 或对应的 `ODDWARD_BACKGROUND`、`ODDWARD_BACKGROUND_STILL`、`ODDWARD_LOGO`、`ODDWARD_SLOGAN`、`ODDWARD_NEWS_ART` 指定本地素材。电台/经典主题、强调色跟随、亮度、隐藏公告、收藏轮换等外观偏好写入 `$XDG_CONFIG_HOME/oddward/radio.json`。视频播放依赖 MyGo `ui/video` 的 GStreamer 运行库；缺少运行库或播放失败时保留静态海报并记录日志。
 - **本地抽卡分析与塔吉多**：读取、导入、导出与合并本地抽卡档案，展示卡池分析、保底与物品图标；图标与 BWIKI 补充缓存位于 XDG 缓存目录。账号持久化可用时可关联塔吉多，拉取抽卡记录并执行每日签到；账号回退内存模式时保持未关联状态，不持久化授权。
 - **游戏管理、时长与诊断**：支持游戏目录迁移（Linux 要求目标位于可用 Proton/Wine 前缀内）、磁盘占用统计、缓存/日志清理、游戏时长记录与导出、首次打开记录，以及匿名统计（默认关闭，显式确认后启用）和本地诊断日志。
+- **Proton 启动设置（仅 Linux 设置页显示）**：可选择/自动检测本机已有 Proton（不下载、不安装 Proton）、前缀、游戏 Windows 路径与 `cnhelper.exe`，并配置 Wayland、SDL 控制器输入、Gamescope（模式、缩放器、分辨率、FPS、HDR、额外参数）、GameMode、MangoHud、DXVK Async、FSYNC/ESYNC、PRIME、DLSS、Vulkan Reflex、Canonical Hole 与自定义环境变量。默认采用 LLauncher 风格设置（Wayland、SDL、FSYNC、ESYNC 开启）；配置保存到 `$XDG_CONFIG_HOME/oddward/proton.json`，下次启动游戏生效。命令行参数与环境变量仍可覆盖配置。
 - **海特洛相册**：离线扫描 `$XDG_PICTURES_DIR/NevernessToEverness`、`$XDG_VIDEOS_DIR/NevernessToEverness`（回退 `$HOME/Pictures`、`$HOME/Videos`）、所选 Proton 前缀下 `drive_c/users/*/Pictures|Videos/NevernessToEverness`，以及所选游戏目录的 Selfie 缓存；支持收藏、相册、标签、搜索、归档、自定义静态背景与缩略图缓存。默认归档到 `$XDG_PICTURES_DIR/Oddward/Gallery`。
 
-Linux 使用 XDG 目录：设置与 `radio.json` 位于 `$XDG_CONFIG_HOME/oddward`，数据库、账号与相册自定义背景位于 `$XDG_DATA_HOME/oddward`，主题/公告/抽卡图标/相册缩略图缓存位于 `$XDG_CACHE_HOME/oddward/cache`。仅当存在有效 home 且上述数据、配置、缓存目录均通过私有目录安全检查时才启用磁盘持久化；否则使用内存会话。
+Linux 使用 XDG 目录：设置、`radio.json` 与 `proton.json` 位于 `$XDG_CONFIG_HOME/oddward`，数据库、账号与相册自定义背景位于 `$XDG_DATA_HOME/oddward`，主题/公告/抽卡图标/相册缩略图缓存位于 `$XDG_CACHE_HOME/oddward/cache`。仅当存在有效 home 且上述数据、配置、缓存目录均通过私有目录安全检查时才启用磁盘持久化；否则使用内存会话。
 
 构建 Linux 启动器需要 Go 1.27.3：
 

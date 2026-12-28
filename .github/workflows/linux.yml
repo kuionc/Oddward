@@ -80,6 +80,9 @@ jobs:
             ./internal/gamemedia \
             ./internal/gacha \
             ./internal/database
+      - name: Test Linux Proton settings UI
+        run: |
+          go test -count=1 -run '^(TestProtonSettings|TestDefaultProton|TestLauncherSettings)' ./internal/launcher ./internal/launcher/state
       - name: Vet
         run: |
           go vet \

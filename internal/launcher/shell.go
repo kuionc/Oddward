@@ -265,6 +265,11 @@ type Shell struct {
 	updateNotesMedia        updateNotesMedia
 	NetworkBackend          NetworkBackend
 	NetworkForm             NetworkForm
+	ProtonBackend           ProtonSettingsBackend
+	ProtonForm              ProtonForm
+	PickProtonExecutable    func(context.Context) (string, error)
+	PickProtonPrefix        func(context.Context) (string, error)
+	PickProtonHelper        func(context.Context) (string, error)
 	workOut                 chan state.Event
 	updateProgress          chan state.Event
 	updateAutoChecked       bool
@@ -323,6 +328,7 @@ func NewShell(m state.Model) *Shell {
 	s.StaminaIcon = decodeBundledIcon(staminaIconData)
 	s.CityStaminaIcon = decodeBundledIcon(cityStaminaIconData)
 	s.NetworkForm = networkForm(m.Network)
+	s.ProtonForm = protonFormFromSettings(m.Proton.Settings)
 	s.initGallery()
 	s.library.out = make(chan state.Event, 8)
 	s.initPlayTime()
@@ -361,6 +367,11 @@ func (s *Shell) Dispatch(e state.Event) {
 	}
 	if s.Model.Page == state.LauncherSettings && previous.Page != state.LauncherSettings {
 		s.NetworkForm = networkForm(s.Model.Network)
+		s.ProtonForm = protonFormFromSettings(s.Model.Proton.Settings)
+	}
+	if s.Model.Page == state.LauncherSettings && s.Model.SettingsSection == state.SettingsProton &&
+		(previous.SettingsSection != state.SettingsProton || e.Kind == state.ProtonSettingsSaved) && !s.Model.Proton.Saving {
+		s.ProtonForm = protonFormFromSettings(s.Model.Proton.Settings)
 	}
 	if s.Model.DemoPaused != previous.DemoPaused {
 		if s.Model.DemoPaused {
@@ -401,7 +412,7 @@ func (s *Shell) Dispatch(e state.Event) {
 
 func (s *Shell) apply(fx []state.Effect) {
 	for _, f := range fx {
-		if s.applyDownloadEffect(f) || s.applyVoicePackEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) || s.applyStorageEffect(f) || s.applyPlayTimeEffect(f) {
+		if s.applyProtonEffect(f) || s.applyDownloadEffect(f) || s.applyVoicePackEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) || s.applyStorageEffect(f) || s.applyPlayTimeEffect(f) {
 			continue
 		}
 		switch f.Kind {

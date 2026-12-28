@@ -318,3 +318,24 @@ func TestFindProtonInHome(t *testing.T) {
 		t.Fatalf("empty home error = %v", err)
 	}
 }
+
+func TestDiscoverProtonsListsPreferredOrder(t *testing.T) {
+	home := t.TempDir()
+	steam := filepath.Join(home, ".local", "share", "Steam")
+	classic := filepath.Join(steam, "steamapps", "common", "Proton - Experimental", "proton")
+	dw := filepath.Join(steam, "compatibilitytools.d", "DW-Proton Latest", "proton")
+	custom := filepath.Join(steam, "compatibilitytools.d", "CustomTool", "proton")
+	for _, path := range []string{classic, dw, custom} {
+		writeExecutable(t, path, "#!/bin/sh\n")
+	}
+	got := findProtonsIn(home)
+	want := []string{dw, classic, custom}
+	if len(got) != len(want) {
+		t.Fatalf("findProtonsIn = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("findProtonsIn = %v, want %v", got, want)
+		}
+	}
+}

@@ -29,6 +29,7 @@ const (
 	SettingsGeneral LauncherSettingsSection = iota
 	SettingsAppearance
 	SettingsNetwork
+	SettingsProton
 	SettingsFiles
 	SettingsNotifications
 	SettingsAbout
@@ -56,6 +57,9 @@ func reduceNetwork(m Model, e Event) (Model, []Effect, bool) {
 		if m.Page == LauncherSettings && m.Overlay == NoOverlay && section.Valid() {
 			m.ShowMaintenance = section == SettingsNetwork && e.ShowMaintenance
 			m.SettingsSection = section
+			if section == SettingsProton && !m.Proton.Saving {
+				m.Proton.Saved, m.Proton.Error, m.Proton.DetectError = false, "", ""
+			}
 		}
 	case NetworkApply:
 		if m.Page != LauncherSettings || m.Overlay != NoOverlay || m.SettingsSection != SettingsNetwork || n.Saving || e.Index > ProxyCustom {

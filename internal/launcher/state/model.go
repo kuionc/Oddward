@@ -215,6 +215,9 @@ type Event struct {
 	// UpdatePublished and UpdateNotesVersions carry release-note metadata.
 	UpdatePublished     string
 	UpdateNotesVersions int
+	// Proton carries Linux-only Proton settings payloads.
+	ProtonSettings  ProtonSettings
+	ProtonDetection ProtonDetection
 }
 
 type EffectKind uint16
@@ -280,6 +283,8 @@ type Effect struct {
 	VoicePack VoicePackEffectData
 	// UpdateNotes carries query parameters for FetchUpdateNotes.
 	UpdateNotes UpdateNotesEffect
+	// ProtonSettings carries the settings being saved by SaveProtonSettings.
+	ProtonSettings ProtonSettings
 }
 
 // NewsStatus is the state of the official announcement feed. There is no
@@ -369,6 +374,7 @@ type Model struct {
 	Download     DownloadState
 	Update       UpdateState
 	Network      NetworkState
+	Proton       ProtonSettingsState
 	Login        LoginState
 	HomeAccounts HomeAccountsState
 
@@ -398,6 +404,7 @@ func Initial() Model {
 		CloseToTray: true, AccentFollow: true, CheckUpdates: true,
 		Token: 1, News: NewsPending,
 		Gallery:   InitialGalleryState(),
+		Proton:    ProtonSettingsState{Settings: DefaultProtonSettings()},
 		VoicePack: InitialVoicePackState(),
 		Update:    UpdateState{ShowNotesAfterUpdate: true},
 	}
@@ -488,6 +495,9 @@ func Reduce(m Model, e Event) (Model, []Effect) {
 		return next, effects
 	}
 	if next, effects, handled := reduceNetwork(m, e); handled {
+		return next, effects
+	}
+	if next, effects, handled := reduceProton(m, e); handled {
 		return next, effects
 	}
 	if next, effects, handled := reduceManaged(m, e); handled {

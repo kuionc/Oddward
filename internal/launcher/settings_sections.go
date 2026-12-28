@@ -12,6 +12,28 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
+type settingsTab struct {
+	label, icon string
+	section     state.LauncherSettingsSection
+}
+
+// settingsTabs returns the navigation order shared by every platform, with
+// platform-specific sections inserted by build-tagged helpers.
+func (s *Shell) settingsTabs() []settingsTab {
+	tabs := []settingsTab{
+		{Localize("常规"), "\uE713", state.SettingsGeneral},
+		{Localize("外观"), "\uE790", state.SettingsAppearance},
+		{Localize("下载与网络"), "\uE774", state.SettingsNetwork},
+	}
+	tabs = append(tabs, s.platformSettingsTabs()...)
+	tabs = append(tabs,
+		settingsTab{Localize("文件"), "\uE8B7", state.SettingsFiles},
+		settingsTab{Localize("通知"), "\uEA8F", state.SettingsNotifications},
+		settingsTab{Localize("关于"), "\uE946", state.SettingsAbout},
+	)
+	return tabs
+}
+
 // generalSection holds choices about running Oddward itself.
 func (s *Shell) generalSection() {
 	if s.stationTheme() {

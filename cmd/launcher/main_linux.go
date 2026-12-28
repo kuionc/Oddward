@@ -73,13 +73,6 @@ func (s *stringList) Set(v string) error {
 
 type linuxLaunchConfig struct {
 	gameRoot       string
-	proton         string
-	prefix         string
-	windowsRoot    string
-	helper         string
-	protonEnv      []string
-	wrapper        string
-	wrapperArgs    []string
 	loginUI        string
 	accountBackend string
 }
@@ -128,6 +121,7 @@ type linuxManagedBackend struct {
 	client    *http.Client
 	downloads *system.GameDownloadBackend
 	playTime  *system.PlayTimeBackend
+	proton    *linuxProtonRuntime
 }
 
 func (b *linuxManagedBackend) Locate(ctx context.Context, path string) (string, error) {
@@ -162,19 +156,25 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 			return nil, errors.New(system.DownloadErrorMessage(err))
 		}
 	}
-	if strings.TrimSpace(b.cfg.helper) == "" {
-		return nil, errors.New("缺少 cnhelper.exe 路径（使用 --helper 指定）")
+	if b.proton == nil {
+		return nil, errors.New("Proton 设置不可用")
 	}
-	info, err := os.Stat(b.cfg.helper)
+	launchCfg, err := b.proton.launchConfig(root)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(launchCfg.helper) == "" {
+		return nil, errors.New("缺少 cnhelper.exe 路径（使用 --helper 或在 Proton 设置中指定）")
+	}
+	info, err := os.Stat(launchCfg.helper)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("找不到 cnhelper.exe，请检查 --helper 路径")
+		return nil, errors.New("找不到 cnhelper.exe，请检查 --helper 或 Proton 设置")
 	}
-	if strings.TrimSpace(b.cfg.proton) == "" {
-		return nil, errors.New("未找到 Proton，请用 --proton 指定 proton 入口")
+	if strings.TrimSpace(launchCfg.protonPath) == "" {
+		return nil, errors.New("未找到 Proton，请在 Proton 设置中选择或使用 --proton 指定 proton 入口")
 	}
-	prefix := launch.ResolvePrefix(root, b.cfg.prefix)
-	if strings.TrimSpace(prefix) == "" {
-		return nil, errors.New("缺少 Proton 前缀路径（使用 --prefix 指定）")
+	if strings.TrimSpace(launchCfg.prefix) == "" {
+		return nil, errors.New("缺少 Proton 前缀路径（使用 --prefix 或在 Proton 设置中指定）")
 	}
 	login := b.opener
 	if login == "" {
@@ -200,12 +200,12 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 		LauncherVersion: buildinfo.Version,
 		OpenURL:         openExternal,
 		Proton: &session.ProtonConfig{
-			Path:        b.cfg.proton,
-			CompatData:  prefix,
-			HelperPath:  b.cfg.helper,
-			WindowsRoot: b.cfg.windowsRoot,
-			Env:         b.cfg.protonEnv,
-			Wrapper:     wrapperPrefix(b.cfg.wrapper, b.cfg.wrapperArgs),
+			Path:        launchCfg.protonPath,
+			CompatData:  launchCfg.prefix,
+			HelperPath:  launchCfg.helper,
+			WindowsRoot: launchCfg.windowsRoot,
+			Env:         launchCfg.env,
+			Wrapper:     launchCfg.wrapper,
 		},
 	})
 	if err != nil {
@@ -283,9 +283,9 @@ func linuxPrepareError(err error) error {
 	case errors.Is(err, launch.ErrUnsupportedSDK):
 		return errors.New("当前游戏版本暂不支持原生登录，请使用官方启动器")
 	case errors.Is(err, runner.ErrProton):
-		return errors.New("Proton 不可用，请检查 --proton 路径")
+		return errors.New("Proton 不可用，请检查 Proton 设置或 --proton 路径")
 	case errors.Is(err, runner.ErrInvalidConfig), errors.Is(err, runner.ErrInvalidPath):
-		return errors.New("Proton 启动配置无效，请检查 --proton、--prefix 与 --helper")
+		return errors.New("Proton 启动配置无效，请检查 Proton 设置或 --proton、--prefix 与 --helper")
 	default:
 		return err
 	}
@@ -357,6 +357,7 @@ func main() {
 	log.SetFlags(log.Ltime | log.Lmicroseconds)
 
 	var cfg linuxLaunchConfig
+	var protonFlag, prefixFlag, windowsRootFlag, helperFlag, wrapperFlag string
 	var extraEnv envList
 	var wrapperArgs stringList
 	background := flag.String("background", os.Getenv("ODDWARD_BACKGROUND"), "read-only local background video; never bundled")
@@ -365,51 +366,23 @@ func main() {
 	logo := flag.String("logo", os.Getenv("ODDWARD_LOGO"), "read-only official game logo; never bundled")
 	newsArt := flag.String("news-art", os.Getenv("ODDWARD_NEWS_ART"), "optional read-only story fallback; never bundled")
 	flag.StringVar(&cfg.gameRoot, "game-root", os.Getenv("ODDWARD_GAME_ROOT"), "local game root (contains fhd and NTELauncher)")
-	flag.StringVar(&cfg.proton, "proton", os.Getenv("ODDWARD_PROTON"), "absolute path to the Proton entry point")
-	flag.StringVar(&cfg.prefix, "prefix", firstNonEmpty(os.Getenv("ODDWARD_PREFIX"), os.Getenv("STEAM_COMPAT_DATA_PATH")), "STEAM_COMPAT_DATA_PATH (Proton prefix root)")
-	flag.StringVar(&cfg.windowsRoot, "windows-root", os.Getenv("ODDWARD_WINDOWS_ROOT"), "game root inside the prefix, e.g. C:\\Neverness To Everness")
-	flag.StringVar(&cfg.helper, "helper", os.Getenv("ODDWARD_HELPER"), "absolute path to cnhelper.exe")
+	flag.StringVar(&protonFlag, "proton", os.Getenv("ODDWARD_PROTON"), "absolute path to the Proton entry point")
+	flag.StringVar(&prefixFlag, "prefix", firstNonEmpty(os.Getenv("ODDWARD_PREFIX"), os.Getenv("STEAM_COMPAT_DATA_PATH")), "STEAM_COMPAT_DATA_PATH (Proton prefix root)")
+	flag.StringVar(&windowsRootFlag, "windows-root", os.Getenv("ODDWARD_WINDOWS_ROOT"), "game root inside the prefix, e.g. C:\\Neverness To Everness")
+	flag.StringVar(&helperFlag, "helper", os.Getenv("ODDWARD_HELPER"), "absolute path to cnhelper.exe")
 	flag.StringVar(&cfg.loginUI, "login-ui", os.Getenv("ODDWARD_LOGIN_UI"), "login window helper executable (defaults to this executable)")
 	flag.StringVar(&cfg.accountBackend, "account-backend", "", "account key backend: auto, secret-service, bitwarden or memory (overrides ODDWARD_ACCOUNT_BACKEND and stored preference)")
 	flag.Var(&extraEnv, "proton-env", "additional KEY=VALUE environment for the Proton helper (repeatable)")
-	flag.StringVar(&cfg.wrapper, "wrapper", firstNonEmpty(os.Getenv("ODDWARD_WRAPPER")), "optional wrapper executable before Proton, e.g. gamescope or mangohud")
+	flag.StringVar(&wrapperFlag, "wrapper", firstNonEmpty(os.Getenv("ODDWARD_WRAPPER")), "optional wrapper executable before Proton, e.g. gamescope or mangohud")
 	flag.Var(&wrapperArgs, "wrapper-arg", "one argument token for the wrapper executable (repeatable)")
 	flag.Parse()
-	cfg.protonEnv = extraEnv
-	cfg.wrapperArgs = wrapperArgs
 
 	if cfg.gameRoot != "" {
 		if abs, err := filepath.Abs(cfg.gameRoot); err == nil {
 			cfg.gameRoot = abs
 		}
 	}
-	if cfg.proton == "" {
-		found, err := runner.DiscoverProton()
-		if err == nil {
-			cfg.proton = found
-		} else {
-			log.Printf("Proton not found automatically: %v", err)
-		}
-	}
-	if cfg.proton != "" {
-		if abs, err := filepath.Abs(cfg.proton); err == nil {
-			cfg.proton = abs
-		}
-	}
-	if cfg.prefix != "" {
-		if abs, err := filepath.Abs(cfg.prefix); err == nil {
-			cfg.prefix = abs
-		}
-	}
 	exe, _ := os.Executable()
-	if cfg.helper == "" && exe != "" {
-		cfg.helper = filepath.Join(filepath.Dir(exe), "cnhelper.exe")
-	}
-	if cfg.helper != "" {
-		if abs, err := filepath.Abs(cfg.helper); err == nil {
-			cfg.helper = abs
-		}
-	}
 	loginUIExe := exe
 	if strings.TrimSpace(cfg.loginUI) != "" {
 		if abs, err := filepath.Abs(cfg.loginUI); err == nil {
@@ -532,6 +505,17 @@ func main() {
 
 	netSettings, netState := system.SavedNetwork(saved.Network)
 	network := netcfg.New(netSettings, nil)
+	protonSettingsPath := filepath.Join(configRoot, "proton.json")
+	protonSettings, protonLoadErr := loadLinuxProtonSettings(protonSettingsPath)
+	if protonLoadErr != nil {
+		log.Printf("Proton settings unreadable, using defaults: %v", protonLoadErr)
+	}
+	protonSettings = applyLinuxProtonCLI(protonSettings, protonFlag, prefixFlag, windowsRootFlag, helperFlag)
+	protonRuntime := newLinuxProtonRuntime(protonSettingsPath, persist, protonSettings, wrapperPrefix(wrapperFlag, wrapperArgs), []string(extraEnv))
+	protonDetection, protonDetectErr := protonRuntime.DetectProton(ctx)
+	if protonDetectErr != nil {
+		log.Printf("Proton detection failed: %v", protonDetectErr)
+	}
 	var downloads *system.GameDownloadBackend
 	if db != nil {
 		candidate := system.NewGameDownloadBackend(db, dataDir, settingsStore, &http.Client{Transport: network}, buildinfo.Version)
@@ -644,7 +628,7 @@ func main() {
 		candidate, galleryErr := system.NewGalleryBackendWithOptions(db, system.GalleryBackendOptions{
 			DataRoot:      dataDir,
 			ThumbCacheDir: filepath.Join(cacheRoot, "cache", "gallery", "thumbnails"),
-			ProtonPrefix:  launch.ResolvePrefix(cfg.gameRoot, cfg.prefix),
+			ProtonPrefix:  protonRuntime.currentPrefix(cfg.gameRoot),
 		})
 		if galleryErr != nil {
 			log.Printf("gallery backend unavailable: %v", galleryErr)
@@ -679,6 +663,10 @@ func main() {
 
 	uitext.Register()
 	model := state.InitialNormal()
+	model.Proton = state.ProtonSettingsState{
+		Settings: protonRuntime.currentSettings(), Capabilities: protonDetection.Capabilities,
+		Candidates: protonDetection.Candidates, CandidateCount: protonDetection.CandidateCount, Loaded: true,
+	}
 	mainShell := launcher.NewShell(model)
 	mainShell.FixedWindow = true
 	mainShell.DataDir = configRoot
@@ -692,8 +680,9 @@ func main() {
 	if cfg.gameRoot != "" {
 		mainShell.InitialManagedRoot = cfg.gameRoot
 	}
-	backend := &linuxManagedBackend{cfg: cfg, accounts: accountStore, opener: loginUIExe, client: &http.Client{Transport: network}, downloads: downloads, playTime: playTimeBackend}
+	backend := &linuxManagedBackend{cfg: cfg, accounts: accountStore, opener: loginUIExe, client: &http.Client{Transport: network}, downloads: downloads, playTime: playTimeBackend, proton: protonRuntime}
 	mainShell.ManagedBackend = backend
+	mainShell.ProtonBackend = protonRuntime
 	if downloads != nil {
 		mainShell.GameDownloads = downloads
 		mainShell.MigrateGame = downloads.MigrateGame
@@ -1035,8 +1024,33 @@ func main() {
 			}
 			return paths[0], nil
 		}
+		pickFile := func(ctx context.Context, title, label string) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: title, ButtonLabel: label})
+			if err != nil {
+				return "", err
+			}
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			if len(paths) == 0 {
+				return "", nil
+			}
+			return paths[0], nil
+		}
 		mainShell.PickGameDirectory = func(ctx context.Context) (string, error) {
 			return pickDirectory(ctx, launcher.Localize("定位已有的异环游戏"), launcher.Localize("选择游戏目录"))
+		}
+		mainShell.PickProtonExecutable = func(ctx context.Context) (string, error) {
+			return pickFile(ctx, launcher.Localize("选择 Proton 可执行文件"), launcher.Localize("选择"))
+		}
+		mainShell.PickProtonPrefix = func(ctx context.Context) (string, error) {
+			return pickDirectory(ctx, launcher.Localize("选择 Proton 前缀目录"), launcher.Localize("选择目录"))
+		}
+		mainShell.PickProtonHelper = func(ctx context.Context) (string, error) {
+			return pickFile(ctx, launcher.Localize("选择 cnhelper.exe"), launcher.Localize("选择"))
 		}
 		mainShell.PickLibraryTarget = func(ctx context.Context) (string, error) {
 			return pickDirectory(ctx, launcher.Localize("选择独立空目录或上次任务的目标目录"), launcher.Localize("选择目标目录"))

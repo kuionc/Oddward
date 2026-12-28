@@ -33,10 +33,35 @@ func DiscoverProton() (string, error) {
 	return findProtonIn(home)
 }
 
+// DiscoverProtons returns every executable Proton entry point found in the
+// common Steam locations, DW-Proton and classic Proton builds first.
+func DiscoverProtons() ([]string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil, fmt.Errorf("%w: home directory unavailable", ErrProton)
+	}
+	if !filepath.IsAbs(home) {
+		return nil, fmt.Errorf("%w: home directory must be absolute", ErrProton)
+	}
+	out := findProtonsIn(home)
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: no Proton installation found", ErrProton)
+	}
+	return out, nil
+}
+
 func findProtonIn(home string) (string, error) {
 	if home == "" || !filepath.IsAbs(home) {
 		return "", fmt.Errorf("%w: home directory must be absolute", ErrProton)
 	}
+	candidates := findProtonsIn(home)
+	if len(candidates) == 0 {
+		return "", fmt.Errorf("%w: no Proton installation found", ErrProton)
+	}
+	return candidates[0], nil
+}
+
+func findProtonsIn(home string) []string {
 	var candidates []string
 	for _, rel := range steamRoots {
 		root := filepath.Join(home, rel)
@@ -56,13 +81,19 @@ func findProtonIn(home string) (string, error) {
 		}
 		return candidates[i] < candidates[j]
 	})
+	seen := map[string]bool{}
+	out := candidates[:0]
 	for _, candidate := range candidates {
+		if seen[candidate] {
+			continue
+		}
+		seen[candidate] = true
 		info, err := os.Stat(candidate)
 		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-			return candidate, nil
+			out = append(out, candidate)
 		}
 	}
-	return "", fmt.Errorf("%w: no Proton installation found", ErrProton)
+	return out
 }
 
 // protonPriority prefers DW-Proton builds, then Classic Proton builds, then
