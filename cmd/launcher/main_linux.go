@@ -40,6 +40,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 	"github.com/nerv-base/Oddward/internal/launcher/system"
 	"github.com/nerv-base/Oddward/internal/launchsettings"
+	"github.com/nerv-base/Oddward/internal/netcfg"
 	"github.com/nerv-base/Oddward/internal/news"
 	"github.com/nerv-base/Oddward/internal/uitext"
 )
@@ -97,6 +98,18 @@ func (s *linuxStore) Save(_ context.Context, p launcher.ManagedPreferences) erro
 	return nil
 }
 
+// linuxNetworkBackend applies network changes in memory when persistent
+// settings storage is unavailable.
+type linuxNetworkBackend struct{ network *netcfg.Network }
+
+func (b linuxNetworkBackend) Apply(_ context.Context, v state.NetworkState) error {
+	s := system.NetcfgSettings(v)
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	return b.network.Set(s)
+}
+
 // linuxAccountStore is the common surface of the persistent accounts.Store and
 // the process-lifetime memory fallback.
 type linuxAccountStore interface {
@@ -105,9 +118,11 @@ type linuxAccountStore interface {
 }
 
 type linuxManagedBackend struct {
-	cfg      linuxLaunchConfig
-	accounts linuxAccountStore
-	opener   string
+	cfg       linuxLaunchConfig
+	accounts  linuxAccountStore
+	opener    string
+	client    *http.Client
+	downloads *system.GameDownloadBackend
 }
 
 func (b *linuxManagedBackend) Locate(ctx context.Context, path string) (string, error) {
@@ -134,6 +149,14 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	if progress != nil {
 		progress(launcher.ManagedTransfer{Stage: "checking"})
 	}
+	if b.downloads != nil {
+		if err := b.downloads.CheckLaunch(ctx, root); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return nil, err
+			}
+			return nil, errors.New(system.DownloadErrorMessage(err))
+		}
+	}
 	if strings.TrimSpace(b.cfg.helper) == "" {
 		return nil, errors.New("缺少 cnhelper.exe 路径（使用 --helper 指定）")
 	}
@@ -159,12 +182,16 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	if progress != nil {
 		progress(launcher.ManagedTransfer{Stage: "preparing"})
 	}
+	client := b.client
+	if client == nil {
+		client = &http.Client{}
+	}
 	plan, err := session.Prepare(ctx, session.Config{
 		Root:            root,
 		LoginUI:         login,
 		LoginUIArgs:     []string{loginui.Mode},
 		Accounts:        b.accounts,
-		HTTPClient:      &http.Client{},
+		HTTPClient:      client,
 		LauncherVersion: buildinfo.Version,
 		OpenURL:         openExternal,
 		Proton: &session.ProtonConfig{
@@ -182,14 +209,28 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	if progress != nil {
 		progress(launcher.ManagedTransfer{Stage: "ready"})
 	}
-	return linuxGamePlan{plan: plan}, nil
+	return linuxGamePlan{plan: plan, downloads: b.downloads, root: root}, nil
 }
 
-type linuxGamePlan struct{ plan *session.Plan }
+type linuxGamePlan struct {
+	plan      *session.Plan
+	downloads *system.GameDownloadBackend
+	root      string
+}
 
 func (p linuxGamePlan) Summary() string { return p.plan.Summary() }
 func (p linuxGamePlan) Close() error    { return p.plan.Close() }
 func (p linuxGamePlan) Start(ctx context.Context) (launcher.GameSession, error) {
+	if p.downloads != nil {
+		release, err := p.downloads.BeginLaunch(ctx, p.root)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return nil, err
+			}
+			return nil, errors.New(system.DownloadErrorMessage(err))
+		}
+		defer release()
+	}
 	started, err := p.plan.Start(ctx)
 	if err != nil {
 		return nil, linuxPrepareError(err)
@@ -465,6 +506,18 @@ func main() {
 		}
 	}
 
+	netSettings, netState := system.SavedNetwork(saved.Network)
+	network := netcfg.New(netSettings, nil)
+	var downloads *system.GameDownloadBackend
+	if db != nil {
+		candidate := system.NewGameDownloadBackend(db, dataDir, settingsStore, &http.Client{Transport: network}, buildinfo.Version)
+		if importErr := candidate.ImportLegacy(ctx); importErr != nil {
+			log.Printf("download records not adopted, download features disabled: %v", importErr)
+		} else {
+			downloads = candidate
+		}
+	}
+
 	// Accounts: the key backend only decides whether persistence is available;
 	// the shared database still serves theme caches, gacha and the gallery when
 	// accounts fall back to memory. A future UI can write the preference file;
@@ -501,9 +554,8 @@ func main() {
 		}
 	}
 
-	transport := http.DefaultTransport.(*http.Transport).Clone()
 	feed := news.NewClient()
-	feed.HTTP.Transport = transport
+	feed.HTTP.Transport = network
 	feedClient := feed.HTTP
 
 	announcements := system.NewLauncherNews(db, feed, filepath.Join(cacheRoot, "cache", "news"))
@@ -591,8 +643,11 @@ func main() {
 	if cfg.gameRoot != "" {
 		mainShell.InitialManagedRoot = cfg.gameRoot
 	}
-	backend := &linuxManagedBackend{cfg: cfg, accounts: accountStore, opener: loginUIExe}
+	backend := &linuxManagedBackend{cfg: cfg, accounts: accountStore, opener: loginUIExe, client: &http.Client{Transport: network}, downloads: downloads}
 	mainShell.ManagedBackend = backend
+	if downloads != nil {
+		mainShell.GameDownloads = downloads
+	}
 	mainShell.OpenURL = openExternal
 	mainShell.HomeAccounts = func(ctx context.Context, _ uint64) ([]state.SavedAccount, string, error) {
 		list, last, err := accountStore.ListBasic(ctx)
@@ -612,6 +667,19 @@ func main() {
 	mainShell.Model, _ = state.Reduce(mainShell.Model, state.Event{
 		Kind: state.UIPreferencesLoaded, CloseToTray: saved.UI.CloseToTray, AccentFollow: saved.UI.AccentFollow, CheckUpdates: saved.UI.CheckUpdates,
 	})
+	downloadPrefs := saved.Downloads
+	if downloadPrefs == (launchsettings.Downloads{}) {
+		downloadPrefs = launchsettings.DefaultDownloads()
+	}
+	mainShell.Model, _ = state.Reduce(mainShell.Model, state.Event{
+		Kind: state.DownloadSettingsLoaded, DownloadSettings: state.DownloadPreferences{RateLimitKiB: downloadPrefs.RateLimitKiB},
+	})
+	mainShell.Model.Network = netState
+	if settingsStore != nil {
+		mainShell.NetworkBackend = system.SystemNetwork{Network: network, Store: settingsStore}
+	} else {
+		mainShell.NetworkBackend = linuxNetworkBackend{network: network}
+	}
 	if settingsStore != nil {
 		mainShell.SaveUIChoices = func(closeToTray, accentFollow, checkUpdates bool) {
 			saveCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -648,6 +716,11 @@ func main() {
 	}
 	stationState.Classic = radio.Theme == "classic"
 	stationState.Notifications, stationState.GameQuiet, stationState.NightQuiet = radio.Notifications, radio.GameQuiet, radio.NightQuiet
+	if downloads != nil {
+		mainShell.PreloadPolicy = downloads.SetGamePreloadPolicy
+		mainShell.PrebuildPolicy = downloads.SetPrebuild
+		downloads.SetPrebuild(stationState.Prebuild)
+	}
 	stationState.Cover, stationState.Rotation = radio.Cover, radio.Rotation
 	stationState.VerifiedRoot, stationState.VerifiedUnix = radio.VerifiedRoot, radio.VerifiedUnix
 	copy(stationState.Favorites[:], radio.Favorites)
@@ -803,7 +876,7 @@ func main() {
 	if *background == "" && *poster == "" {
 		mediaCacheDir := filepath.Join(cacheRoot, "cache", "launcher-media")
 		makeBgSource := func() launcher.BackgroundSource {
-			return system.NewLauncherBackground(mediaCacheDir, transport)
+			return system.NewLauncherBackground(mediaCacheDir, network)
 		}
 		mainShell.NewBackgroundSource = makeBgSource
 		usedCustomBG := false
