@@ -57,7 +57,17 @@ jobs:
             ./internal/cnlogin/loginui \
             ./internal/cnlogin/loginui/native \
             ./internal/cnlogin/loginui/state \
-            ./internal/cnlogin/weboverlay
+            ./internal/cnlogin/weboverlay \
+            ./cmd/launcher \
+            ./internal/gallery \
+            ./internal/launchsettings \
+            ./internal/news \
+            ./internal/brandingcache \
+            ./internal/launchmedia \
+            ./internal/bwiki \
+            ./internal/gamemedia \
+            ./internal/gacha \
+            ./internal/database
       - name: Vet
         run: |
           go vet \
@@ -73,7 +83,18 @@ jobs:
             ./internal/cnlogin/ecb \
             ./internal/cnlogin/loginui \
             ./internal/cnlogin/loginui/state \
-            ./internal/cnlogin/weboverlay
+            ./internal/cnlogin/weboverlay \
+            ./internal/launcher/system \
+            ./cmd/launcher \
+            ./internal/gallery \
+            ./internal/launchsettings \
+            ./internal/news \
+            ./internal/brandingcache \
+            ./internal/launchmedia \
+            ./internal/bwiki \
+            ./internal/gamemedia \
+            ./internal/gacha \
+            ./internal/database
       - name: Cross-compile Windows helper
         env:
           GOOS: windows
