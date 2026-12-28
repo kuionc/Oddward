@@ -34,6 +34,39 @@ func resolveLinuxPaths(getenv func(string) string, home string) linuxPaths {
 	}
 }
 
+// ensureUserDirectory creates missing components with owner-only permissions.
+// Existing directories are left unchanged, and symbolic links are rejected.
+func ensureUserDirectory(path string) error {
+	clean := filepath.Clean(path)
+	if !filepath.IsAbs(clean) || clean == "/" {
+		return fmt.Errorf("unsafe directory %q", path)
+	}
+	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+	current := "/"
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := os.Mkdir(current, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			info, err = os.Lstat(current)
+			if err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("unsafe directory component %q", current)
+		}
+	}
+	return nil
+}
+
 // ensurePrivateDir creates path and missing ancestors with owner-only
 // permissions. Existing ancestors are never chmodded and symbolic links in any
 // component are rejected. Only the target directory is forced to 0700.

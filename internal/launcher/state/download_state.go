@@ -104,6 +104,7 @@ type DownloadPreferences struct {
 // DownloadState contains only aggregate facts. Per-file data and task handles
 // stay in the shell/backend; Model remains comparable.
 type DownloadState struct {
+	DefaultInstallRoot                               string
 	CacheRoot                                        string
 	cacheInstallRoot, cacheSelectionRoot             string
 	CrossVolume, CacheBudget                         bool
@@ -387,6 +388,13 @@ func reduceDownload(m Model, e Event) (Model, []Effect, bool) {
 			!downloadUnfinished(*d) && !ManagedBusy(m.Managed.Phase) && !ManagedActive(m.Managed.Phase) {
 			m.Overlay = OverlayInstallPath
 			m.Bar = MediaBarHidden
+			if d.DefaultInstallRoot != "" && d.operation == downloadOperationNone {
+				d.Request++
+				d.Error, d.Note = "", ""
+				d.operation = downloadOperationLocate
+				d.locateInstall = true
+				return m, []Effect{{Kind: EffectInstallLocate, Token: d.Request, Path: d.DefaultInstallRoot, Enabled: true, Suggested: true}}, true
+			}
 		}
 		return m, nil, true
 	}

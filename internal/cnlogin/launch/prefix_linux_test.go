@@ -85,9 +85,14 @@ func TestResolveLinuxProtonPrefix(t *testing.T) {
 	if err := os.MkdirAll(outside, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wantFallback := filepath.Join(os.Getenv("HOME"), ".local", "share", "oddward", "proton")
+	wantFallback := filepath.Join(os.Getenv("HOME"), ".local", "share", "oddward", "prefix", "nte")
 	if got := ResolvePrefix(outside, ""); got != wantFallback {
 		t.Fatalf("fallback prefix = %q, want %q", got, wantFallback)
+	}
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg data"))
+	wantXDG := filepath.Join(base, "xdg data", "oddward", "prefix", "nte")
+	if got := ResolvePrefix(outside, ""); got != wantXDG {
+		t.Fatalf("XDG fallback prefix = %q, want %q", got, wantXDG)
 	}
 }
 

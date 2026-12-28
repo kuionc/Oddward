@@ -95,10 +95,5 @@ func publishRuntimeComponents(root string) error {
 			return err
 		}
 	}
-	pointer := filepath.Join(root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "GameLauncher.config")
-	if err := os.MkdirAll(filepath.Dir(pointer), 0o700); err != nil {
-		return err
-	}
-	bridge := filepath.Join(target, "WPGameClientSDK_64.dll")
-	return os.WriteFile(pointer, []byte(filepath.ToSlash(bridge)), 0o600)
+	return launcherfiles.WritePointer(root)
 }

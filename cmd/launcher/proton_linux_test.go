@@ -294,6 +294,32 @@ func TestLinuxProtonRuntimeSaveUpdatesNextLaunch(t *testing.T) {
 	}
 }
 
+func TestResolveLinuxHelperPathFindsPackagedAndSiblingHelpers(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(bin, "oddward")
+	if err := os.MkdirAll(filepath.Join(root, "lib", "oddward"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	packaged := writeProtonTestFile(t, filepath.Join(root, "lib", "oddward"), "cnhelper.exe")
+	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "xdg"))
+	if got := resolveLinuxHelperPath(exe); got != packaged {
+		t.Fatalf("packaged helper = %q, want %q", got, packaged)
+	}
+	sibling := writeProtonTestFile(t, bin, "cnhelper.exe")
+	if got := resolveLinuxHelperPath(exe); got != sibling {
+		t.Fatalf("sibling helper = %q, want %q", got, sibling)
+	}
+	_ = os.Remove(sibling)
+	_ = os.Remove(packaged)
+	if got := resolveLinuxHelperPath(exe); got != filepath.Join(bin, "cnhelper.exe") {
+		t.Fatalf("missing helper fallback = %q", got)
+	}
+}
+
 func TestLinuxProtonRuntimeMemorySessionDoesNotWrite(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "proton.json")

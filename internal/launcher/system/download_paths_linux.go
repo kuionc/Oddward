@@ -64,16 +64,27 @@ func downloadReparse(fi os.FileInfo) bool {
 }
 
 func downloadFree(path string) (int64, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return 0, err
+	current := filepath.Clean(path)
+	for {
+		var st syscall.Statfs_t
+		err := syscall.Statfs(current, &st)
+		if err == nil {
+			available := uint64(st.Bavail) * uint64(st.Bsize)
+			const maxInt64 = uint64(^uint64(0) >> 1)
+			if available > maxInt64 {
+				return int64(maxInt64), nil
+			}
+			return int64(available), nil
+		}
+		if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ENOTDIR) {
+			return 0, err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return 0, err
+		}
+		current = parent
 	}
-	available := uint64(st.Bavail) * uint64(st.Bsize)
-	const maxInt64 = uint64(^uint64(0) >> 1)
-	if available > maxInt64 {
-		return int64(maxInt64), nil
-	}
-	return int64(available), nil
 }
 
 func downloadPathKey(path string) string { return path }

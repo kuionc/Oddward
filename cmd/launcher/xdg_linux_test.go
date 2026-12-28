@@ -34,6 +34,36 @@ func TestResolveLinuxPathsDefaultsAndOverrides(t *testing.T) {
 	}
 }
 
+func TestEnsureUserDirectoryCreatesMissingParentsOnly(t *testing.T) {
+	base := t.TempDir()
+	existing := filepath.Join(base, "existing")
+	if err := os.Mkdir(existing, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureUserDirectory(filepath.Join(existing, "Games", "NTE")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(existing, "Games"))
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("created Games dir = %v, %v", info, err)
+	}
+	info, err = os.Stat(existing)
+	if err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("existing dir permissions changed: %v, %v", info, err)
+	}
+	real := filepath.Join(base, "real")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureUserDirectory(filepath.Join(link, "Games")); err == nil {
+		t.Fatal("symlinked directory accepted")
+	}
+}
+
 func TestEnsurePrivateDirCreatesAndRestricts(t *testing.T) {
 	base := t.TempDir()
 	target := filepath.Join(base, "oddward", "accounts")

@@ -152,6 +152,9 @@ func windowsRootForLocal(root string) (string, error) {
 			return `C:\` + strings.ReplaceAll(rest, "/", `\`), nil
 		}
 	}
+	if windowsPath, err := runner.ToWindowsPath(clean); err == nil {
+		return windowsPath, nil
+	}
 	return "", errors.New("cnlogin/session: cannot derive Windows game root; configure WindowsRoot")
 }
 

@@ -168,8 +168,34 @@ func resolveBridgePath(root, raw string) (string, error) {
 	if !strings.EqualFold(path.Base(normalized), "WPGameClientSDK_64.dll") {
 		return "", ErrFilesMissing
 	}
-	if filepath.IsAbs(bridge) && !isWindowsDrivePath(bridge) {
-		return filepath.Clean(bridge), nil
+	validateCandidate := func(candidate string) (string, error) {
+		if !pathWithin(root, candidate) {
+			return "", ErrFilesMissing
+		}
+		// Resolve links after the lexical check so a link inside the install
+		// cannot redirect the bridge hash outside the inspected game root.
+		resolvedRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", ErrFilesMissing
+		}
+		resolvedCandidate, err := filepath.EvalSymlinks(candidate)
+		if err != nil || !pathWithin(resolvedRoot, resolvedCandidate) {
+			return "", ErrFilesMissing
+		}
+		return candidate, nil
+	}
+	if runtime.GOOS != "windows" {
+		if strings.HasPrefix(strings.ToUpper(bridge), `Z:\`) || strings.HasPrefix(strings.ToUpper(bridge), `Z:/`) {
+			rest := strings.TrimLeft(strings.ReplaceAll(bridge[3:], `\`, "/"), "/")
+			candidate := filepath.Clean("/" + rest)
+			if candidate == "/" {
+				return "", ErrFilesMissing
+			}
+			return validateCandidate(candidate)
+		}
+		if filepath.IsAbs(bridge) && !isWindowsDrivePath(bridge) {
+			return validateCandidate(filepath.Clean(bridge))
+		}
 	}
 	if !isWindowsDrivePath(bridge) {
 		return "", ErrFilesMissing
@@ -186,20 +212,7 @@ func resolveBridgePath(root, raw string) (string, error) {
 		return "", ErrFilesMissing
 	}
 	candidate := filepath.Join(driveC, filepath.FromSlash(strings.TrimPrefix(rest, "/")))
-	if !pathWithin(root, candidate) {
-		return "", ErrFilesMissing
-	}
-	// Resolve links after the lexical check so a link inside the install
-	// cannot redirect the bridge hash outside the inspected game root.
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", ErrFilesMissing
-	}
-	resolvedCandidate, err := filepath.EvalSymlinks(candidate)
-	if err != nil || !pathWithin(resolvedRoot, resolvedCandidate) {
-		return "", ErrFilesMissing
-	}
-	return candidate, nil
+	return validateCandidate(candidate)
 }
 
 func driveCDirectory(root string) string {

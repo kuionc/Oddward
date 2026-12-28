@@ -718,6 +718,26 @@ func (b *VoicePackBackend) Download(ctx context.Context, root, langCode string, 
 			Phase:    state.VoicePhaseDownloading,
 			Total:    plan.DownloadBytes,
 		})
+		stopRate := make(chan struct{})
+		rateDone := make(chan struct{})
+		go func() {
+			defer close(rateDone)
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			last := b.rateLimitKiB(ctx)
+			for {
+				select {
+				case <-stopRate:
+					return
+				case <-ticker.C:
+					if rate := b.rateLimitKiB(ctx); rate != last {
+						if engine.SetRateLimitKiB(rate) == nil {
+							last = rate
+						}
+					}
+				}
+			}
+		}()
 		runErr := engine.Run(ctx, task, func(pr gamedl.Progress) {
 			if pr.Stage != "downloading" && pr.Stage != "restarting" {
 				return
@@ -739,6 +759,8 @@ func (b *VoicePackBackend) Download(ctx context.Context, root, langCode string, 
 				ETASecs:    eta,
 			})
 		})
+		close(stopRate)
+		<-rateDone
 		if runErr != nil {
 			_ = engine.Close()
 			_ = lease.Close()

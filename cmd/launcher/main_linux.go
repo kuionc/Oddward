@@ -134,6 +134,9 @@ func (b *linuxManagedBackend) Locate(ctx context.Context, path string) (string, 
 	if err != nil {
 		return "", errors.New("游戏目录无效")
 	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
 	root, err := launch.ResolveInstallRoot(abs)
 	if err != nil {
 		return "", linuxPrepareError(err)
@@ -676,6 +679,18 @@ func main() {
 
 	uitext.Register()
 	model := state.InitialNormal()
+	if homeDir != "" {
+		homeForGames := homeDir
+		if resolved, err := filepath.EvalSymlinks(homeDir); err == nil && resolved != "" {
+			homeForGames = resolved
+		}
+		gamesDir := filepath.Join(homeForGames, "Games")
+		if err := ensureUserDirectory(gamesDir); err != nil {
+			log.Printf("default games directory unavailable: %v", err)
+		} else {
+			model.Download.DefaultInstallRoot = filepath.Join(gamesDir, "NevernessToEverness")
+		}
+	}
 	model.Proton = state.ProtonSettingsState{
 		Settings: protonRuntime.currentSettings(), Capabilities: protonDetection.Capabilities,
 		Candidates: protonDetection.Candidates, CandidateCount: protonDetection.CandidateCount, Loaded: true,
@@ -1028,7 +1043,7 @@ func main() {
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: title, ButtonLabel: label, Directory: true})
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: title, ButtonLabel: label, Directory: true, CreateDirectories: true})
 			if err != nil {
 				return "", err
 			}
@@ -1038,7 +1053,11 @@ func main() {
 			if len(paths) == 0 {
 				return "", nil
 			}
-			return paths[0], nil
+			selected := paths[0]
+			if resolved, err := filepath.EvalSymlinks(selected); err == nil {
+				selected = resolved
+			}
+			return selected, nil
 		}
 		pickFile := func(ctx context.Context, title, label string) (string, error) {
 			if err := ctx.Err(); err != nil {

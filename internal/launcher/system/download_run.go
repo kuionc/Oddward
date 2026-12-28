@@ -168,25 +168,31 @@ func (b *GameDownloadBackend) runDownload(ctx context.Context, req launcher.Down
 		return event, errDownloadOfficial
 	}
 	start, progress := state.DownloadStarted, state.DownloadProgress
-	var updateLimits func(bool) error
 	if p.kind == state.DownloadPreload {
 		start, progress = state.PreloadStarted, state.PreloadProgress
-		updateLimits = func(game bool) error {
-			if game {
-				b.prebuild.Lock()
-				b.prebuild.cancelLocked()
-				b.prebuild.Unlock()
-			}
-			rate, pause := b.preloadGameRate(int64(prefs.RateLimitKiB), game)
-			if err := e.SetRateLimitKiB(rate); err != nil {
-				return err
-			}
-			e.SetNetworkPaused(pause)
-			return nil
+	}
+	updateLimits := func(game bool) error {
+		current, err := b.preferences(ctx)
+		if err != nil {
+			current = prefs
 		}
-		if err := updateLimits(processes.game); err != nil {
-			return event, err
+		if p.kind != state.DownloadPreload {
+			return e.SetRateLimitKiB(int64(current.RateLimitKiB))
 		}
+		if game {
+			b.prebuild.Lock()
+			b.prebuild.cancelLocked()
+			b.prebuild.Unlock()
+		}
+		rate, pause := b.preloadGameRate(int64(current.RateLimitKiB), game)
+		if err := e.SetRateLimitKiB(rate); err != nil {
+			return err
+		}
+		e.SetNetworkPaused(pause)
+		return nil
+	}
+	if err := updateLimits(processes.game); err != nil {
+		return event, err
 	}
 	report(state.Event{Kind: start})
 	report(state.Event{Kind: state.DownloadProcessesObserved, Focused: processes.game})

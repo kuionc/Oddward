@@ -109,8 +109,8 @@ func isDirectory(path string) bool {
 }
 
 // ResolvePrefix prefers an explicit --prefix/ODDWARD_PREFIX value, then a
-// prefix inferred from the selected game root, and finally the isolated
-// Oddward default prefix.
+// prefix inferred from the selected game root, and finally the default
+// per-user XDG prefix. The game installation may live outside the prefix.
 func ResolvePrefix(root, configured string) string {
 	if configured = strings.TrimSpace(configured); configured != "" {
 		return configured
@@ -118,8 +118,11 @@ func ResolvePrefix(root, configured string) string {
 	if inferred := InferPrefix(root); inferred != "" {
 		return inferred
 	}
+	if dataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); filepath.IsAbs(dataHome) {
+		return filepath.Join(dataHome, "oddward", "prefix", "nte")
+	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".local", "share", "oddward", "proton")
+		return filepath.Join(home, ".local", "share", "oddward", "prefix", "nte")
 	}
 	return ""
 }

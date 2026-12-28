@@ -82,21 +82,23 @@ func (s *Shell) applyDownloadEffect(f state.Effect) bool {
 		if f.Kind == state.EffectInstallCacheLocate {
 			failed, located = state.DownloadCacheLocateFailed, state.DownloadCacheLocated
 		}
-		if s.PickGameDirectory == nil {
-			s.Dispatch(state.Event{Kind: failed, Token: f.Token, Message: Localize("系统目录选择器不可用，请稍后重试")})
-			return true
+		if !f.Suggested {
+			if s.PickGameDirectory == nil {
+				s.Dispatch(state.Event{Kind: failed, Token: f.Token, Message: Localize("系统目录选择器不可用，请稍后重试")})
+				return true
+			}
+			// The native picker creates a window and must run on the dispatch/UI thread.
+			root, err := s.PickGameDirectory(s.ctx)
+			if err != nil {
+				s.Dispatch(state.Event{Kind: failed, Token: f.Token, Message: Localize("无法选择目录，请重试")})
+				return true
+			}
+			if root == "" {
+				s.Dispatch(state.Event{Kind: located, Token: f.Token})
+				return true
+			}
+			f.Path = root
 		}
-		// The native picker creates a window and must run on the dispatch/UI thread.
-		root, err := s.PickGameDirectory(s.ctx)
-		if err != nil {
-			s.Dispatch(state.Event{Kind: failed, Token: f.Token, Message: Localize("无法选择目录，请重试")})
-			return true
-		}
-		if root == "" {
-			s.Dispatch(state.Event{Kind: located, Token: f.Token})
-			return true
-		}
-		f.Path = root
 	}
 	if f.Kind == state.EffectDownloadPause || f.Kind == state.EffectDownloadCancel {
 		s.download.workersMu.Lock()

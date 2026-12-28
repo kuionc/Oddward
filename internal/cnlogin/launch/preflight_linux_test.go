@@ -85,6 +85,19 @@ func TestInspectLinuxFHDLayoutAndPointer(t *testing.T) {
 	}
 }
 
+func TestInspectLinuxResolvesWineZBridgePointer(t *testing.T) {
+	f := newLinuxInstall(t)
+	pointer := `Z:` + strings.ReplaceAll(filepath.Clean(f.bridge), "/", `\`)
+	writeLinuxTestFile(t, f.pointer, pointer)
+	got, err := InspectLocal(context.Background(), f.root)
+	if err != nil {
+		t.Fatalf("inspect with Z: pointer: %v", err)
+	}
+	if got.Bridge != f.bridge {
+		t.Fatalf("bridge = %q, want %q", got.Bridge, f.bridge)
+	}
+}
+
 func sha256LinuxFile(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)

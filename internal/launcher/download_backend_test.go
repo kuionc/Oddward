@@ -305,6 +305,32 @@ func TestDownloadSettingsPersistOnlyAfterBackendAcknowledgement(t *testing.T) {
 	}
 }
 
+func TestDownloadSuggestedDefaultSkipsPicker(t *testing.T) {
+	m := normalFixture(state.ManagedReady)
+	m.Managed.Root, m.Managed.Phase = "", state.ManagedUnlocated
+	m.Download.DefaultInstallRoot = `Z:\home\test\Games\NevernessToEverness`
+	s := NewShell(m)
+	defer s.Dispose()
+	pickerCalls := 0
+	s.PickGameDirectory = func(context.Context) (string, error) {
+		pickerCalls++
+		return `Z:\picked`, nil
+	}
+	requests := make(chan DownloadRequest, 1)
+	s.GameDownloads = downloadBackendFunc(func(_ context.Context, r DownloadRequest, _ func(state.Event)) state.Event {
+		requests <- r
+		return state.Event{Kind: state.InstallLocated, Token: r.Effect.Token, Path: r.Root}
+	})
+	s.Dispatch(state.Event{Kind: state.OpenInstallPath})
+	req := receiveDownload(t, requests)
+	if req.Effect.Kind != state.EffectInstallLocate || !req.Effect.Suggested || req.Root != m.Download.DefaultInstallRoot {
+		t.Fatalf("suggested default request = %+v", req)
+	}
+	if pickerCalls != 0 {
+		t.Fatalf("picker called %d times for suggested default", pickerCalls)
+	}
+}
+
 func TestDownloadLocatePickerRunsInlineAndOnlyOnRequest(t *testing.T) {
 	s := NewShell(normalFixture(state.ManagedReady))
 	defer s.Dispose()

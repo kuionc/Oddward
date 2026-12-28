@@ -8,30 +8,36 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nerv-base/Oddward/internal/gameinstall"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
 
-func TestLinuxMigrationRejectsTargetOutsideProtonPrefix(t *testing.T) {
+func TestLinuxMigrationAllowsTargetOutsideProtonPrefix(t *testing.T) {
 	b, source, _ := migrationFixture(t)
+	pointerPath := "Client/WindowsNoEditor/HT/Binaries/Win64/GameLauncher.config"
+	preloadSystemPut(t, source, pointerPath, []byte(`C:\Neverness To Everness\NTELauncher\WPGameClientSDK_64.dll`))
+	preloadSystemPut(t, source, "NTELauncher/WPGameClientSDK_64.dll", []byte("bridge"))
 	outside := t.TempDir()
-	if err := b.MigrateGame(t.Context(), source, outside, nil); !errors.Is(err, gameinstall.ErrUnsafeTarget) {
-		t.Fatalf("outside prefix migration = %v, want ErrUnsafeTarget", err)
+	if err := b.MigrateGame(t.Context(), source, outside, nil); err != nil {
+		t.Fatalf("outside prefix migration = %v", err)
 	}
-	// A symlink inside drive_c must also be rejected.
-	prefix := filepath.Join(t.TempDir(), "prefix")
-	for _, dir := range []string{filepath.Join(prefix, "drive_c"), filepath.Join(prefix, "dosdevices")} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	real := filepath.Join(prefix, "drive_c", "real")
-	if err := os.Mkdir(real, 0o700); err != nil {
+	pointer, err := os.ReadFile(filepath.Join(outside, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "GameLauncher.config"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(prefix, "drive_c", "link")
+	want := `Z:` + filepath.Clean(filepath.Join(outside, "NTELauncher", "WPGameClientSDK_64.dll"))
+	want = strings.ReplaceAll(want, "/", `\`)
+	if string(pointer) != want {
+		t.Fatalf("migration pointer = %q, want %q", pointer, want)
+	}
+}
+func TestLinuxMigrationRejectsSymlinkedTarget(t *testing.T) {
+	b, source, _ := migrationFixture(t)
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}

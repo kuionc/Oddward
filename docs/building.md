@@ -33,6 +33,38 @@ pwsh -File scripts/build-launcher.ps1 -Output artifacts/local/Oddward.exe
 
 不传 `-Version` 的产物为开发构建，不检查更新。
 
+## Linux 构建与运行
+
+Linux 启动器使用纯 Go 构建，不启用 cgo：
+
+```bash
+export PATH=/path/to/go1.27.3/bin:$PATH
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o oddward-linux ./cmd/launcher
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H=windowsgui" -o cnhelper.exe ./cmd/cnhelper
+```
+
+Linux 运行时需要本机已有可用的 Proton（Steam `steamapps/common`、`compatibilitytools.d` 中的 Proton/DW-Proton，或在「启动器设置 → Proton」中手动选择）；Oddward 不自动下载或安装 Proton。程序自动创建默认 Prefix `$XDG_DATA_HOME/oddward/prefix/nte` 和默认游戏目录 `~/Games/NevernessToEverness`，无需手动创建目录。已有 Faugus 或 Prefix 内游戏仍按 `drive_c`/`dosdevices` 推断原 Prefix。
+
+`cnhelper.exe` 是运行在 Proton 内的 Windows 登录助手，Linux 发行包必须随 Oddward 一起分发。启动器按以下顺序自动查找：`proton.json` 的 `helperPath`/`--helper`、启动器同目录、`lib/oddward/cnhelper.exe`、`libexec/oddward/cnhelper.exe`、`share/oddward/cnhelper.exe`、`$XDG_DATA_HOME/oddward/cnhelper.exe`。推荐发行包布局：
+
+```text
+/usr/bin/oddward
+/usr/lib/oddward/cnhelper.exe
+/usr/share/licenses/oddward/
+```
+
+开发构建只需把 `cnhelper.exe` 与 `oddward-linux` 放在同一目录。游戏目录可位于 Prefix 外，使用的 Bridge 指针写成 Wine `Z:\...` 路径；不要手动把 `GameLauncher.config` 改回 Linux 绝对路径。
+
+Linux 默认目录：
+
+- 游戏：`~/Games/NevernessToEverness`
+- Prefix：`$XDG_DATA_HOME/oddward/prefix/nte`
+- 配置：`$XDG_CONFIG_HOME/oddward`
+- 数据：`$XDG_DATA_HOME/oddward`
+- 缓存：`$XDG_CACHE_HOME/oddward/cache`
+
+下载限速是全局预算（所有连接合计），0 表示不限；保存后当前任务会在约 1 秒内应用新限速。默认并行参数为 4 个文件 × 每文件 4 个连接。
+
 ## 统计与反馈
 
 发行脚本 `scripts/build-release.ps1` 默认将公开接收地址 `https://api.oddward.org` 写入版本化启动器。自建发行包可通过 `-TelemetryURL` 指定其他 HTTPS 接收地址，或传入空字符串关闭接入。独立运行 `scripts/build-launcher.ps1` 时默认关闭接入，验证带问候弹窗和问题上报的构建需同时传入版本和地址。

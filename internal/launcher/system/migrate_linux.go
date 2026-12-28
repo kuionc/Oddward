@@ -6,22 +6,31 @@ package system
 
 import (
 	"context"
-	"fmt"
+	"path/filepath"
+	"strings"
 
-	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/database"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
 )
 
+// validateMigrationTarget allows the game to live outside the Proton prefix;
+// MigrateGame separately validates both directories, local volume safety and
+// non-overlap before copying.
 func validateMigrationTarget(_ string, target string) error {
-	root, _, err := launch.ValidateNewInstallRoot(target)
-	if err != nil {
-		return fmt.Errorf("%w: %v", gameinstall.ErrUnsafeTarget, err)
-	}
-	if !downloadSamePath(root, target) {
+	if target == "" || strings.ContainsAny(target, "\x00\r\n") || !filepath.IsAbs(target) {
 		return gameinstall.ErrUnsafeTarget
 	}
 	return nil
 }
 
-func migrationVoicePending(context.Context, *database.DB, string) error { return nil }
+func migrationVoicePending(ctx context.Context, db *database.DB, key string) error {
+	voice := &VoicePackBackend{DB: db}
+	pending, err := voice.listUnfinishedVoiceTxns(ctx, key)
+	if err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		return errMigrationBusy
+	}
+	return nil
+}

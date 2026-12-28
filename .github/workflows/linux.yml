@@ -61,6 +61,7 @@ jobs:
             ./internal/desktopactivation \
             ./internal/voicepack \
             ./cmd/launcher \
+            ./internal/launcherfiles \
             ./internal/launcher/system \
             ./internal/netcfg \
             ./internal/selfupdate \
@@ -103,6 +104,7 @@ jobs:
             ./internal/cnlogin/weboverlay \
             ./internal/desktopactivation \
             ./internal/voicepack \
+            ./internal/launcherfiles \
             ./internal/launcher/system \
             ./cmd/launcher \
             ./internal/netcfg \

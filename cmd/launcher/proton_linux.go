@@ -420,7 +420,7 @@ func (r *linuxProtonRuntime) launchConfig(gameRoot string) (linuxProtonLaunch, e
 	helper := settings.HelperPath
 	if helper == "" {
 		if exe, err := os.Executable(); err == nil && exe != "" {
-			helper = filepath.Join(filepath.Dir(exe), "cnhelper.exe")
+			helper = resolveLinuxHelperPath(exe)
 		}
 	}
 	wrapper, err := buildLinuxProtonWrapper(settings, cliWrapper)
@@ -435,6 +435,31 @@ func (r *linuxProtonRuntime) launchConfig(gameRoot string) (linuxProtonLaunch, e
 		protonPath: protonPath, prefix: prefix, windowsRoot: settings.WindowsRoot,
 		helper: helper, env: env, wrapper: wrapper,
 	}, nil
+}
+
+// resolveLinuxHelperPath locates the Windows login helper bundled with a Linux
+// release. Developers can still override it in proton.json or with --helper;
+// the package layouts mirror common tar/AUR libexec locations.
+func resolveLinuxHelperPath(executable string) string {
+	dir := filepath.Dir(executable)
+	candidates := []string{
+		filepath.Join(dir, "cnhelper.exe"),
+		filepath.Join(dir, "..", "lib", "oddward", "cnhelper.exe"),
+		filepath.Join(dir, "..", "libexec", "oddward", "cnhelper.exe"),
+		filepath.Join(dir, "..", "share", "oddward", "cnhelper.exe"),
+	}
+	if dataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); filepath.IsAbs(dataHome) {
+		candidates = append(candidates, filepath.Join(dataHome, "oddward", "cnhelper.exe"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, filepath.Join(home, ".local", "share", "oddward", "cnhelper.exe"))
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			return filepath.Clean(candidate)
+		}
+	}
+	return filepath.Join(dir, "cnhelper.exe")
 }
 
 func buildLinuxProtonWrapper(s state.ProtonSettings, cliWrapper []string) ([]string, error) {

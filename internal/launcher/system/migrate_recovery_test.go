@@ -11,6 +11,7 @@ import (
 
 	"github.com/nerv-base/Oddward/internal/gamedl"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
+	"github.com/nerv-base/Oddward/internal/launcherfiles"
 	"github.com/nerv-base/Oddward/internal/launchsettings"
 )
 
@@ -129,11 +130,9 @@ func TestMigrateGameResume(t *testing.T) {
 			if err := b.MigrateGame(t.Context(), source, target, nil); err != nil {
 				t.Fatal(err)
 			}
-			for _, root := range []string{source, target} {
-				data, err := os.ReadFile(filepath.Join(root, pointer))
-				if err != nil || string(data) != filepath.ToSlash(filepath.Join(root, bridge)) {
-					t.Fatalf("指针 %q %v", data, err)
-				}
+			data, err := os.ReadFile(filepath.Join(target, pointer))
+			if err != nil || string(data) != launcherfiles.BridgePointer(target) {
+				t.Fatalf("目标指针 %q %v", data, err)
 			}
 		})
 	}

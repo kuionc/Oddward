@@ -60,6 +60,10 @@ func TestLinuxDownloadDiskSpaceAndLocalClassification(t *testing.T) {
 	if err := downloadValidatePath(filepath.Join(dir, "missing", "child")); err != nil {
 		t.Fatalf("missing path on local filesystem rejected: %v", err)
 	}
+	missingFree, err := downloadFree(filepath.Join(dir, "missing", "child"))
+	if err != nil || missingFree <= 0 {
+		t.Fatalf("downloadFree on missing leaf = %d, %v", missingFree, err)
+	}
 	if linuxNetworkFilesystem(0x6969) == false || linuxNetworkFilesystem(0x01021994) == true {
 		t.Fatal("network filesystem classifier mismatch")
 	}

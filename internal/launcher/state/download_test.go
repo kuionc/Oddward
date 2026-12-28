@@ -335,6 +335,20 @@ func downloadModel() Model {
 	m.Managed.Phase, m.Managed.Root, m.Managed.RiskAccepted = ManagedReady, `D:\SyntheticGame`, true
 	return m
 }
+
+func TestOpenInstallPathUsesSuggestedDefaultRoot(t *testing.T) {
+	m := InitialNormal()
+	m.Managed.Phase = ManagedUnlocated
+	m.Download.DefaultInstallRoot = "/home/test/Games/NevernessToEverness"
+	n, fx := Reduce(m, Event{Kind: OpenInstallPath})
+	if n.Overlay != OverlayInstallPath || len(fx) != 1 {
+		t.Fatalf("open install path = overlay %v effects %+v", n.Overlay, fx)
+	}
+	want := Effect{Kind: EffectInstallLocate, Path: m.Download.DefaultInstallRoot, Token: n.Download.Request, Enabled: true, Suggested: true}
+	if fx[0] != want {
+		t.Fatalf("default install effect = %+v, want %+v", fx[0], want)
+	}
+}
 func downloadEvent(m Model, k EventKind) Event { return Event{Kind: k, Token: m.Download.Request} }
 func requireDownloadEffect(t *testing.T, m Model, fx []Effect, k EffectKind) {
 	t.Helper()

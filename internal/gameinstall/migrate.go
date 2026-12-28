@@ -200,10 +200,6 @@ func migrationSize(name, target string, st txnStamp) int64 {
 	return st.Size
 }
 
-func migrationBridge(target string) string {
-	return filepath.ToSlash(filepath.Join(target, "NTELauncher", "WPGameClientSDK_64.dll"))
-}
-
 // CopyMigration 在两端工作锁下执行。发布中断时，已移动的顶层目录和暂存目录共同组成待复核副本。
 func (s *Store) CopyMigration(ctx context.Context, source, target string, space func(string) (int64, error), progress func(int64, int64), guard func() error) error {
 	j, err := s.migrationJournal(source, target)

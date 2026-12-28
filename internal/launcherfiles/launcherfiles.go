@@ -334,13 +334,27 @@ func downloadFile(ctx context.Context, client *http.Client, base string, f File,
 	return nil
 }
 
+func pointerPath(root string) string {
+	return filepath.Join(root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "GameLauncher.config")
+}
+
+// BridgePointer returns the platform-specific GameLauncher.config bridge
+// pointer for root.
+func BridgePointer(root string) string { return bridgePointer(root) }
+
+// WritePointer writes the GameLauncher.config bridge pointer for root. Linux
+// uses a Wine Z: path so the Windows helper and game can resolve it; Windows
+// keeps the native path.
+func WritePointer(root string) error {
+	return writePointer(root)
+}
+
 func writePointer(root string) error {
-	pointer := filepath.Join(root, `Client\WindowsNoEditor\HT\Binaries\Win64\GameLauncher.config`)
+	pointer := pointerPath(root)
 	if err := os.MkdirAll(filepath.Dir(pointer), 0700); err != nil {
 		return err
 	}
-	bridge := filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll")
-	text := filepath.ToSlash(bridge)
+	text := bridgePointer(root)
 	tmp, err := os.CreateTemp(filepath.Dir(pointer), ".oddward-pointer-*")
 	if err != nil {
 		return err
@@ -363,23 +377,14 @@ func writePointer(root string) error {
 }
 
 func pointerMatches(root string) bool {
-	pointer := filepath.Join(root, `Client\WindowsNoEditor\HT\Binaries\Win64\GameLauncher.config`)
-	data, err := os.ReadFile(pointer)
+	data, err := os.ReadFile(pointerPath(root))
 	if err != nil {
 		return false
 	}
-	bridge, err := filepath.Abs(filepath.FromSlash(strings.TrimSpace(string(data))))
-	if err != nil {
+	if !pointerRefersTo(root, string(data)) {
 		return false
 	}
-	want, err := filepath.Abs(filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll"))
-	if err != nil {
-		return false
-	}
-	if !strings.EqualFold(filepath.Clean(bridge), filepath.Clean(want)) {
-		return false
-	}
-	_, err = os.Stat(want)
+	_, err = os.Stat(filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll"))
 	return err == nil
 }
 

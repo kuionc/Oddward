@@ -55,8 +55,9 @@ func TestWindowsRootForLocal(t *testing.T) {
 	}{
 		{"/data/pfx/drive_c/Neverness To Everness", `C:\Neverness To Everness`, true},
 		{"/data/dosdevices/c/Neverness To Everness/", `C:\Neverness To Everness`, true},
-		{"/data/pfx/drive_c/", "", false},
-		{"/tmp/game", "", false},
+		{"/data/pfx/drive_c/", `Z:\data\pfx\drive_c`, true},
+		{"/tmp/game", `Z:\tmp\game`, true},
+		{"relative/game", "", false},
 	}
 	for _, tc := range cases {
 		got, err := windowsRootForLocal(tc.root)

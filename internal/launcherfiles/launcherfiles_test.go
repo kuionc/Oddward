@@ -164,7 +164,7 @@ func TestFetchInstallsAndReusesComponents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read pointer: %v", err)
 	}
-	want := filepath.ToSlash(filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll"))
+	want := bridgePointer(root)
 	if strings.TrimSpace(string(pointer)) != want {
 		t.Fatalf("pointer = %q, want %q", pointer, want)
 	}
