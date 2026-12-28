@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
@@ -247,6 +245,25 @@ func projectPlayTimeDays(in []playtime.DayBucket) []launcher.PlayTimeDay {
 type nativeSessionMetadata interface {
 	Identity() process.Identity
 	InstalledVersion() string
+}
+
+// PlayTimeTrackedSession is the tracked session surface returned to platform hosts.
+type PlayTimeTrackedSession interface {
+	Wait(context.Context) (uint32, error)
+	Close() error
+}
+
+// PlayTimeSession is a started game session that exposes identity metadata.
+type PlayTimeSession interface {
+	PlayTimeTrackedSession
+	Identity() process.Identity
+	InstalledVersion() string
+}
+
+// TrackSession wraps a started platform session so launch time, heartbeats and
+// confirmed exit state are persisted without elevated privileges.
+func (b *PlayTimeBackend) TrackSession(ctx context.Context, inner PlayTimeSession) PlayTimeTrackedSession {
+	return b.trackSession(ctx, inner)
 }
 
 // trackSession wraps a started native game session to persist start, periodic

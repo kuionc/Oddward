@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
 	"context"
 	"errors"
 	"runtime"
-	"strings"
 
 	"github.com/nerv-base/Oddward/internal/gamedl"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
@@ -31,6 +28,9 @@ func (b *GameDownloadBackend) MigrateGame(ctx context.Context, source, target st
 			return err
 		}
 	}
+	if err := validateMigrationTarget(source, target); err != nil {
+		return err
+	}
 	if err := gameinstall.CheckMigrationRoots(source, target, b.StateRoot); err != nil {
 		return err
 	}
@@ -41,7 +41,7 @@ func (b *GameDownloadBackend) MigrateGame(ctx context.Context, source, target st
 	if err != nil {
 		return err
 	}
-	if settings.GameRoot != "" && !strings.EqualFold(settings.GameRoot, source) {
+	if settings.GameRoot != "" && !downloadSamePath(settings.GameRoot, source) {
 		return gameinstall.ErrStaleState
 	}
 	if err := b.guard(ctx, true); err != nil {
@@ -104,7 +104,7 @@ func (b *GameDownloadBackend) MigrateGame(ctx context.Context, source, target st
 	defer cancel()
 	changed := false
 	err = b.Settings.Update(saveCtx, func(s *launchsettings.Settings) {
-		if !strings.EqualFold(s.GameRoot, settings.GameRoot) {
+		if !downloadSamePath(s.GameRoot, settings.GameRoot) {
 			changed = true
 			cancel()
 			return
@@ -167,13 +167,5 @@ func (b *GameDownloadBackend) migrationIdle(ctx context.Context, store *gameinst
 			return errMigrationBusy
 		}
 	}
-	voice := &VoicePackBackend{DB: b.DB}
-	pending, err := voice.listUnfinishedVoiceTxns(ctx, key)
-	if err != nil {
-		return err
-	}
-	if len(pending) > 0 {
-		return errMigrationBusy
-	}
-	return nil
+	return migrationVoicePending(ctx, b.DB, key)
 }

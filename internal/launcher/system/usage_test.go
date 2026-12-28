@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
@@ -13,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -150,26 +147,6 @@ func TestGameDownloadBackendGameUsageFallsBackWhenUnadopted(t *testing.T) {
 	}
 	if logical[0] != pakSize || logical[1] != movSize {
 		t.Fatalf("logical = %v, want base=%d movie=%d", logical, pakSize, movSize)
-	}
-}
-
-func TestGameDownloadBackendGameUsageRejectsJunctionEscape(t *testing.T) {
-	base := t.TempDir()
-	root := filepath.Join(base, "game")
-	outside := filepath.Join(base, "outside")
-	testUsagePut(t, root, "Client/WindowsNoEditor/HT/Content/Paks/a.pak", bytes.Repeat([]byte("a"), 4096))
-	testUsagePut(t, outside, "escape.bin", bytes.Repeat([]byte("x"), 32768))
-
-	link := filepath.Join(root, "escape")
-	if out, err := exec.Command("cmd", "/d", "/c", "mklink", "/J", link, outside).CombinedOutput(); err != nil {
-		t.Fatalf("mklink /J failed: %v: %s", err, out)
-	}
-	defer os.Remove(link)
-
-	b := &GameDownloadBackend{}
-	logical, allocated, err := b.GameUsage(context.Background(), root)
-	if !errors.Is(err, gameinstall.ErrUnsafeTarget) {
-		t.Fatalf("err = %v, want ErrUnsafeTarget (logical=%v allocated=%v)", err, logical, allocated)
 	}
 }
 

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
@@ -130,7 +128,7 @@ func (s *StorageSystem) scanLocked(ctx context.Context) (state.StorageUsage, err
 			return state.StorageUsage{}, err
 		}
 	}
-	if settingsDir != "" && !sameWindowsPath(dataRoot, settingsDir) {
+	if settingsDir != "" && !downloadSamePath(dataRoot, settingsDir) {
 		if err := walkSafeRegularFiles(ctx, settingsDir, func(rel string, size int64) {
 			classifySettingsDirFile(&usage, rel, size)
 		}); err != nil {
@@ -278,18 +276,11 @@ func classifySettingsDirFile(usage *state.StorageUsage, rel string, size int64) 
 	case strings.HasPrefix(lower, "cache/wish-thumbs/"):
 		usage.CacheBytes[state.StorageCacheIcons] += size
 		usage.CacheFiles[state.StorageCacheIcons]++
-	case lower == "launcher-v1.json":
+	case lower == "launcher-v1.json", lower == "radio.json", lower == "account-backend.json", lower == "telemetry.json":
 		usage.CoreBytes += size
 	default:
 		usage.OtherBytes += size
 	}
-}
-
-func sameWindowsPath(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
 
 func isSafeLocalDir(dir string) (bool, error) {

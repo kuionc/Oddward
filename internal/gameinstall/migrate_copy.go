@@ -1,5 +1,3 @@
-//go:build windows
-
 // SPDX-License-Identifier: GPL-3.0-or-later
 package gameinstall
 
@@ -11,39 +9,13 @@ import (
 	"io"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
-
-	"golang.org/x/sys/windows"
 )
 
 type migrationCopy struct {
 	source, destination, stage *os.Root
 	stageName, target          string
 	emit                       func(int64)
-}
-
-// 使用卷 GUID 路径，同卷改名时拒绝覆盖并发创建的同名项。
-func migrationMove(root *os.Root, from, to string) error {
-	if err := txnSafe(root, from, false); err != nil {
-		return err
-	}
-	if err := txnSafe(root, to, true); err != nil {
-		return err
-	}
-	dir, err := txnGUIDRootPath(root)
-	if err != nil {
-		return err
-	}
-	oldName, err := windows.UTF16PtrFromString(filepath.Join(dir, filepath.FromSlash(from)))
-	if err != nil {
-		return err
-	}
-	newName, err := windows.UTF16PtrFromString(filepath.Join(dir, filepath.FromSlash(to)))
-	if err != nil {
-		return err
-	}
-	return windows.MoveFileEx(oldName, newName, windows.MOVEFILE_WRITE_THROUGH)
 }
 
 // 已完成文件只读复核；新文件在独立临时文件中落盘，同卷改名后重新打开并全量校验。
@@ -64,7 +36,7 @@ func (job migrationCopy) file(ctx context.Context, out *os.Root, name string, st
 		return txnStamp{}, ErrStaleState
 	}
 	var reader io.Reader = f
-	if strings.EqualFold(name, migrationPointer) {
+	if migrationPathEqual(name, migrationPointer) {
 		if _, err := txnStatStamp(src, "NTELauncher/WPGameClientSDK_64.dll"); err != nil {
 			return txnStamp{}, err
 		}

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
@@ -48,6 +46,8 @@ func TestStorageSystemScanAndSelectiveClearProtectsCoreData(t *testing.T) {
 	// Protected core data files (must NEVER be deleted by any clear operation).
 	protected := map[string]int{
 		filepath.Join(settingsDir, "launcher-v1.json"):             200,
+		filepath.Join(settingsDir, "radio.json"):                   210,
+		filepath.Join(settingsDir, "account-backend.json"):         220,
 		filepath.Join(dataRoot, "accounts", "acct-1.json"):         300,
 		filepath.Join(dataRoot, "gacha", "10001.json"):             400,
 		filepath.Join(dataRoot, "checkin", "ledger.json"):          500,

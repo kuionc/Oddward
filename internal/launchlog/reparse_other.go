@@ -6,7 +6,11 @@ package launchlog
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
+
+	"golang.org/x/sys/unix"
 )
 
 func isReparse(fi os.FileInfo) bool {
@@ -14,15 +18,11 @@ func isReparse(fi os.FileInfo) bool {
 }
 
 func openAppendNoFollow(path string) (*os.File, int64, error) {
-	if fi, err := os.Lstat(path); err == nil {
-		if isReparse(fi) || !fi.Mode().IsRegular() {
-			return nil, 0, errors.New("launchlog: refusing symlink or non-regular log target")
-		}
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	fd, err := unix.Open(path, unix.O_CREAT|unix.O_WRONLY|unix.O_APPEND|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
 	if err != nil {
 		return nil, 0, err
 	}
+	f := os.NewFile(uintptr(fd), path)
 	fi, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
@@ -30,7 +30,7 @@ func openAppendNoFollow(path string) (*os.File, int64, error) {
 	}
 	if !fi.Mode().IsRegular() {
 		_ = f.Close()
-		return nil, 0, errors.New("launchlog: refusing non-regular log target")
+		return nil, 0, errors.New("launchlog: refusing symlink or non-regular log target")
 	}
 	return f, fi.Size(), nil
 }
@@ -42,6 +42,18 @@ func renameNoOverwrite(oldPath, newPath string) (exists bool, err error) {
 	return false, os.Rename(oldPath, newPath)
 }
 
-func lockDir(string) (func(), error) {
-	return func() {}, nil
+func lockDir(dir string) (func(), error) {
+	path := filepath.Join(dir, ".oddward-log.lock")
+	fd, err := unix.Open(path, unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(fd, unix.LOCK_EX); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("launchlog: lock directory: %w", err)
+	}
+	return func() {
+		_ = unix.Flock(fd, unix.LOCK_UN)
+		_ = unix.Close(fd)
+	}, nil
 }
