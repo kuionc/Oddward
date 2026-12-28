@@ -169,7 +169,11 @@ func (p *Plan) deps(host Host, game Game) deps {
 		game:     game,
 		accounts: p.cfg.Accounts,
 		ui: func(ctx context.Context, model loginui.Model) (UI, error) {
-			return loginui.Start(ctx, uiConfig, model)
+			cfg := uiConfig
+			if p.cfg.LoginUIEnv != nil {
+				cfg.Env = p.cfg.LoginUIEnv()
+			}
+			return loginui.Start(ctx, cfg, model)
 		},
 		welcome: func(ctx context.Context, model loginui.Model) (UI, error) {
 			return loginui.Start(ctx, uiConfig, model)

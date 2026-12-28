@@ -145,13 +145,18 @@ func runPrompt(prompt string) (string, bool) {
 }
 
 // Request spawns the helper executable, sends the prompt text and waits for
-// the password or cancellation. Cancelling or a helper failure returns an
-// error so the account backend can fall back to an in-memory session.
-func Request(ctx context.Context, executable, prompt string) (string, error) {
+// the password or cancellation. Env optionally replaces the helper process
+// environment; nil inherits the current environment. Cancelling or a helper
+// failure returns an error so the account backend can fall back to an
+// in-memory session.
+func Request(ctx context.Context, executable, prompt string, env []string) (string, error) {
 	if strings.TrimSpace(executable) == "" {
 		return "", errors.New("password prompt: missing executable")
 	}
 	cmd := exec.CommandContext(ctx, executable, Mode)
+	if env != nil {
+		cmd.Env = env
+	}
 	cmd.Stdin = strings.NewReader(prompt)
 	var out limitedBuffer
 	out.limit = maxResultBytes

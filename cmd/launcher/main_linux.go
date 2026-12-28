@@ -38,6 +38,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/runner"
 	"github.com/nerv-base/Oddward/internal/cnlogin/session"
 	"github.com/nerv-base/Oddward/internal/database"
+	"github.com/nerv-base/Oddward/internal/desktopactivation"
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 	"github.com/nerv-base/Oddward/internal/launcher/system"
@@ -191,10 +192,12 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	if client == nil {
 		client = &http.Client{}
 	}
+	loginActivation := desktopactivation.NewGrant()
 	plan, err := session.Prepare(ctx, session.Config{
 		Root:            root,
 		LoginUI:         login,
 		LoginUIArgs:     []string{loginui.Mode},
+		LoginUIEnv:      loginActivation.Env,
 		Accounts:        b.accounts,
 		HTTPClient:      client,
 		LauncherVersion: buildinfo.Version,
@@ -214,19 +217,26 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	if progress != nil {
 		progress(launcher.ManagedTransfer{Stage: "ready"})
 	}
-	return linuxGamePlan{plan: plan, downloads: b.downloads, playTime: b.playTime, root: root}, nil
+	return linuxGamePlan{plan: plan, downloads: b.downloads, playTime: b.playTime, root: root, loginActivation: loginActivation}, nil
 }
 
 type linuxGamePlan struct {
-	plan      *session.Plan
-	downloads *system.GameDownloadBackend
-	playTime  *system.PlayTimeBackend
-	root      string
+	plan            *session.Plan
+	downloads       *system.GameDownloadBackend
+	playTime        *system.PlayTimeBackend
+	root            string
+	loginActivation *desktopactivation.Grant
 }
 
 func (p linuxGamePlan) Summary() string { return p.plan.Summary() }
 func (p linuxGamePlan) Close() error    { return p.plan.Close() }
 func (p linuxGamePlan) Start(ctx context.Context) (launcher.GameSession, error) {
+	// Capture a compositor activation grant while the launcher still has focus;
+	// the first login window may be opened later while a fullscreen game holds
+	// focus and the launcher is hidden.
+	if p.loginActivation != nil {
+		p.loginActivation.Reserve()
+	}
 	if p.downloads != nil {
 		release, err := p.downloads.BeginLaunch(ctx, p.root)
 		if err != nil {
@@ -343,7 +353,7 @@ func passwordPromptFor(executable string) accounts.PasswordPrompt {
 		return nil
 	}
 	return func(ctx context.Context) (string, error) {
-		return passwordui.Request(ctx, executable, "请输入 Bitwarden 主密码以解锁 Oddward 账户密钥。\n密码只用于本机解锁，不会写入磁盘。")
+		return passwordui.Request(ctx, executable, "请输入 Bitwarden 主密码以解锁 Oddward 账户密钥。\n密码只用于本机解锁，不会写入磁盘。", desktopactivation.Env())
 	}
 }
 

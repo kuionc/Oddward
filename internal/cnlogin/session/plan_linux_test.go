@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/accounts"
+	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 	"github.com/nerv-base/Oddward/internal/cnlogin/runner"
 )
 
@@ -108,6 +109,72 @@ func TestPrepareLinuxValidationAndSummary(t *testing.T) {
 	}
 	if _, err := plan.Start(context.Background()); !errors.Is(err, ErrClosed) {
 		t.Fatalf("start after close = %v, want ErrClosed", err)
+	}
+}
+
+func TestLinuxLoginUIEnvIsUsedOnlyForInteractiveWindow(t *testing.T) {
+	prefix, root, helper := linuxSessionFixture(t)
+	dir := t.TempDir()
+	uiLog := filepath.Join(dir, "ui-token")
+	welcomeLog := filepath.Join(dir, "welcome-token")
+	script := filepath.Join(dir, "login-ui.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s' \"${XDG_ACTIVATION_TOKEN-}\" > \"$TOKEN_LOG\"\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TOKEN_LOG", welcomeLog)
+	t.Setenv("XDG_ACTIVATION_TOKEN", "")
+	calls := 0
+	plan, err := Prepare(context.Background(), Config{
+		Root:        root,
+		LoginUI:     script,
+		LoginUIArgs: []string{"--cnlogin-ui"},
+		Accounts:    accounts.NewMemoryStore(),
+		LoginUIEnv: func() []string {
+			calls++
+			return []string{
+				"PATH=" + os.Getenv("PATH"),
+				"TOKEN_LOG=" + uiLog,
+				"XDG_ACTIVATION_TOKEN=fresh-token",
+			}
+		},
+		Proton: &ProtonConfig{
+			Path:       "/tmp/proton",
+			CompatData: prefix,
+			HelperPath: helper,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.Close()
+	deps := plan.deps(nil, nil)
+	_, _ = deps.ui(context.Background(), loginui.Model{Screen: "notice"})
+	waitFile := func(path string) string {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			data, err := os.ReadFile(path)
+			if err == nil {
+				return string(data)
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("helper did not write %s: %v", path, err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if got := waitFile(uiLog); got != "fresh-token" {
+		t.Fatalf("interactive login token = %q, want fresh-token", got)
+	}
+	if calls != 1 {
+		t.Fatalf("login env provider calls after interactive window = %d, want 1", calls)
+	}
+	_, _ = deps.welcome(context.Background(), loginui.Model{Screen: "welcome", Banner: "hello"})
+	if got := waitFile(welcomeLog); got != "" {
+		t.Fatalf("welcome banner token = %q, want none", got)
+	}
+	if calls != 1 {
+		t.Fatalf("login env provider calls after welcome banner = %d, want 1", calls)
 	}
 }
 

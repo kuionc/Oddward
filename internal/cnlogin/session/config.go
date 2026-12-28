@@ -32,6 +32,10 @@ type Config struct {
 	// LoginUIArgs holds optional fixed internal role arguments (for example
 	// []string{loginui.Mode} for the built-in MyGo login helper).
 	LoginUIArgs []string
+	// LoginUIEnv supplies the complete environment for each interactive Linux
+	// login window helper. It is called immediately before the helper starts,
+	// never for the inactive welcome banner, and ignored on Windows.
+	LoginUIEnv func() []string
 	// WebUI is the optional path of the isolated in-game web activity WebView2
 	// overlay helper executable. When empty, web events open in OpenURL.
 	WebUI string

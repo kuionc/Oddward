@@ -58,6 +58,7 @@ jobs:
             ./internal/cnlogin/loginui/native \
             ./internal/cnlogin/loginui/state \
             ./internal/cnlogin/weboverlay \
+            ./internal/desktopactivation \
             ./cmd/launcher \
             ./internal/launcher/system \
             ./internal/netcfg \
@@ -99,6 +100,7 @@ jobs:
             ./internal/cnlogin/loginui \
             ./internal/cnlogin/loginui/state \
             ./internal/cnlogin/weboverlay \
+            ./internal/desktopactivation \
             ./internal/launcher/system \
             ./cmd/launcher \
             ./internal/netcfg \

@@ -24,6 +24,10 @@ type Config struct {
 	// invoking the launcher executable in its isolated login UI helper role).
 	// Callers must never pass user input, phone numbers, tokens or paths here.
 	Args []string
+	// Env optionally replaces the helper process environment. Nil inherits the
+	// current process environment. Linux uses it to deliver a one-shot Wayland
+	// activation token to the first login window without exposing it in argv.
+	Env []string
 	// BindWindow authenticates an owned helper's window before the elevated
 	// host associates it with the game. The helper never supplies its own PID.
 	BindWindow func(context.Context, process.Identity, uintptr, uintptr) error
@@ -77,6 +81,9 @@ func Start(ctx context.Context, c Config, initial Model) (*Session, error) {
 		return nil, ErrHelper
 	}
 	cmd := exec.Command(c.Executable, c.Args...)
+	if c.Env != nil {
+		cmd.Env = c.Env
+	}
 	cmd.Stdin = childInput
 	cmd.Stdout = childOutput
 	cmd.Stderr = null
