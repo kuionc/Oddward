@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -109,7 +110,18 @@ func Fetch(ctx context.Context, client *http.Client, versionURL string) (Manifes
 	if len(doc.Product) != 1 || len(doc.URL) != 1 || doc.URL[0].Base == "" || doc.Product[0].Version == "" {
 		return Manifest{}, errors.New("launcher components: manifest has no base URL or version")
 	}
-	m := Manifest{Version: doc.Product[0].Version, BaseURL: strings.TrimRight(doc.URL[0].Base, "/")}
+	// Official manifests declare the launcher root in BaseUrl while file
+	// archives live beside the versioned AllFiles.xml (for example
+	// .../launcher/1.0.7.1216_2/NTEGame.exe.zip). Resolve archives relative to
+	// the manifest URL, like the official launcher and launchmedia client do.
+	listURLParsed, err := url.Parse(listURL)
+	if err != nil || listURLParsed.Scheme == "" || listURLParsed.Host == "" {
+		return Manifest{}, errors.New("launcher components: invalid FileListURL")
+	}
+	listURLParsed.RawQuery, listURLParsed.Fragment = "", ""
+	listURLParsed.Path = strings.TrimSuffix(path.Dir(listURLParsed.Path), "/")
+	archiveBase := strings.TrimRight(listURLParsed.String(), "/")
+	m := Manifest{Version: doc.Product[0].Version, BaseURL: archiveBase}
 	for _, f := range doc.Files {
 		size, err := strconv.ParseInt(f.Size, 10, 64)
 		if err != nil || size < 0 {

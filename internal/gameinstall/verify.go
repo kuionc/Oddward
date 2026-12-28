@@ -235,7 +235,12 @@ func (s *Store) PlanTargets(ctx context.Context, root string) ([]InstallTarget, 
 		if err != nil || st.Size != t.Size {
 			return nil
 		}
-		if !exists {
+		// Only metadata-only adopted baselines may trust an unverified file by
+		// size. A verified or detected baseline with a missing fingerprint (for
+		// example after a failed VerifyInstallation removed a mismatched entry)
+		// must rehash so a corrupted file cannot be treated as reusable during
+		// repair planning.
+		if !exists && record.VerifyCoverage == "metadata" && record.State == Adopted {
 			usable[i] = true
 			return nil
 		}

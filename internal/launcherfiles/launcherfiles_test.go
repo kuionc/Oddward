@@ -178,6 +178,53 @@ func TestFetchInstallsAndReusesComponents(t *testing.T) {
 	}
 }
 
+func TestFetchResolvesVersionedManifestArchives(t *testing.T) {
+	entries := requiredEntries(t)
+	var base string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/launcher/Version.ini":
+			fmt.Fprintf(w, "[VERSION]\nVersion=1.0.7.1216\r\nFileListURL=%s/launcher/1.0.7.1216_2/AllFiles.xml\n", base)
+		case r.URL.Path == "/launcher/1.0.7.1216_2/AllFiles.xml":
+			fmt.Fprint(w, xmlManifest(base+"/launcher", entries))
+		case strings.HasPrefix(r.URL.Path, "/launcher/1.0.7.1216_2/") && strings.HasSuffix(r.URL.Path, ".zip"):
+			rel := strings.TrimPrefix(r.URL.Path, "/launcher/1.0.7.1216_2")
+			for _, e := range entries {
+				if e.path+".zip" == rel {
+					_, _ = w.Write(e.zip)
+					return
+				}
+			}
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	base = srv.URL
+	ctx := context.Background()
+	m, err := Fetch(ctx, srv.Client(), srv.URL+"/launcher/Version.ini")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := base + "/launcher/1.0.7.1216_2"; m.BaseURL != want {
+		t.Fatalf("archive base = %q, want %q", m.BaseURL, want)
+	}
+	files, err := m.Select()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := Install(ctx, srv.Client(), root, m, files, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !Present(root, files) {
+		t.Fatal("versioned component install not present")
+	}
+}
+
 func TestInstallRejectsBadChecksum(t *testing.T) {
 	entries := requiredEntries(t)
 	bad := entries[0]

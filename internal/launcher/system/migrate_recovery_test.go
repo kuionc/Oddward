@@ -89,6 +89,29 @@ func TestMigrateGameRejectsUnsafeOrBusy(t *testing.T) {
 	}
 }
 
+func TestMigrationIgnoresTasksForOlderInstalledVersions(t *testing.T) {
+	b, source, target := migrationFixture(t)
+	key, err := gameinstall.InstallKey(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := gamedl.NewStore(b.DB, b.taskRoot(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tasks.Close()
+	if err := tasks.Save(t.Context(), gamedl.Task{
+		ID: "superseded-old-download", InstallKey: key, Purpose: "game-resources",
+		Branch: "PC_150", TargetVersion: "0.9.0", ListHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Kind: gamedl.TaskUpdateFiles, State: gamedl.StatePaused,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.MigrateGame(t.Context(), source, target, nil); err != nil {
+		t.Fatalf("older-version historical task blocked migration: %v", err)
+	}
+}
+
 func TestMigrateGameResume(t *testing.T) {
 	for _, kind := range []string{"cancel", "process", "settings"} {
 		t.Run(kind, func(t *testing.T) {

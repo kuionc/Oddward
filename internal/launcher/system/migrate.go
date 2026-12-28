@@ -148,8 +148,19 @@ func (b *GameDownloadBackend) migrationIdle(ctx context.Context, store *gameinst
 	if err != nil {
 		return err
 	}
+	installedVersion := ""
+	if record, rerr := store.ReadInstall(root); rerr == nil {
+		installedVersion = record.Version
+	}
 	for _, task := range records {
 		if task.InstallKey != key || task.State == gamedl.StateDone || task.State == gamedl.StateStale {
+			continue
+		}
+		// Tasks targeting a version older than the published install are
+		// historical leftovers from superseded downloads (for example a task
+		// interrupted before a new game version was installed). They cannot be
+		// resumed and must not block migration.
+		if installedVersion != "" && downloadVersionNewer(installedVersion, task.TargetVersion) {
 			continue
 		}
 		// 已提交的资源和语音包也会留有历史暂存行，预下载以独立记录为准。
