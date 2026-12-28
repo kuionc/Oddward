@@ -527,6 +527,7 @@ func main() {
 		log.Printf("Proton detection failed: %v", protonDetectErr)
 	}
 	var downloads *system.GameDownloadBackend
+	var voicePacks *system.VoicePackBackend
 	if db != nil {
 		candidate := system.NewGameDownloadBackend(db, dataDir, settingsStore, &http.Client{Transport: network}, buildinfo.Version)
 		if importErr := candidate.ImportLegacy(ctx); importErr != nil {
@@ -534,6 +535,8 @@ func main() {
 		} else {
 			downloads = candidate
 		}
+		voicePacks = system.NewVoicePackBackend(db, dataDir, settingsStore, &http.Client{Transport: network}, buildinfo.Version)
+		voicePacks.SetGamePrefixResolver(protonRuntime.currentPrefix)
 	}
 
 	// Accounts: the key backend only decides whether persistence is available;
@@ -697,6 +700,9 @@ func main() {
 		mainShell.GameDownloads = downloads
 		mainShell.MigrateGame = downloads.MigrateGame
 		mainShell.GameUsage = downloads.GameUsage
+	}
+	if voicePacks != nil {
+		mainShell.VoicePackBackend = voicePacks
 	}
 	if playTimeBackend != nil {
 		mainShell.PlayTimeBackend = playTimeBackend

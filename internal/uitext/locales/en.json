@@ -850,6 +850,7 @@
   "找不到安装目录或所需文件": "Install folder or required files not found",
   "找不到游戏语音设置文件 GameUserSettings.ini": "Voice settings file GameUserSettings.ini not found",
   "找不到语音资源目录 resconfig.data": "Voice catalog resconfig.data not found",
+  "找到多个游戏语音设置文件，无法确定要修改哪一个": "Multiple voice settings files found; cannot determine which one to update",
   "技能伤害加成": "Skill DMG",
   "抽": "Draws",
   "抽卡": "Draws",

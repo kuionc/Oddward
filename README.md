@@ -27,10 +27,11 @@ Oddward 支持 **Windows 10 / 11 x64**。在[最新发行页](https://github.com
 
 ## Linux 原生支持
 
-Linux 版本提供启动器主界面、Proton 启动与原生登录窗口、本地离线可用的账号、抽卡分析和海特洛相册能力，以及游戏资源下载、安装、更新、校验与事务恢复、游戏迁移/占用/存储清理、游戏时长、塔吉多关联与抽卡云同步、每日签到、匿名统计和诊断日志；语音包暂未接入。
+Linux 版本提供启动器主界面、Proton 启动与原生登录窗口、本地离线可用的账号、抽卡分析和海特洛相册能力，以及游戏资源下载、安装、更新、校验与事务恢复、游戏迁移/占用/存储清理、游戏时长、塔吉多关联与抽卡云同步、每日签到、匿名统计和诊断日志，并支持中文、日语、英语、韩语四套语音包的下载与切换。
 
 - **游戏资源与启动**：Linux 下载后端复用共享的校验缓存与安装事务，使用 `/proc` 检查游戏/官方启动器进程、`flock` 串行化提交与启动、`statfs` 检查本地卷和剩余空间，并通过符号链接检查、同卷原子替换与目录 `fsync` 保护安装目录；系统代理读取 `http_proxy`、`https_proxy`、`all_proxy` 与 `no_proxy` 环境变量。通过 Proton 启动 `cmd/cnhelper` 与游戏，启动前会暂停预下载并检查恢复状态；登录窗口可重命名或删除已保存账号，主页账号行可切换下次登录账号。账号主密钥默认优先使用 Secret Service，其次本机 `bw` CLI 的 Bitwarden；不可用或取消解锁时回退内存模式，不把账号写入磁盘。支持 `--account-backend auto|secret-service|bitwarden|memory`，也支持偏好文件 `$XDG_CONFIG_HOME/oddward/account-backend.json`；GUI 选择界面暂未实现，功能设计见 [docs/linux-account-backend.md](docs/linux-account-backend.md)。
 - **窗口激活**：Linux Wayland 下，登录窗口和 Bitwarden 密码窗口会携带一次性 `XDG_ACTIVATION_TOKEN`，请求合成器聚焦并带到前面（是否接受由 niri 等合成器决定）。启动游戏时若启动器仍聚焦，会预先为首次登录窗口保留授权，以覆盖游戏已全屏后才弹出窗口的情况；没有有效授权时不抢占其他应用的焦点，欢迎横幅保持不激活。
+- **语音包管理**：在「游戏设置 → 语音包」中管理中文、日语、英语、韩语四套语音包，按需下载、校验并安全切换 `AudioCulture`。Linux 从当前 Proton 前缀的 `drive_c/users/<user>/AppData/Local/HT/Saved/Config/Windows/GameUserSettings.ini` 定位设置文件；找不到或存在多个用户设置时仍可下载语音文件，但禁用切换。修改仅涉及 `AudioCulture` 并保留备份，不提供删除语音包功能。
 - **主题资源与外观**：读取国服官方背景视频 `bg.mp4`、静态海报 `bg_0`、Logo、标语、版本名、公告与轮播并缓存到本地，离线时回退缓存。可用 `--background`、`--background-still`、`--logo`、`--slogan`、`--news-art` 或对应的 `ODDWARD_BACKGROUND`、`ODDWARD_BACKGROUND_STILL`、`ODDWARD_LOGO`、`ODDWARD_SLOGAN`、`ODDWARD_NEWS_ART` 指定本地素材。电台/经典主题、强调色跟随、亮度、隐藏公告、收藏轮换等外观偏好写入 `$XDG_CONFIG_HOME/oddward/radio.json`。视频播放依赖 MyGo `ui/video` 的 GStreamer 运行库；缺少运行库或播放失败时保留静态海报并记录日志。
 - **本地抽卡分析与塔吉多**：读取、导入、导出与合并本地抽卡档案，展示卡池分析、保底与物品图标；图标与 BWIKI 补充缓存位于 XDG 缓存目录。账号持久化可用时可关联塔吉多，拉取抽卡记录并执行每日签到；账号回退内存模式时保持未关联状态，不持久化授权。
 - **游戏管理、时长与诊断**：支持游戏目录迁移（Linux 要求目标位于可用 Proton/Wine 前缀内）、磁盘占用统计、缓存/日志清理、游戏时长记录与导出、首次打开记录，以及匿名统计（默认关闭，显式确认后启用）和本地诊断日志。

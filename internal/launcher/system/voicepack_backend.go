@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
@@ -47,6 +45,7 @@ type VoicePackBackend struct {
 	// 以下为包内合成测试钩子；生产环境均保持零值。
 	roots             []string
 	settingsPath      string
+	prefixResolver    func(root string) string
 	processes         func(context.Context) (downloadProcesses, error)
 	free              func(string) (int64, error)
 	beforeReplace     func(index int) error // 在 Applied=true 落盘后、替换目标文件前触发（不调用回滚，用于模拟硬崩溃）
@@ -74,6 +73,21 @@ func NewVoicePackBackend(db *database.DB, stateRoot string, settings *launchsett
 		Client:    client,
 		Version:   version,
 	}
+}
+
+// SetGamePrefixResolver configures how Linux resolves the Proton prefix used
+// for a game root. The resolver is ignored on Windows, which reads
+// GameUserSettings.ini from the current user's LOCALAPPDATA.
+func (b *VoicePackBackend) SetGamePrefixResolver(resolve func(root string) string) {
+	b.prefixResolver = resolve
+}
+
+func (b *VoicePackBackend) settingsPathFor(root string) (string, error) {
+	prefix := ""
+	if b.prefixResolver != nil {
+		prefix = b.prefixResolver(root)
+	}
+	return resolveVoiceSettingsPath(b.settingsPath, root, prefix)
 }
 
 func (b *VoicePackBackend) metadata() remoteDownloads {
@@ -193,7 +207,7 @@ func (b *VoicePackBackend) inspectLocalInputs(ctx context.Context, root string, 
 	}
 
 	// 读取 GameUserSettings.ini（只读；缺失或解密失败不影响查看文件状态，但禁止切换）。
-	sp, serr := resolveVoiceSettingsPath(b.settingsPath)
+	sp, serr := b.settingsPathFor(cleanRoot)
 	if serr != nil {
 		vc.settingsErr = serr
 	} else {
