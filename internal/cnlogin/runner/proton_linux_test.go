@@ -206,7 +206,13 @@ exit 0
 	wrapper := filepath.Join(dir, "gamescope wrapper")
 	writeExecutable(t, wrapper, `#!/bin/sh
 printf '%s\n' "$@" > "$WRAPPER_ARGS"
-shift
+while [ "$#" -gt 0 ]; do
+	arg=$1
+	shift
+	if [ "$arg" = "--" ]; then
+		break
+	fi
+done
 exec "$@"
 `)
 	argsPath := filepath.Join(filepath.Dir(cfg.Path), "args")
