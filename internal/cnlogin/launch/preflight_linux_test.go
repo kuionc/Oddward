@@ -158,6 +158,7 @@ func TestBuildPlanLinuxLegacyLayoutHasNoSavedDirSuffix(t *testing.T) {
 	f := newLinuxInstall(t)
 	legacyBin := filepath.Join(f.root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64")
 	writeLinuxTestFile(t, filepath.Join(legacyBin, "HTGame.exe"), "legacy-game-placeholder")
+	writeLinuxTestFile(t, filepath.Join(legacyBin, "GameLauncher.config"), "C:/Neverness To Everness/NTELauncher/WPGameClientSDK_64.dll\r\n")
 	if err := os.Remove(f.game); err != nil {
 		t.Fatal(err)
 	}
@@ -217,5 +218,65 @@ func TestResolveBridgePathRequiresDriveCUnderRoot(t *testing.T) {
 	// root is no longer below a drive_c component, so C: cannot be mapped safely.
 	if _, err := InspectLocal(context.Background(), outsideRoot); !errors.Is(err, ErrFilesMissing) {
 		t.Fatalf("missing drive_c error = %v, want ErrFilesMissing", err)
+	}
+}
+
+func TestResolveInstallRootAcceptsSupportedFHDSelections(t *testing.T) {
+	f := newLinuxInstall(t)
+	selections := []string{
+		f.root,
+		filepath.Join(f.root, "fhd"),
+		filepath.Join(f.root, "fhd", "Client"),
+		filepath.Join(f.root, "fhd", "Client", "WindowsNoEditor"),
+		f.game,
+		filepath.Join(f.root, "NTELauncher"),
+		filepath.Join(f.root, "NTELauncher", "NTEGame.exe"),
+	}
+	for _, selected := range selections {
+		root, err := ResolveInstallRoot(selected)
+		if err != nil {
+			t.Fatalf("ResolveInstallRoot(%q) error: %v", selected, err)
+		}
+		if root != f.root {
+			t.Fatalf("ResolveInstallRoot(%q) = %q, want %q", selected, root, f.root)
+		}
+		info, err := InspectLocal(context.Background(), root)
+		if err != nil || info.Root != f.root {
+			t.Fatalf("InspectLocal(%q) = %+v, %v", root, info, err)
+		}
+	}
+}
+
+func TestResolveInstallRootAcceptsLegacyClientSelections(t *testing.T) {
+	f := newLinuxInstall(t)
+	legacyBin := filepath.Join(f.root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64")
+	writeLinuxTestFile(t, filepath.Join(legacyBin, "HTGame.exe"), "legacy-game-placeholder")
+	writeLinuxTestFile(t, filepath.Join(legacyBin, "GameLauncher.config"), "C:/Neverness To Everness/NTELauncher/WPGameClientSDK_64.dll\r\n")
+	if err := os.Remove(f.game); err != nil {
+		t.Fatal(err)
+	}
+	selections := []string{
+		f.root,
+		filepath.Join(f.root, "Client"),
+		filepath.Join(f.root, "Client", "WindowsNoEditor"),
+		filepath.Join(legacyBin, "HTGame.exe"),
+	}
+	for _, selected := range selections {
+		root, err := ResolveInstallRoot(selected)
+		if err != nil || root != f.root {
+			t.Fatalf("ResolveInstallRoot(%q) = %q, %v; want %q", selected, root, err, f.root)
+		}
+		if _, err := InspectLocal(context.Background(), root); err != nil {
+			t.Fatalf("InspectLocal(%q) error: %v", root, err)
+		}
+	}
+}
+
+func TestResolveInstallRootRejectsUnsupportedSelections(t *testing.T) {
+	if _, err := ResolveInstallRoot("relative/game"); !errors.Is(err, ErrFilesMissing) {
+		t.Fatalf("relative path error = %v, want ErrFilesMissing", err)
+	}
+	if _, err := ResolveInstallRoot(filepath.Join(t.TempDir(), "HTGame.exe")); !errors.Is(err, ErrFilesMissing) {
+		t.Fatalf("stray executable error = %v, want ErrFilesMissing", err)
 	}
 }

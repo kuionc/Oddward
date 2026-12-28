@@ -119,10 +119,15 @@ func (b *linuxManagedBackend) Locate(ctx context.Context, path string) (string, 
 	if err != nil {
 		return "", errors.New("游戏目录无效")
 	}
-	if _, err := launch.InspectLocal(ctx, abs); err != nil {
+	root, err := launch.ResolveInstallRoot(abs)
+	if err != nil {
 		return "", linuxPrepareError(err)
 	}
-	return abs, nil
+	info, err := launch.InspectLocal(ctx, root)
+	if err != nil {
+		return "", linuxPrepareError(err)
+	}
+	return info.Root, nil
 }
 
 func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress func(launcher.ManagedTransfer)) (launcher.GamePlan, error) {

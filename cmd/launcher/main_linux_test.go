@@ -131,3 +131,40 @@ func TestPasswordPromptForMissingExecutable(t *testing.T) {
 		t.Fatal("blank executable returned a prompt")
 	}
 }
+
+func TestLinuxManagedBackendLocateNormalizesSelections(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "prefix", "drive_c", "Neverness To Everness")
+	bin := filepath.Join(root, "fhd", "Client", "WindowsNoEditor", "HT", "Binaries", "Win64")
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(bin, "HTGame.exe"), "game")
+	write(filepath.Join(bin, "GameLauncher.config"), "C:/Neverness To Everness/NTELauncher/WPGameClientSDK_64.dll\n")
+	write(filepath.Join(root, "NTELauncher", "NTEGame.exe"), "launcher")
+	write(filepath.Join(root, "NTELauncher", "Config", "Config.ini"), "[General]\nOneAppId=1289\n")
+	write(filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll"), "bridge")
+
+	backend := &linuxManagedBackend{}
+	selections := []string{
+		root,
+		filepath.Join(root, "fhd"),
+		filepath.Join(root, "fhd", "Client"),
+		filepath.Join(root, "fhd", "Client", "WindowsNoEditor"),
+		filepath.Join(bin, "HTGame.exe"),
+	}
+	for _, selected := range selections {
+		got, err := backend.Locate(context.Background(), selected)
+		if err != nil {
+			t.Fatalf("Locate(%q) error: %v", selected, err)
+		}
+		if got != root {
+			t.Fatalf("Locate(%q) = %q, want %q", selected, got, root)
+		}
+	}
+}
