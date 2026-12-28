@@ -11,6 +11,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -27,6 +28,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/brandingcache"
 	"github.com/nerv-base/Oddward/internal/buildinfo"
 	"github.com/nerv-base/Oddward/internal/bwiki"
+	"github.com/nerv-base/Oddward/internal/checkin"
 	"github.com/nerv-base/Oddward/internal/cnlogin/accounts"
 	"github.com/nerv-base/Oddward/internal/cnlogin/broker"
 	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
@@ -39,9 +41,11 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 	"github.com/nerv-base/Oddward/internal/launcher/system"
+	"github.com/nerv-base/Oddward/internal/launchlog"
 	"github.com/nerv-base/Oddward/internal/launchsettings"
 	"github.com/nerv-base/Oddward/internal/netcfg"
 	"github.com/nerv-base/Oddward/internal/news"
+	"github.com/nerv-base/Oddward/internal/tajiduo"
 	"github.com/nerv-base/Oddward/internal/uitext"
 )
 
@@ -123,6 +127,7 @@ type linuxManagedBackend struct {
 	opener    string
 	client    *http.Client
 	downloads *system.GameDownloadBackend
+	playTime  *system.PlayTimeBackend
 }
 
 func (b *linuxManagedBackend) Locate(ctx context.Context, path string) (string, error) {
@@ -209,12 +214,13 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	if progress != nil {
 		progress(launcher.ManagedTransfer{Stage: "ready"})
 	}
-	return linuxGamePlan{plan: plan, downloads: b.downloads, root: root}, nil
+	return linuxGamePlan{plan: plan, downloads: b.downloads, playTime: b.playTime, root: root}, nil
 }
 
 type linuxGamePlan struct {
 	plan      *session.Plan
 	downloads *system.GameDownloadBackend
+	playTime  *system.PlayTimeBackend
 	root      string
 }
 
@@ -238,10 +244,14 @@ func (p linuxGamePlan) Start(ctx context.Context) (launcher.GameSession, error) 
 	if started == nil {
 		return nil, launcher.ErrGameUnobserved
 	}
-	return linuxGameSession{session: started}, nil
+	var tracked system.PlayTimeTrackedSession = started
+	if p.playTime != nil {
+		tracked = p.playTime.TrackSession(ctx, started)
+	}
+	return linuxGameSession{session: tracked}, nil
 }
 
-type linuxGameSession struct{ session *session.Session }
+type linuxGameSession struct{ session system.PlayTimeTrackedSession }
 
 func (s linuxGameSession) SendCode(context.Context, string) error { return errLinuxNativeLogin }
 func (s linuxGameSession) LoginPhone(context.Context, string, string, bool) error {
@@ -462,6 +472,20 @@ func main() {
 		}
 	}
 	logsDir := filepath.Join(dataDir, "logs")
+	cloudSystem, cloudStack := system.CloudDiagnostics(dataDir)
+	defer system.CloudPanic(dataDir)
+	journal := system.NewReportJournal()
+	logWriter, logErr := launchlog.Open(launchlog.Options{Dir: logsDir, Mirror: os.Stderr})
+	if logErr != nil {
+		log.Printf("launcher file log unavailable: %v", logErr)
+	} else {
+		log.SetOutput(io.MultiWriter(journal, logWriter))
+		defer func() {
+			log.Print("oddward exited")
+			_ = logWriter.Close()
+		}()
+		log.Printf("oddward started version=%s", buildinfo.Version)
+	}
 
 	ctx := context.Background()
 	var db *database.DB
@@ -533,6 +557,7 @@ func main() {
 		log.Fatalf("invalid account backend: %v", backendErr)
 	}
 	accountStore := linuxAccountStore(accounts.NewMemoryStore())
+	var persistentAccounts *accounts.Store
 	selfExe, _ := os.Executable()
 	if persist && db != nil {
 		protector, keyErr := accounts.OpenLinuxKeyProtector(ctx, accounts.LinuxOptions{
@@ -550,6 +575,7 @@ func main() {
 				log.Printf("persistent account records not adopted, using memory session: %v", importErr)
 			} else {
 				accountStore = candidate
+				persistentAccounts = candidate
 			}
 		}
 	}
@@ -628,6 +654,29 @@ func main() {
 		}
 	}
 
+	var playTimeBackend *system.PlayTimeBackend
+	if db != nil {
+		candidate, playErr := system.NewPlayTimeBackend(ctx, db)
+		if playErr != nil {
+			log.Printf("playtime backend unavailable: %v", playErr)
+		} else {
+			playTimeBackend = candidate
+			defer playTimeBackend.Close()
+		}
+	}
+
+	var tajiduoBackend *system.TajiduoBackend
+	if db != nil && persistentAccounts != nil && wishArchives != nil {
+		if checkInRecords, checkErr := checkin.Open(db, filepath.Join(dataDir, "checkin")); checkErr != nil {
+			log.Printf("check-in ledger unavailable: %v", checkErr)
+		} else if client, clientErr := tajiduo.NewClient(tajiduo.Config{HTTPClient: &http.Client{Transport: network}}); clientErr != nil {
+			log.Printf("Tajiduo client unavailable: %v", clientErr)
+		} else {
+			tajiduoBackend = system.NewTajiduoBackend(db, persistentAccounts, client, wishArchives, checkInRecords)
+			tajiduoBackend.SetCurtainWeights(&http.Client{Transport: network}, "")
+		}
+	}
+
 	uitext.Register()
 	model := state.InitialNormal()
 	mainShell := launcher.NewShell(model)
@@ -643,10 +692,19 @@ func main() {
 	if cfg.gameRoot != "" {
 		mainShell.InitialManagedRoot = cfg.gameRoot
 	}
-	backend := &linuxManagedBackend{cfg: cfg, accounts: accountStore, opener: loginUIExe, client: &http.Client{Transport: network}, downloads: downloads}
+	backend := &linuxManagedBackend{cfg: cfg, accounts: accountStore, opener: loginUIExe, client: &http.Client{Transport: network}, downloads: downloads, playTime: playTimeBackend}
 	mainShell.ManagedBackend = backend
 	if downloads != nil {
 		mainShell.GameDownloads = downloads
+		mainShell.MigrateGame = downloads.MigrateGame
+		mainShell.GameUsage = downloads.GameUsage
+	}
+	if playTimeBackend != nil {
+		mainShell.PlayTimeBackend = playTimeBackend
+	}
+	mainShell.ScreenshotFolder = system.ScreenshotFolder
+	mainShell.CheckConnectivity = func(ctx context.Context) [4]bool {
+		return system.CheckConnectivity(ctx, &http.Client{Transport: network})
 	}
 	mainShell.OpenURL = openExternal
 	mainShell.HomeAccounts = func(ctx context.Context, _ uint64) ([]state.SavedAccount, string, error) {
@@ -662,6 +720,16 @@ func main() {
 	}
 	mainShell.HomeAccountUse = func(_ context.Context, id string) error {
 		return accountStore.SetLast(id)
+	}
+	if db != nil {
+		openCtx, openCancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		play, openErr := system.ClaimOpening(openCtx, db, buildinfo.Version)
+		openCancel()
+		if openErr != nil {
+			log.Printf("open animation claim failed: %v", openErr)
+		} else {
+			mainShell.PlayOpening = play
+		}
 	}
 
 	mainShell.Model, _ = state.Reduce(mainShell.Model, state.Event{
@@ -794,6 +862,17 @@ func main() {
 	mainShell.Notify = func(ctx context.Context, body string) error {
 		return mygo.NewNotification(mygo.NotificationOptions{Title: "Oddward", Body: launcher.Localize(body)}).ShowContext(ctx)
 	}
+	mainShell.CloudLog = journal
+	mainShell.CloudSystem, mainShell.CloudStack = cloudSystem, cloudStack
+	mainShell.TelemetryURL = buildinfo.TelemetryURL
+	mainShell.TelemetryVersion = buildinfo.Version
+	mainShell.Telemetry = system.NewTelemetry(mainShell.TelemetryURL, mainShell.TelemetryVersion, mainShell.DataDir, network)
+	if tajiduoBackend != nil {
+		mainShell.CloseTajiduo = tajiduoBackend.Close
+		mainShell.WishLinkBackend = tajiduoBackend
+		mainShell.TajiduoSessionBackend = tajiduoBackend
+		mainShell.CheckInBackend = tajiduoBackend
+	}
 	mainShell.PrepareWelcome(priorSettingsErr == nil || hadRadio)
 
 	if wishArchives != nil {
@@ -806,6 +885,21 @@ func main() {
 	if galleryBackend != nil {
 		mainShell.GalleryBackend = galleryBackend
 		mainShell.OpenGalleryVideo = video.Open
+	}
+	var clearGalleryThumbs func(context.Context) error
+	if galleryBackend != nil {
+		clearGalleryThumbs = galleryBackend.ClearThumbCache
+	}
+	var clearLogs func(context.Context) error
+	if logWriter != nil {
+		clearLogs = logWriter.Clear
+	}
+	mainShell.StorageBackend = &system.StorageSystem{
+		DataRoot:           dataDir,
+		SettingsDir:        configRoot,
+		DB:                 db,
+		ClearGalleryThumbs: clearGalleryThumbs,
+		ClearLogs:          clearLogs,
 	}
 
 	// Official branding cache paints the cached logo/slogan immediately; the
@@ -901,6 +995,8 @@ func main() {
 	}
 
 	mygo.App.WhenReady(func() {
+		mainShell.SetLanguage = mygo.App.SetLocale
+		mainShell.Model.Station.Language = mygo.App.ChosenLocale()
 		winOpts := mygo.WindowOptions{
 			Title:             "Oddward",
 			Width:             1280,
