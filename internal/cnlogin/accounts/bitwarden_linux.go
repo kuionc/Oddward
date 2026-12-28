@@ -72,6 +72,12 @@ func (b *bitwardenBackend) run(ctx context.Context, stdin []byte, withSession bo
 	return out.Bytes(), nil
 }
 
+func (b *bitwardenBackend) runDiscard(ctx context.Context, stdin []byte, withSession bool, args ...string) error {
+	out, err := b.run(ctx, stdin, withSession, args...)
+	clear(out)
+	return err
+}
+
 func (b *bitwardenBackend) status(ctx context.Context) (string, error) {
 	out, err := b.run(ctx, nil, true, "status")
 	if err != nil {
@@ -199,6 +205,14 @@ func encodeBitwardenKey(key []byte) string {
 	return bitwardenNoteHeader + "\n" + base64.StdEncoding.EncodeToString(key)
 }
 
+// encodeBitwardenRequest encodes a JSON create/edit request the way the
+// Bitwarden CLI expects it on standard input: base64 of the JSON document.
+func encodeBitwardenRequest(payload []byte) []byte {
+	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(payload)))
+	base64.StdEncoding.Encode(encoded, payload)
+	return encoded
+}
+
 func decodeBitwardenKey(notes string) ([]byte, bool) {
 	lines := strings.Split(strings.ReplaceAll(notes, "\r\n", "\n"), "\n")
 	if len(lines) >= 2 && strings.TrimSpace(lines[0]) == bitwardenNoteHeader {
@@ -306,9 +320,9 @@ func (b *bitwardenBackend) Store(ctx context.Context, key []byte) error {
 			return err
 		}
 		defer clear(payload)
-		_, err = b.run(ctx, payload, true, "edit", "item", id)
-		clear(payload)
-		return err
+		request := encodeBitwardenRequest(payload)
+		defer clear(request)
+		return b.runDiscard(ctx, request, true, "edit", "item", id)
 	}
 	item := map[string]any{
 		"organizationId": nil,
@@ -326,9 +340,9 @@ func (b *bitwardenBackend) Store(ctx context.Context, key []byte) error {
 		return err
 	}
 	defer clear(payload)
-	_, err = b.run(ctx, payload, true, "create", "item")
-	clear(payload)
-	return err
+	request := encodeBitwardenRequest(payload)
+	defer clear(request)
+	return b.runDiscard(ctx, request, true, "create", "item")
 }
 
 func newBitwardenProtector(ctx context.Context, path string, prompt PasswordPrompt) (KeyProtector, error) {

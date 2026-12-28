@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -59,10 +60,12 @@ list)
 get)
   cat "$st/item.json" ;;
 create)
-  cat > "$st/item.json"
+  raw=$(cat)
+  printf '%s' "$raw" | base64 -d > "$st/item.json"
   printf 'created\n' ;;
 edit)
-  cat > "$st/item.json"
+  raw=$(cat)
+  printf '%s' "$raw" | base64 -d > "$st/item.json"
   printf 'edited\n' ;;
 *) exit 2 ;;
 esac
@@ -201,5 +204,46 @@ func TestBitwardenKeyEncodingRejectsTampering(t *testing.T) {
 	fieldsItem := map[string]any{"fields": []any{map[string]any{"name": bitwardenFieldName, "value": base64.StdEncoding.EncodeToString(key)}}}
 	if got, ok := extractBitwardenKey(fieldsItem); !ok || !bytes.Equal(got, key) {
 		t.Fatalf("field key = %x, %v", got, ok)
+	}
+}
+
+func TestBitwardenEditsExistingDamagedItem(t *testing.T) {
+	ctx := context.Background()
+	script, state := writeFakeBw(t)
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "session"), []byte("existing-session\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	damaged := `{"id":"item-1","name":"Oddward Accounts Master Key","type":2,"notes":"damaged","favorite":true,"fields":[{"name":"keep","value":"x"}]}`
+	if err := os.WriteFile(filepath.Join(state, "item.json"), []byte(damaged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BW_SESSION", "existing-session")
+	backend := newBitwardenBackend(script, nil)
+	want := bytes.Repeat([]byte{0x42}, masterKeySize)
+	if err := backend.Store(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	rawItem, err := os.ReadFile(filepath.Join(state, "item.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item map[string]any
+	if err := json.Unmarshal(rawItem, &item); err != nil {
+		t.Fatal(err)
+	}
+	notes, _ := item["notes"].(string)
+	got, ok := decodeBitwardenKey(notes)
+	if !ok || !bytes.Equal(got, want) {
+		t.Fatalf("edited notes did not contain the key: %s", notes)
+	}
+	if item["favorite"] != true {
+		t.Fatalf("edit did not preserve unrelated item data: %s", rawItem)
+	}
+	calls, _ := os.ReadFile(filepath.Join(state, "calls.log"))
+	if !strings.Contains(string(calls), "edit item item-1") {
+		t.Fatalf("edit item was not called: %s", calls)
 	}
 }
