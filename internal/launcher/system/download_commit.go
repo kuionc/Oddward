@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
@@ -154,6 +152,8 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 					IndexLow:     st.IndexLow,
 					MtimeUnix:    st.MtimeUnix,
 					ChangeTime:   st.ChangeTime,
+					Dev:          st.Dev,
+					Ino:          st.Ino,
 				})
 			}
 			remaining[object]--

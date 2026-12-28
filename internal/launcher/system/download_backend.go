@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
@@ -10,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -101,7 +98,7 @@ func (b *GameDownloadBackend) metadata() remoteDownloads {
 func (b *GameDownloadBackend) getPlan(root string) *downloadPlan {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.plans[strings.ToUpper(root)]
+	return b.plans[downloadPathKey(root)]
 }
 func (b *GameDownloadBackend) putPlan(root string, plan *downloadPlan) {
 	b.mu.Lock()
@@ -110,10 +107,10 @@ func (b *GameDownloadBackend) putPlan(root string, plan *downloadPlan) {
 		b.plans = make(map[string]*downloadPlan)
 	}
 	if plan == nil {
-		delete(b.plans, strings.ToUpper(root))
+		delete(b.plans, downloadPathKey(root))
 		return
 	}
-	b.plans[strings.ToUpper(root)] = plan
+	b.plans[downloadPathKey(root)] = plan
 }
 func (b *GameDownloadBackend) space(path string) (int64, error) {
 	if b.free != nil {

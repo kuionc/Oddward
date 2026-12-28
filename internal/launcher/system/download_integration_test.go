@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
@@ -30,7 +28,6 @@ import (
 )
 
 // Legacy branch used by the pre-1.6 historical fixtures.
-const bootstrapBranch = "PC_150"
 
 func TestDownloadCacheCandidatesIncludePatchChainBlobs(t *testing.T) {
 	old := adapterObject([]byte("old source"))

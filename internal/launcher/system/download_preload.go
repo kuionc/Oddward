@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
@@ -59,7 +57,7 @@ func (b *GameDownloadBackend) preparePreloadWork(p *downloadPlan) error {
 		return gameinstall.ErrPreloadRecord
 	}
 	expected := preloadSystemWork(p.root, *p.preload)
-	if p.workRoot != "" && !strings.EqualFold(p.workRoot, expected) {
+	if p.workRoot != "" && !downloadSamePath(p.workRoot, expected) {
 		return gameres.ErrPathUnsafe
 	}
 	p.workRoot = expected

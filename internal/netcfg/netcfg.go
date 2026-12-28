@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package netcfg routes every launcher HTTP request through the user's network
-// choice: the Windows system proxy, a direct connection or a custom proxy, and
+// choice: the platform system proxy, a direct connection or a custom proxy, and
 // optionally a GitHub download mirror. Settings can change while requests are
 // in flight; each new request reads the current choice.
 package netcfg
@@ -21,7 +21,7 @@ import (
 type Mode string
 
 const (
-	System Mode = "system" // follow Windows Internet Settings (no PAC scripts)
+	System Mode = "system" // follow the platform static system proxy
 	Direct Mode = "direct"
 	Custom Mode = "custom" // ProxyURL, http:// or socks5://
 )
@@ -96,7 +96,7 @@ func validMirror(prefix string) error {
 	return nil
 }
 
-// SystemProxy is a snapshot of HKCU Internet Settings.
+// SystemProxy is a snapshot of the platform static system proxy settings.
 type SystemProxy struct {
 	Enabled  bool
 	Server   string // ProxyServer
@@ -117,7 +117,7 @@ type Network struct {
 	base    http.RoundTripper
 }
 
-// New starts with s (Default() when invalid). system reads the Windows proxy;
+// New starts with s (Default() when invalid). system reads the platform proxy;
 // nil means ReadSystemProxy.
 func New(s Settings, system func() SystemProxy) *Network {
 	if s.Validate() != nil {

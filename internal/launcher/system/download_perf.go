@@ -1,26 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build windows
-
 package system
 
 import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/gamedl"
-	"golang.org/x/sys/windows"
 )
 
 const (
@@ -126,8 +121,7 @@ func readPerfData(root *os.Root, name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	var info windows.ByHandleFileInformation
-	if err = windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err != nil || info.NumberOfLinks != 1 || info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+	if err = perfFileReadable(f); err != nil {
 		return nil, ErrPerfProfile
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
@@ -384,43 +378,12 @@ func replacePerfData(ctx context.Context, root *os.Root, stateRoot, name string,
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	from, _ := windows.UTF16PtrFromString(filepath.Join(dir, stage))
-	to, _ := windows.UTF16PtrFromString(filepath.Join(dir, name))
-	if err = windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
+	if err = replacePerfFile(root, dir, stage, name); err != nil {
 		return ErrPerfProfile
 	}
 	return nil
 }
 
-// downloadPerfVolumeKey binds disk measurements to the actual Windows volume
-// GUID, so drive-letter changes do not transfer history to a different disk.
-func downloadPerfVolumeKey(root string) (string, error) {
-	guid, err := downloadVolumeGUID(root)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256([]byte(strings.ToUpper(guid)))
-	return hex.EncodeToString(sum[:]), nil
-}
-
-func downloadVolumeGUID(root string) (string, error) {
-	if !filepath.IsAbs(root) || strings.ContainsAny(root, "\x00\r\n") {
-		return "", ErrPerfProfile
-	}
-	path, err := windows.UTF16PtrFromString(root)
-	if err != nil {
-		return "", ErrPerfProfile
-	}
-	mount := make([]uint16, windows.MAX_PATH+1)
-	if err = windows.GetVolumePathName(path, &mount[0], uint32(len(mount))); err != nil {
-		return "", ErrPerfProfile
-	}
-	guid := make([]uint16, windows.MAX_PATH+1)
-	if err = windows.GetVolumeNameForVolumeMountPoint(&mount[0], &guid[0], uint32(len(guid))); err != nil {
-		return "", ErrPerfProfile
-	}
-	return windows.UTF16ToString(guid), nil
-}
 func (b *GameDownloadBackend) downloadPerfRates(ctx context.Context, root string) (PerfRates, error) {
 	p, err := LoadPerfProfile(ctx, b.StateRoot)
 	key, keyErr := downloadPerfVolumeKey(root)
