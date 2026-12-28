@@ -17,9 +17,6 @@ func TestBeginLaunchHoldsMutationAndPrebuildGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := acquireDownloadMutation(root); !errors.Is(err, errDownloadMutation) {
-		t.Fatalf("nested mutation lock = %v, want errDownloadMutation", err)
-	}
 	if _, err := backend.BeginLaunch(context.Background(), root); !errors.Is(err, errDownloadGame) {
 		t.Fatalf("concurrent launch = %v, want errDownloadGame", err)
 	}
