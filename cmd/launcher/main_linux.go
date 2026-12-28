@@ -319,7 +319,7 @@ func main() {
 	flag.StringVar(&cfg.windowsRoot, "windows-root", os.Getenv("ODDWARD_WINDOWS_ROOT"), "game root inside the prefix, e.g. C:\\Neverness To Everness")
 	flag.StringVar(&cfg.helper, "helper", os.Getenv("ODDWARD_HELPER"), "absolute path to cnhelper.exe")
 	flag.StringVar(&cfg.loginUI, "login-ui", os.Getenv("ODDWARD_LOGIN_UI"), "login window helper executable (defaults to this executable)")
-	flag.StringVar(&cfg.accountBackend, "account-backend", os.Getenv("ODDWARD_ACCOUNT_BACKEND"), "account key backend: auto, secret-service, bitwarden or memory (default auto)")
+	flag.StringVar(&cfg.accountBackend, "account-backend", "", "account key backend: auto, secret-service, bitwarden or memory (overrides ODDWARD_ACCOUNT_BACKEND and stored preference)")
 	flag.Var(&extraEnv, "proton-env", "additional KEY=VALUE environment for the Proton helper (repeatable)")
 	flag.StringVar(&cfg.wrapper, "wrapper", firstNonEmpty(os.Getenv("ODDWARD_WRAPPER")), "optional wrapper executable before Proton, e.g. gamescope or mangohud")
 	flag.Var(&wrapperArgs, "wrapper-arg", "one argument token for the wrapper executable (repeatable)")
@@ -368,10 +368,8 @@ func main() {
 		}
 	}
 
-	backendChoice, err := accounts.ParseAccountBackend(cfg.accountBackend)
-	if err != nil {
-		log.Fatalf("invalid account backend: %v", err)
-	}
+	accountBackendFlag := cfg.accountBackend
+	accountBackendEnv := os.Getenv("ODDWARD_ACCOUNT_BACKEND")
 	homeDir, homeErr := os.UserHomeDir()
 	hasHome := homeErr == nil && homeDir != ""
 	persist := false
@@ -469,7 +467,18 @@ func main() {
 
 	// Accounts: the key backend only decides whether persistence is available;
 	// the shared database still serves theme caches, gacha and the gallery when
-	// accounts fall back to memory.
+	// accounts fall back to memory. A future UI can write the preference file;
+	// CLI and environment overrides never rewrite it.
+	accountPreferencePath := filepath.Join(configRoot, "account-backend.json")
+	storedBackend, prefErr := loadLinuxAccountPreference(accountPreferencePath)
+	if prefErr != nil {
+		log.Printf("account backend preference unreadable, using auto: %v", prefErr)
+		storedBackend = accounts.BackendAuto
+	}
+	backendChoice, backendErr := resolveLinuxAccountBackend(accountBackendFlag, accountBackendEnv, storedBackend)
+	if backendErr != nil {
+		log.Fatalf("invalid account backend: %v", backendErr)
+	}
 	accountStore := linuxAccountStore(accounts.NewMemoryStore())
 	selfExe, _ := os.Executable()
 	if persist && db != nil {

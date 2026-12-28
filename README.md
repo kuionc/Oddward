@@ -29,7 +29,7 @@ Oddward 支持 **Windows 10 / 11 x64**。在[最新发行页](https://github.com
 
 Linux 版本目前提供启动器主界面、Proton 启动与原生登录窗口，以及本地离线可用的账号、抽卡分析和海特洛相册能力，不包含游戏下载、更新、校验、语音包、游戏时长、塔吉多关联、每日签到、游戏数据或云端功能。
 
-- **启动与账号**：通过 Proton 启动 `cmd/cnhelper` 与游戏；登录窗口可重命名或删除已保存账号，主页账号行可切换下次登录账号。账号主密钥默认优先使用 Secret Service，其次本机 `bw` CLI 的 Bitwarden；不可用或取消解锁时回退内存模式，不把账号写入磁盘。支持 `--account-backend secret-service|bitwarden|memory`。
+- **启动与账号**：通过 Proton 启动 `cmd/cnhelper` 与游戏；登录窗口可重命名或删除已保存账号，主页账号行可切换下次登录账号。账号主密钥默认优先使用 Secret Service，其次本机 `bw` CLI 的 Bitwarden；不可用或取消解锁时回退内存模式，不把账号写入磁盘。支持 `--account-backend auto|secret-service|bitwarden|memory`，也支持偏好文件 `$XDG_CONFIG_HOME/oddward/account-backend.json`；GUI 选择界面暂未实现，功能设计见 [docs/linux-account-backend.md](docs/linux-account-backend.md)。
 - **主题资源与外观**：读取国服官方背景视频 `bg.mp4`、静态海报 `bg_0`、Logo、标语、版本名、公告与轮播并缓存到本地，离线时回退缓存。可用 `--background`、`--background-still`、`--logo`、`--slogan`、`--news-art` 或对应的 `ODDWARD_BACKGROUND`、`ODDWARD_BACKGROUND_STILL`、`ODDWARD_LOGO`、`ODDWARD_SLOGAN`、`ODDWARD_NEWS_ART` 指定本地素材。电台/经典主题、强调色跟随、亮度、隐藏公告、收藏轮换等外观偏好写入 `$XDG_CONFIG_HOME/oddward/radio.json`。视频播放依赖 MyGo `ui/video` 的 GStreamer 运行库；缺少运行库或播放失败时保留静态海报并记录日志。
 - **本地抽卡分析**：读取、导入、导出与合并本地抽卡档案，展示卡池分析、保底与物品图标；图标与 BWIKI 补充缓存位于 XDG 缓存目录，不关联塔吉多、不自动同步。
 - **海特洛相册**：离线扫描 `$XDG_PICTURES_DIR/NevernessToEverness`、`$XDG_VIDEOS_DIR/NevernessToEverness`（回退 `$HOME/Pictures`、`$HOME/Videos`）、所选 Proton 前缀下 `drive_c/users/*/Pictures|Videos/NevernessToEverness`，以及所选游戏目录的 Selfie 缓存；支持收藏、相册、标签、搜索、归档、自定义静态背景与缩略图缓存。默认归档到 `$XDG_PICTURES_DIR/Oddward/Gallery`。
