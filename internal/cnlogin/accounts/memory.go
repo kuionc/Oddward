@@ -34,6 +34,9 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{entries: make(map[string]memoryEntry), now: time.Now}
 }
 
+// StorageKind names the in-memory fallback for the login notice.
+func (*MemoryStore) StorageKind() string { return "memory" }
+
 func (s *MemoryStore) currentTime() time.Time {
 	if s.now != nil {
 		return s.now()

@@ -90,14 +90,14 @@ cmd/launcher
 - `helperipc`：Linux 启动器与 `cmd/cnhelper` 之间的 loopback 一次性 token 双向挑战握手；只负责认证并把流交给 broker，不提供帧加密、心跳或重连。
 - `runner`：Linux 侧通过 Proton 启动 `cmd/cnhelper`，负责 runner 路径与进程组生命周期；路径映射到 Wine 的 `Z:`，不关闭 prefix 的 wineserver。
 - `laohu`、`bootcfg`、`cnproto`：登录客户端、配置解析和 SDK 消息编码。
-- `accounts`：DPAPI、私有目录权限及账号保存事务。
+- `accounts`：Windows DPAPI、Linux Secret Service/Bitwarden 主密钥保护、私有目录权限及账号保存事务。
 - `loginui`：与独立登录 UI 助手（`oddward.exe --cnlogin-ui`）的有界帧通信。
 - `loginui/state` 与 `loginui/native`：纯 Go + MyGo Native UI 登录窗口与欢迎横幅状态机、DirectComposition 渲染及 Win32 窗口生命周期控制。
 - `weboverlay` 与 `weboverlay/native`：基于 MyGo 内置 Windows Edge WebView2 的隔离普通权限游戏内网页活动叠加层助手（`oddward.exe --cnweb-ui`），不引入任何新增第三方依赖。
 
 helper IPC 由 Linux 侧 `helperipc.Listen` 绑定 `127.0.0.1:0` 并生成每会话 32 字节随机 token，endpoint 和 token 只通过专用环境变量 `ODDWARD_CNHELPER_ENDPOINT` / `ODDWARD_CNHELPER_TOKEN` 交给 runner 启动的 helper，不进入 argv、日志或持久化文件；helper 在连接前读取并立即从自身环境移除，随后启动游戏时不继承。TCP loopback 无法使用 `SO_PEERCRED`，因此不校验对端 UID，同 UID 进程视为可信边界；双方用基于 token 的 HMAC 挑战响应互相确认，认证成功后首个连接独占会话并关闭监听和其他待认证连接，token 随即清零，整体启动超时/取消同样清理。握手有 5 秒单连接超时、整个启动总超时、并发握手上限和固定预认证读取上限；单条连接失败只关闭该连接，不影响合法 helper。首版不提供心跳、重连和额外帧加密。helper 的 `start.root` 使用 Wine 内 Windows 路径语义，helper 自行校验安装和内置 profile 后才启动固定游戏；helper 不启用窗口嵌入。IPC 断开不等于游戏退出：游戏启动后断开只清理连接和挂起请求，helper 保留 SDK host 直到真实游戏退出。
 
-Linux 首版由 `cmd/launcher` 的 `main_linux.go` 提供最小主界面入口：可定位已有游戏根目录、选择 Proton/前缀/helper，并在主界面触发 Proton 启动与原生登录。`--wrapper` 与可重复的 `--wrapper-arg` 在不经 shell 的前提下把 gamescope、MangoHud 等命令前缀放在 Proton 之前，`--proton-env KEY=VALUE`（可重复）透传额外环境变量（例如 OptiScaler 所需的 `WINEDLLOVERRIDES` 或 DW-Proton 选项）；`--proton-env` 拒绝保留的 `ODDWARD_CNHELPER_*` 变量，界面不下载或安装 Proton。`runner.DiscoverProton` 在常见 Steam 目录及 `compatibilitytools.d` 中优先选择 DW-Proton，手动配置优先。Linux 登录首版只使用进程内 `accounts.MemoryStore`，不落盘；Secret Service 与账号持久化留待后续阶段。Linux 不绑定或嵌入登录窗口，`--cnlogin-ui` 使用独立的普通顶层窗口，欢迎横幅只有淡入淡出与停留动画，网页活动走系统浏览器降级。下载、安装、更新、账号管理、抽卡与相册仍为后续阶段，当前 Linux 入口不包含这些事务。
+Linux 首版由 `cmd/launcher` 的 `main_linux.go` 提供最小主界面入口：可定位已有游戏根目录、选择 Proton/前缀/helper，并在主界面触发 Proton 启动与原生登录。`--wrapper` 与可重复的 `--wrapper-arg` 在不经 shell 的前提下把 gamescope、MangoHud 等命令前缀放在 Proton 之前，`--proton-env KEY=VALUE`（可重复）透传额外环境变量（例如 OptiScaler 所需的 `WINEDLLOVERRIDES` 或 DW-Proton 选项）；`--proton-env` 拒绝保留的 `ODDWARD_CNHELPER_*` 变量，界面不下载或安装 Proton。`runner.DiscoverProton` 在常见 Steam 目录及 `compatibilitytools.d` 中优先选择 DW-Proton，手动配置优先。Linux 账号默认按 `--account-backend auto`（或环境变量 `ODDWARD_ACCOUNT_BACKEND`）选择主密钥保护：优先 Secret Service（GNOME Keyring 原生支持，KDE 经 `org.kde.secretservicecompat` 覆盖），其次本机 `bw` CLI 的 Bitwarden；二者可用时生成随机 32 字节 Oddward 主密钥，账号记录仍以 AES-256-GCM 加密保存到 `$XDG_DATA_HOME/oddward` 下的本地 SQLite 数据库与账号目录（设置/缓存目录分别使用 `$XDG_CONFIG_HOME/oddward` 与 `$XDG_CACHE_HOME/oddward`）。Bitwarden 采用单个 `Oddward Accounts Master Key` 安全笔记，复用已有 `BW_SESSION`；锁定或无会话时通过同可执行文件的 `--account-password-ui` 助手在独立 MyGo 主密码窗口中输入，经 `bw unlock --raw --passwordfile /proc/self/fd/3` 的匿名管道解锁，密钥只经 stdin 写入或更新条目，不落盘、不进 argv 或日志。也可显式指定 `--account-backend secret-service|bitwarden|memory`；后端不可用或用户取消解锁时回退进程内 `accounts.MemoryStore`，不写账号数据也不弱加密。切换后端不自动删除旧记录，旧主密钥缺失时记录需重新登录保存。Linux 的账号目录、数据库、锁与镜像文件使用 `0700`/`0600`、`openat`+`O_NOFOLLOW`、单链接 inode 及符号链接祖先校验。Linux 不绑定或嵌入登录窗口，`--cnlogin-ui` 使用独立的普通顶层窗口，欢迎横幅只有淡入淡出与停留动画，网页活动走系统浏览器降级。下载、安装、更新、账号管理、抽卡与相册仍为后续阶段，当前 Linux 入口不包含这些事务。
 
 登录预检先按官启程序和桥接 DLL 的完整 SHA-256 配对查[内置表](../internal/cnlogin/cnproto/profile.go)，命中时不请求版本清单。官启 `1.0.7.1216_2` 的桥接构建 `2.0.9.0.1870f4a` 与上一版使用相同的注册版本 `2.0.9.0`，不能只按版本号放行。
 
@@ -150,7 +150,7 @@ Linux 首版由 `cmd/launcher` 的 `main_linux.go` 提供最小主界面入口�
 
 同一账号目录的实例用独立刷新锁串行执行重读、轮换（或恢复）和持久化。写事务内重新核对附件身份、角色和旧续期凭据，检查更新行数；解除关联或其他实例已替换的附件不可被旧响应覆盖。
 
-非秘密设置、账号索引、抽卡档案、签到记录、下载任务、安装记录与缓存索引都存在本地数据库；设置、账号、抽卡和签到同时保留旧版 JSON 镜像（见上）。账号及塔吉多续期凭据先经 DPAPI 包装并用 AES-256-GCM 加密再入库，主文件、WAL 与 `-shm` 都设置私有 ACL，路径逐级拒绝 symbolic link、junction 与 reparse point。验证码不持久化。塔吉多关联优先读取已保存的游戏渠道凭据换取用户中心会话，换取失败才走短信登录；两条路径共用同一续期凭据存储，不额外保存游戏令牌副本。删除账号会一并删除其关联凭据，解除塔吉多关联不删除本地抽卡档案。签到记录按「账号 + 角色 + 类型 + 日期」去重、按日期在 60 天后淘汰，同一天重新关联不会重复提交。
+非秘密设置、账号索引、抽卡档案、签到记录、下载任务、安装记录与缓存索引都存在本地数据库；设置、账号、抽卡和签到同时保留旧版 JSON 镜像（见上）。Windows 下账号及塔吉多续期凭据先经 DPAPI 包装并用 AES-256-GCM 加密再入库，主文件、WAL 与 `-shm` 都设置私有 ACL，路径逐级拒绝 symbolic link、junction 与 reparse point；Linux 下主密钥由 Secret Service 或 Bitwarden 保管，账号记录同样以 AES-256-GCM 加密入库，目录与文件强制 `0700`/`0600` 并逐级校验 `O_NOFOLLOW` 与单链接 inode。验证码不持久化。塔吉多关联优先读取已保存的游戏渠道凭据换取用户中心会话，换取失败才走短信登录；两条路径共用同一续期凭据存储，不额外保存游戏令牌副本。删除账号会一并删除其关联凭据，解除塔吉多关联不删除本地抽卡档案。签到记录按「账号 + 角色 + 类型 + 日期」去重、按日期在 60 天后淘汰，同一天重新关联不会重复提交。
 
 抽卡页只展示实际记录，名称不明时保留原始 ID，图标不可用时使用占位。塔吉多官方补充名称优先；官方没有收录的弧盘才读取 BWIKI 的公开名称、稀有度和图标，缓存 7 天、只保留这三项显示字段，刷新失败保留旧缓存。读取、导入和导出经系统适配完成，视图只使用档案类型与纯函数。
 
@@ -265,7 +265,7 @@ Windows 前台默认从一个重建任务开始。系统确认工作卷没有寻
 
 导航和通用操作采用 [Kubai Icons v0.28.2](https://github.com/kubai087/kubai-icons/tree/fafae2d25182d45076f64ebd2a4e7994e7406f54/packages/mygo) 的静态线稿。图标的 MIT 声明来自 packages/mygo/licenses/kubai-icons.txt，由 licenses/SOURCES.json 固定来源和摘要并随程序分发。
 
-Go 模块固定在 `go.mod` / `go.sum`（其中 MyGo 固定到 `v1.0.0-beta.13`，包含保留式信号架构与 PR #2248 native child uncloak 修复）。当前主要依赖为 MyGo、purego、go-text/typesetting、golang.org/x 系列包，以及纯 Go 的 `modernc.org/sqlite`（静态链接 SQLite，不需要额外的 DLL 或运行库）。
+Go 模块固定在 `go.mod` / `go.sum`（其中 MyGo 固定到 `v1.0.0-beta.13`，包含保留式信号架构与 PR #2248 native child uncloak 修复）。当前主要依赖为 MyGo、purego、go-text/typesetting、Linux Secret Service 使用的 `github.com/godbus/dbus/v5`、golang.org/x 系列包，以及纯 Go 的 `modernc.org/sqlite`（静态链接 SQLite，不需要额外的 DLL 或运行库）。
 
 版本、来源和完整声明统一维护在 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) 与 `licenses/`。新增依赖前需核对许可证；发行构建会携带这些声明。官方游戏 SDK 与媒体不纳入源码或发行包。
 

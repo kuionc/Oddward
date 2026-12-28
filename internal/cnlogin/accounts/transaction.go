@@ -98,7 +98,7 @@ func (t *preparedSave) Commit() error {
 				record = excluded.record,
 				updated_at = excluded.updated_at`,
 			t.account.ID, t.account.Label, t.identity,
-			database.Stamp(t.account.SavedAt), protectionKind, t.data, now); err != nil {
+			database.Stamp(t.account.SavedAt), t.store.protection, t.data, now); err != nil {
 			return mirrorChange{}, fmt.Errorf("accounts: commit: %w", err)
 		}
 		for _, id := range t.obsolete {

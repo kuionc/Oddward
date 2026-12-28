@@ -132,10 +132,10 @@ type tajiduoPayload struct {
 // tajiduoAAD binds the account id, center uid and attachment version, so an
 // attachment decrypted under another account (or after tampering with the
 // header) fails authentication.
-func tajiduoAAD(id, centerUID string, version int) []byte {
+func tajiduoAAD(id, centerUID, kind string, version int) []byte {
 	fields := []string{
 		tajiduoAADContext,
-		protectionKind,
+		kind,
 		strconv.Itoa(version),
 		id,
 		centerUID,
@@ -185,7 +185,7 @@ func parseTajiduoBytes(raw []byte) (tajiduoFile, error) {
 	if f.Version != tajiduoVersion {
 		return bad("version")
 	}
-	if f.Protection != protectionKind {
+	if !isKnownProtectionKind(f.Protection) {
 		return bad("protection")
 	}
 	if !isLowerHex(f.ID, 32) {
@@ -266,14 +266,14 @@ func (s *Store) sealTajiduo(id string, g TajiduoGrant) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	sealed := aead.Seal(nil, nonce, plain, tajiduoAAD(id, g.CenterUID, tajiduoVersion))
+	sealed := aead.Seal(nil, nonce, plain, tajiduoAAD(id, g.CenterUID, s.protection, tajiduoVersion))
 	blob := binary.BigEndian.AppendUint16(nil, uint16(len(wrapped)))
 	blob = append(blob, wrapped...)
 	blob = append(blob, nonce...)
 	blob = append(blob, sealed...)
 	out, err := json.Marshal(tajiduoFile{
 		Version:    tajiduoVersion,
-		Protection: protectionKind,
+		Protection: s.protection,
 		ID:         id,
 		CenterUID:  g.CenterUID,
 		Secret:     blob,
@@ -291,6 +291,9 @@ func (s *Store) sealTajiduo(id string, g TajiduoGrant) ([]byte, error) {
 // authentication failure is reported as ErrCorrupt, never ErrUnlock: the file
 // itself is unusable for this account.
 func (s *Store) openTajiduo(f tajiduoFile) (TajiduoGrant, error) {
+	if f.Protection != s.protection {
+		return TajiduoGrant{}, fmt.Errorf("%w: protection", ErrCorrupt)
+	}
 	wrapped, nonce, sealed, ok := splitTajiduoSecret(f.Secret)
 	if !ok {
 		return TajiduoGrant{}, fmt.Errorf("%w: secret", ErrCorrupt)
@@ -307,7 +310,7 @@ func (s *Store) openTajiduo(f tajiduoFile) (TajiduoGrant, error) {
 	if err != nil {
 		return TajiduoGrant{}, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
-	plain, err := aead.Open(nil, nonce, sealed, tajiduoAAD(f.ID, f.CenterUID, f.Version))
+	plain, err := aead.Open(nil, nonce, sealed, tajiduoAAD(f.ID, f.CenterUID, f.Protection, f.Version))
 	if err != nil {
 		return TajiduoGrant{}, fmt.Errorf("%w: authentication failed", ErrCorrupt)
 	}

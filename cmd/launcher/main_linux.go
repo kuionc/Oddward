@@ -28,8 +28,10 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 	loginuinative "github.com/nerv-base/Oddward/internal/cnlogin/loginui/native"
+	"github.com/nerv-base/Oddward/internal/cnlogin/passwordui"
 	"github.com/nerv-base/Oddward/internal/cnlogin/runner"
 	"github.com/nerv-base/Oddward/internal/cnlogin/session"
+	"github.com/nerv-base/Oddward/internal/database"
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 	"github.com/nerv-base/Oddward/internal/uitext"
@@ -58,15 +60,16 @@ func (s *stringList) Set(v string) error {
 }
 
 type linuxLaunchConfig struct {
-	gameRoot    string
-	proton      string
-	prefix      string
-	windowsRoot string
-	helper      string
-	protonEnv   []string
-	wrapper     string
-	wrapperArgs []string
-	loginUI     string
+	gameRoot       string
+	proton         string
+	prefix         string
+	windowsRoot    string
+	helper         string
+	protonEnv      []string
+	wrapper        string
+	wrapperArgs    []string
+	loginUI        string
+	accountBackend string
 }
 
 type linuxStore struct {
@@ -87,9 +90,16 @@ func (s *linuxStore) Save(_ context.Context, p launcher.ManagedPreferences) erro
 	return nil
 }
 
+// linuxAccountStore is the common surface of the persistent accounts.Store and
+// the process-lifetime memory fallback.
+type linuxAccountStore interface {
+	session.Accounts
+	ListBasic(context.Context) ([]accounts.Account, string, error)
+}
+
 type linuxManagedBackend struct {
 	cfg      linuxLaunchConfig
-	accounts *accounts.MemoryStore
+	accounts linuxAccountStore
 	opener   string
 }
 
@@ -247,7 +257,36 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+func openLinuxAccounts(ctx context.Context, dataDir string, protector accounts.KeyProtector) (*accounts.Store, func(), error) {
+	db, err := database.Open(ctx, database.Options{Path: filepath.Join(dataDir, database.FileName)})
+	if err != nil {
+		return nil, nil, err
+	}
+	store, err := accounts.Open(db, filepath.Join(dataDir, "accounts"), protector)
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	if err := store.ImportLegacy(ctx); err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return store, func() { _ = db.Close() }, nil
+}
+
+func passwordPromptFor(executable string) accounts.PasswordPrompt {
+	if strings.TrimSpace(executable) == "" {
+		return nil
+	}
+	return func(ctx context.Context) (string, error) {
+		return passwordui.Request(ctx, executable, "请输入 Bitwarden 主密码以解锁 Oddward 账户密钥。\n密码只用于本机解锁，不会写入磁盘。")
+	}
+}
+
 func main() {
+	if handled, code := passwordui.Run(os.Args[1:]); handled {
+		os.Exit(code)
+	}
 	if handled, code := loginuinative.Run(os.Args[1:]); handled {
 		os.Exit(code)
 	}
@@ -262,6 +301,7 @@ func main() {
 	flag.StringVar(&cfg.windowsRoot, "windows-root", os.Getenv("ODDWARD_WINDOWS_ROOT"), "game root inside the prefix, e.g. C:\\Neverness To Everness")
 	flag.StringVar(&cfg.helper, "helper", os.Getenv("ODDWARD_HELPER"), "absolute path to cnhelper.exe")
 	flag.StringVar(&cfg.loginUI, "login-ui", os.Getenv("ODDWARD_LOGIN_UI"), "login window helper executable (defaults to this executable)")
+	flag.StringVar(&cfg.accountBackend, "account-backend", os.Getenv("ODDWARD_ACCOUNT_BACKEND"), "account key backend: auto, secret-service, bitwarden or memory (default auto)")
 	flag.Var(&extraEnv, "proton-env", "additional KEY=VALUE environment for the Proton helper (repeatable)")
 	flag.StringVar(&cfg.wrapper, "wrapper", firstNonEmpty(os.Getenv("ODDWARD_WRAPPER")), "optional wrapper executable before Proton, e.g. gamescope or mangohud")
 	flag.Var(&wrapperArgs, "wrapper-arg", "one argument token for the wrapper executable (repeatable)")
@@ -315,24 +355,67 @@ func main() {
 		}
 	}
 
-	dataDir, err := os.UserConfigDir()
-	if err != nil || dataDir == "" {
-		dataDir = os.TempDir()
+	backendChoice, err := accounts.ParseAccountBackend(cfg.accountBackend)
+	if err != nil {
+		log.Fatalf("invalid account backend: %v", err)
 	}
-	dataDir = filepath.Join(dataDir, "oddward")
-	for _, dir := range []string{dataDir, filepath.Join(dataDir, "local"), filepath.Join(dataDir, "logs")} {
-		_ = os.MkdirAll(dir, 0o755)
+	homeDir, homeErr := os.UserHomeDir()
+	hasHome := homeErr == nil && homeDir != ""
+	if !hasHome {
+		log.Printf("home directory unavailable, using temporary launcher directories: %v", homeErr)
+		homeDir = os.TempDir()
+	}
+	paths := resolveLinuxPaths(os.Getenv, homeDir)
+	dataDir := paths.Data
+	localDir := filepath.Join(dataDir, "local")
+	logsDir := filepath.Join(dataDir, "logs")
+	dataDirOK := hasHome
+	for _, dir := range []string{paths.Data, localDir, logsDir, paths.Config, paths.Cache} {
+		if err := ensurePrivateDir(dir); err != nil {
+			log.Printf("private directory unavailable (%s): %v", dir, err)
+			dataDirOK = false
+		}
 	}
 
-	accountStore := accounts.NewMemoryStore()
+	selfExe, _ := os.Executable()
+	var closeAccountsDB func()
+	defer func() {
+		if closeAccountsDB != nil {
+			closeAccountsDB()
+		}
+	}()
+	var accountStore linuxAccountStore = accounts.NewMemoryStore()
+	if hasHome && dataDirOK {
+		protector, err := accounts.OpenLinuxKeyProtector(context.Background(), accounts.LinuxOptions{
+			Backend:        backendChoice,
+			PromptPassword: passwordPromptFor(selfExe),
+			Logf:           log.Printf,
+		})
+		if err != nil {
+			log.Fatalf("account backend unavailable: %v", err)
+		}
+		if protector != nil {
+			store, closeFn, err := openLinuxAccounts(context.Background(), dataDir, protector)
+			if err != nil {
+				log.Printf("persistent account store unavailable, using memory session: %v", err)
+			} else {
+				accountStore = store
+				closeAccountsDB = closeFn
+			}
+		}
+	} else if !hasHome {
+		log.Printf("persistent account store disabled without a home directory, using memory session")
+	} else {
+		log.Printf("persistent account store unavailable because a private directory is unsafe, using memory session")
+	}
 	uitext.Register()
 
 	model := state.InitialNormal()
 	mainShell := launcher.NewShell(model)
 	mainShell.FixedWindow = true
 	mainShell.DataDir = dataDir
-	mainShell.LocalDataDir = filepath.Join(dataDir, "local")
-	mainShell.LogsDir = filepath.Join(dataDir, "logs")
+	mainShell.LocalDataDir = localDir
+	mainShell.LogsDir = logsDir
 	store := &linuxStore{pref: launcher.ManagedPreferences{GameRoot: cfg.gameRoot}}
 	mainShell.ManagedStore = store
 	if cfg.gameRoot != "" {

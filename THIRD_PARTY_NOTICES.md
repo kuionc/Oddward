@@ -15,8 +15,10 @@ directory. Paths in the tables below are relative to that license directory.
 ## Go executable components
 
 The Windows/amd64 launcher and stub use Go 1.27.3 and the exact module versions
-in `go.mod`. The following list was checked against their Go package dependency
-closure with the `mygo_noinspector` release tag.
+in `go.mod`; the Linux launcher uses the same Go toolchain and additionally links
+`github.com/godbus/dbus/v5` for the Secret Service key backend. The following
+list was checked against their Go package dependency closure with the
+`mygo_noinspector` release tag.
 
 | Component and pinned version | License | Included text |
 | --- | --- | --- |
@@ -25,6 +27,7 @@ closure with the `mygo_noinspector` release tag.
 | MyGo `internal/shader` and `internal/shaderir`, same release | Apache-2.0 | `mygo/shader-LICENSE.txt` |
 | `github.com/ebitengine/purego` `v0.11.1` | Apache-2.0 | `purego/LICENSE.txt` |
 | `github.com/go-text/typesetting` `v0.3.5` | Unlicense OR BSD-3-Clause | `typesetting/LICENSE.txt` (both alternatives) |
+| `github.com/godbus/dbus/v5` `v5.2.4` | BSD-2-Clause | `godbus-dbus/LICENSE.txt` |
 | `golang.org/x/image` `v0.49.0` | BSD-3-Clause with additional patent grant | `golang-x-image/LICENSE.txt`, `golang-x-image/PATENTS.txt` |
 | `golang.org/x/net` `v0.65.0` | BSD-3-Clause with additional patent grant | `golang-x-net/LICENSE.txt`, `golang-x-net/PATENTS.txt` |
 | `golang.org/x/sys` `v0.51.0` | BSD-3-Clause with additional patent grant | `golang-x-sys/LICENSE.txt`, `golang-x-sys/PATENTS.txt` |

@@ -29,7 +29,7 @@ func (s *Session) model() loginui.Model {
 		m.Title = "登录前请阅读"
 		m.Subtitle = "国服账号登录说明"
 		m.PrimaryLabel = "我已了解并同意继续"
-		m.Notice = noticeSections()
+		m.Notice = noticeSectionsFor(s.deps.accounts)
 	case "accounts":
 		m.Title = "选择保存的账号"
 		m.Subtitle = "国服账号"

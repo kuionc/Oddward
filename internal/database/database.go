@@ -161,6 +161,9 @@ func Open(ctx context.Context, opts Options) (*DB, error) {
 		return db, nil
 	}
 
+	if err := precreateDatabase(path); err != nil {
+		return nil, err
+	}
 	existed, err := statDatabase(path)
 	if err != nil {
 		return nil, err
