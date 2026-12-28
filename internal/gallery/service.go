@@ -22,7 +22,10 @@ type ServiceOptions struct {
 	PicturesDirOverride string
 	VideosDirOverride   string
 	ArchiveDirOverride  string
-	WatcherOptions      WatcherOptions
+	// ProtonPrefix optionally scans exported media under the selected Proton
+	// prefix's Windows user profile directories.
+	ProtonPrefix   string
+	WatcherOptions WatcherOptions
 }
 
 // Snapshot is the read model returned to callers for rendering.
@@ -219,6 +222,7 @@ func (s *Service) syncSourcesLocked(ctx context.Context, gameRoot string, cfg Se
 		ContentRootOverride: s.opts.ContentRootOverride,
 		PicturesDirOverride: s.opts.PicturesDirOverride,
 		VideosDirOverride:   s.opts.VideosDirOverride,
+		ProtonPrefix:        s.opts.ProtonPrefix,
 	})
 	if err != nil {
 		return nil, err

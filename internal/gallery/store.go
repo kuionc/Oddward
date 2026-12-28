@@ -844,14 +844,7 @@ func (s *Store) QueryAssets(ctx context.Context, archiveDir string, filter Filte
 					cleanRoot = filepath.Clean(loc.SourceRoot)
 					sourceRootClean[loc.SourceID] = cleanRoot
 				}
-				var full string
-				if cleanRoot != "" && loc.RelativePath != "" {
-					if strings.IndexByte(loc.RelativePath, '/') < 0 {
-						full = cleanRoot + `\` + loc.RelativePath
-					} else {
-						full = cleanRoot + `\` + filepath.FromSlash(loc.RelativePath)
-					}
-				}
+				full := joinNormalized(cleanRoot, loc.RelativePath)
 				if a.SourcePath == "" {
 					a.SourcePath = full
 				}

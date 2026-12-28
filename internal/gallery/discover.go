@@ -25,6 +25,9 @@ type DiscoveryOptions struct {
 	PicturesDirOverride string
 	// VideosDirOverride overrides FOLDERID_Videos for isolated tests.
 	VideosDirOverride string
+	// ProtonPrefix optionally scans exported media under the selected Proton
+	// prefix's drive_c/users/*/Pictures and Videos directories.
+	ProtonPrefix string
 }
 
 // DiscoverSources probes trusted game-cache and exported media directories
@@ -45,18 +48,7 @@ func DiscoverSources(ctx context.Context, opts DiscoveryOptions) ([]Source, erro
 	}
 
 	if opts.AutoDiscoverGame {
-		contentRoot := ""
-		if opts.ContentRootOverride != "" {
-			clean, err := checkLocalPath(ctx, opts.ContentRootOverride, true, false)
-			if err == nil {
-				contentRoot = clean
-			}
-		} else if opts.GameRoot != "" {
-			if inst, err := gamelocate.Inspect(ctx, opts.GameRoot); err == nil {
-				contentRoot = inst.ContentRoot
-			}
-		}
-		if contentRoot != "" {
+		for _, contentRoot := range gameContentRoots(ctx, opts.GameRoot, opts.ContentRootOverride) {
 			gameSources, err := discoverGameCacheFromContentRoot(ctx, contentRoot)
 			if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				// Best effort: skip unreadable/unsafe game subdirs without failing other sources.
@@ -100,6 +92,12 @@ func DiscoverSources(ctx context.Context, opts DiscoveryOptions) ([]Source, erro
 				SourceType: SourceExported,
 				Enabled:    true,
 			})
+		}
+	}
+
+	if opts.ProtonPrefix != "" {
+		for _, src := range discoverProtonExports(ctx, opts.ProtonPrefix) {
+			add(src)
 		}
 	}
 
@@ -190,30 +188,106 @@ func findGameMediaSubdirs(ctx context.Context, uidDir string) []string {
 	return dirs
 }
 
+// gameContentRoots resolves supported game content roots. The strict
+// gamelocate check is preferred, with direct structural candidates for the
+// retail fhd tree and test/legacy layouts.
+func gameContentRoots(ctx context.Context, gameRoot, override string) []string {
+	var roots []string
+	seen := make(map[string]bool)
+	add := func(candidate string) {
+		if candidate == "" {
+			return
+		}
+		clean, err := checkLocalPath(ctx, candidate, true, false)
+		if err != nil {
+			return
+		}
+		key := strings.ToLower(clean)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		roots = append(roots, clean)
+	}
+	if override != "" {
+		add(override)
+		return roots
+	}
+	if gameRoot == "" {
+		return roots
+	}
+	if inst, err := gamelocate.Inspect(ctx, gameRoot); err == nil {
+		add(inst.ContentRoot)
+	}
+	base := filepath.Base(gameRoot)
+	switch {
+	case strings.EqualFold(base, "HTGame.exe"):
+		// Not a supported root selection; do not guess from an executable.
+	case strings.EqualFold(base, "WindowsNoEditor"):
+		add(gameRoot)
+	case strings.EqualFold(base, "Client"):
+		add(filepath.Join(gameRoot, "WindowsNoEditor"))
+	default:
+		add(filepath.Join(gameRoot, "fhd", "Client", "WindowsNoEditor"))
+		add(filepath.Join(gameRoot, "Client", "WindowsNoEditor"))
+	}
+	return roots
+}
+
+// discoverProtonExports finds exported media in the selected Proton prefix's
+// Windows user profile directories.
+func discoverProtonExports(ctx context.Context, prefix string) []Source {
+	cleanPrefix, err := checkLocalPath(ctx, prefix, true, false)
+	if err != nil {
+		return nil
+	}
+	usersDir := filepath.Join(cleanPrefix, "drive_c", "users")
+	cleanUsers, err := checkLocalPath(ctx, usersDir, true, false)
+	if err != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(cleanUsers)
+	if err != nil {
+		return nil
+	}
+	var out []Source
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return out
+		}
+		if !entry.IsDir() {
+			continue
+		}
+		userDir := filepath.Join(cleanUsers, entry.Name())
+		for _, media := range []string{"Pictures", "Videos"} {
+			candidate := filepath.Join(userDir, media, "NevernessToEverness")
+			if clean, err := checkLocalPath(ctx, candidate, true, false); err == nil {
+				out = append(out, Source{
+					RootPath:   clean,
+					SourceType: SourceExported,
+					Enabled:    true,
+				})
+			}
+		}
+	}
+	return out
+}
+
 // GameSelfieWatchRoots returns the parent Selfie roots that should be watched
 // so newly created <UID>/ScreenShots folders are discovered dynamically during
 // gameplay without watching the entire game installation.
 func GameSelfieWatchRoots(ctx context.Context, gameRoot, contentRootOverride string) []string {
-	contentRoot := ""
-	if contentRootOverride != "" {
-		if clean, err := checkLocalPath(ctx, contentRootOverride, true, false); err == nil {
-			contentRoot = clean
-		}
-	} else if gameRoot != "" {
-		if inst, err := gamelocate.Inspect(ctx, gameRoot); err == nil {
-			contentRoot = inst.ContentRoot
-		}
-	}
-	if contentRoot == "" {
-		return nil
-	}
 	var roots []string
-	for _, sub := range []string{
-		filepath.Join(contentRoot, "Selfie"),
-		filepath.Join(contentRoot, "HT", "Selfie"),
-	} {
-		if clean, err := checkLocalPath(ctx, sub, true, false); err == nil {
-			roots = append(roots, clean)
+	seen := make(map[string]bool)
+	for _, contentRoot := range gameContentRoots(ctx, gameRoot, contentRootOverride) {
+		for _, sub := range []string{
+			filepath.Join(contentRoot, "Selfie"),
+			filepath.Join(contentRoot, "HT", "Selfie"),
+		} {
+			if clean, err := checkLocalPath(ctx, sub, true, false); err == nil && !seen[clean] {
+				seen[clean] = true
+				roots = append(roots, clean)
+			}
 		}
 	}
 	return roots
