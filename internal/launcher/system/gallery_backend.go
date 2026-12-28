@@ -21,15 +21,41 @@ type GalleryBackend struct {
 
 var _ launcher.GalleryBackend = (*GalleryBackend)(nil)
 
+// GalleryBackendOptions overrides platform-specific gallery storage paths and
+// optional Proton-prefix media discovery.
+type GalleryBackendOptions struct {
+	// DataRoot owns the custom static background copy and gallery state files.
+	DataRoot string
+	// ThumbCacheDir is the disk thumbnail cache directory. Empty keeps the
+	// historical <DataRoot>/cache/gallery/thumbnails location.
+	ThumbCacheDir string
+	// ProtonPrefix optionally scans exported media under drive_c/users/*.
+	ProtonPrefix string
+}
+
 // NewGalleryBackend constructs the production gallery adapter backed by Oddward's
 // shared SQLite database and disk thumbnail cache under dataDir/cache/gallery/thumbnails.
 func NewGalleryBackend(db *database.DB, dataDir string) (*GalleryBackend, error) {
-	if !filepath.IsAbs(dataDir) {
+	return NewGalleryBackendWithOptions(db, GalleryBackendOptions{DataRoot: dataDir})
+}
+
+// NewGalleryBackendWithOptions constructs the gallery adapter with explicit
+// data, thumbnail-cache and optional Proton-prefix locations.
+func NewGalleryBackendWithOptions(db *database.DB, opts GalleryBackendOptions) (*GalleryBackend, error) {
+	if !filepath.IsAbs(opts.DataRoot) {
 		return nil, errors.New("gallery data directory must be an absolute path")
 	}
+	thumbDir := opts.ThumbCacheDir
+	if thumbDir == "" {
+		thumbDir = filepath.Join(opts.DataRoot, "cache", "gallery", "thumbnails")
+	}
+	if !filepath.IsAbs(thumbDir) {
+		return nil, errors.New("gallery thumbnail cache directory must be an absolute path")
+	}
 	svc, err := gallery.NewService(db, gallery.ServiceOptions{
-		DataRoot:      dataDir,
-		ThumbCacheDir: filepath.Join(dataDir, "cache", "gallery", "thumbnails"),
+		DataRoot:      opts.DataRoot,
+		ThumbCacheDir: thumbDir,
+		ProtonPrefix:  opts.ProtonPrefix,
 	})
 	if err != nil {
 		return nil, err
