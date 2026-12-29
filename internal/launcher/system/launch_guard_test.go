@@ -5,6 +5,7 @@ package system
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 
 	"github.com/nerv-base/Oddward/internal/database/dbtest"
@@ -21,32 +22,64 @@ func newTestLaunchGuard(t *testing.T) *LaunchGuard {
 func TestLaunchGuardBlocksWithoutDownloadBackend(t *testing.T) {
 	root := t.TempDir()
 	guard := newTestLaunchGuard(t)
-	first, err := guard.BeginLaunch(context.Background(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ready := make(chan struct{})
+	release := make(chan struct{})
+	holderDone := make(chan error, 1)
+	go func() {
+		// Windows named mutexes are recursive per thread. Hold the first lock on
+		// a dedicated OS thread so contention matches separate launcher threads.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		unlock, err := guard.BeginLaunch(context.Background(), root)
+		if err != nil {
+			holderDone <- err
+			return
+		}
+		close(ready)
+		<-release
+		unlock()
+		holderDone <- nil
+	}()
+	<-ready
 	if second, err := guard.BeginLaunch(context.Background(), root); !errors.Is(err, errDownloadMutation) {
 		if second != nil {
 			second()
 		}
+		close(release)
+		<-holderDone
 		t.Fatalf("second LaunchGuard lock = %v, want errDownloadMutation", err)
 	}
 	backend := &GameDownloadBackend{DB: guard.DB, StateRoot: guard.StateRoot}
-	if release, err := backend.BeginLaunch(context.Background(), root); !errors.Is(err, errDownloadMutation) {
-		if release != nil {
-			release()
+	if unlock, err := backend.BeginLaunch(context.Background(), root); !errors.Is(err, errDownloadMutation) {
+		if unlock != nil {
+			unlock()
 		}
+		close(release)
+		<-holderDone
 		t.Fatalf("download backend bypassed guard lock: %v", err)
 	}
-	first()
-	release, err := guard.BeginLaunch(context.Background(), root)
+	close(release)
+	if err := <-holderDone; err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := guard.BeginLaunch(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := backend.BeginLaunch(context.Background(), root); !errors.Is(err, errDownloadMutation) {
-		t.Fatalf("guard lock did not block download backend: %v", err)
+	defer unlock()
+	contended := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		release, err := backend.BeginLaunch(context.Background(), root)
+		if release != nil {
+			release()
+		}
+		contended <- err
+	}()
+	if err := <-contended; !errors.Is(err, errDownloadMutation) {
+		t.Fatalf("guard lock did not block download backend on another thread: %v", err)
 	}
-	release()
 }
 
 func TestLaunchGuardFailsClosedWithoutDatabase(t *testing.T) {
