@@ -328,13 +328,6 @@ func ValidateOfficialLayoutForSwitch(root, layout, branch, updateBranch string) 
 		return err
 	}
 	defer r.Close()
-	present, err := officialLayoutPresentRoot(r, layout)
-	if err != nil {
-		return err
-	}
-	if !present {
-		return nil
-	}
 	return validateOfficialLayoutSwitchRoot(r, layout, branch, updateBranch, false)
 }
 

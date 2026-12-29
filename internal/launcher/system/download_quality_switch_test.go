@@ -11,11 +11,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/database/dbtest"
+	"github.com/nerv-base/Oddward/internal/gameinstall"
 	"github.com/nerv-base/Oddward/internal/gameres"
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
@@ -76,6 +76,40 @@ func qualitySwitchRun(t *testing.T, b *GameDownloadBackend, root string, p *down
 	if got := b.HandleDownload(context.Background(), req, nil); got.Kind != state.DownloadCommitted {
 		t.Fatalf("commit = %+v", got)
 	}
+}
+
+func qualitySwitchServer(t *testing.T, payload []byte) (*httptest.Server, gameDelivery) {
+	t.Helper()
+	delivery := qualitySwitchDelivery(t, "", "PC_160_HD", "1.6.11", payload)
+	obj := gameres.Object{MD5: delivery.Manifest.Files[0].MD5, Size: delivery.Manifest.Files[0].Size}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cas, _ := gameres.CASURL(srvURL(r), "PC_160_HD", obj)
+		if r.URL.Path == cas[len(srvURL(r)):] {
+			http.ServeContent(w, r, "synthetic", time.Time{}, bytes.NewReader(payload))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	delivery.ConfigResponse.Root = srv.URL
+	delivery.ConfigResponse.URL = srv.URL + "/observed-config.xml"
+	return srv, delivery
+}
+
+func qualitySwitchAttempt(t *testing.T, b *GameDownloadBackend, root string, delivery gameDelivery, base gameinstall.InstallRecord) state.Event {
+	t.Helper()
+	ctx := context.Background()
+	p, err := b.buildDownloadPlan(ctx, root, state.DownloadUpdate, delivery, base, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.putPlan(root, p)
+	req := launcher.DownloadRequest{Root: root, Kind: state.DownloadUpdate, Effect: state.Effect{Kind: state.EffectDownloadRun, Token: 1}}
+	if got := b.HandleDownload(ctx, req, nil); got.Kind != state.DownloadVerified {
+		t.Fatalf("run = %+v", got)
+	}
+	req.Effect.Kind = state.EffectDownloadCommit
+	return b.HandleDownload(ctx, req, nil)
 }
 
 func readTreeFile(t *testing.T, root, rel string) []byte {
@@ -222,24 +256,12 @@ func TestQualitySwitchFHDToHDAndBackPreservesOtherLayout(t *testing.T) {
 
 func srvURL(r *http.Request) string { return "https://" + r.Host }
 
-func TestQualitySwitchToAbsentLayoutCreatesTargetTree(t *testing.T) {
+func TestQualitySwitchToAbsentLayoutRejectsIncompleteTarget(t *testing.T) {
 	ctx := context.Background()
 	oldFHD := []byte("old-fhd-only")
 	newHD := []byte("new-hd-only-1.6.11")
 	root, _ := qualityOfficialInstall(t, "fhd", "PC_160_FHD", oldFHD)
-	delivery := qualitySwitchDelivery(t, "", "PC_160_HD", "1.6.11", newHD)
-	obj := gameres.Object{MD5: delivery.Manifest.Files[0].MD5, Size: delivery.Manifest.Files[0].Size}
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cas, _ := gameres.CASURL(srvURL(r), "PC_160_HD", obj)
-		if r.URL.Path == cas[len(srvURL(r)):] {
-			http.ServeContent(w, r, "synthetic", time.Time{}, bytes.NewReader(newHD))
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer srv.Close()
-	delivery.ConfigResponse.Root = srv.URL
-	delivery.ConfigResponse.URL = srv.URL + "/observed-config.xml"
+	srv, delivery := qualitySwitchServer(t, newHD)
 	b := qualitySwitchBackend(t, srv)
 	store, err := b.installStore()
 	if err != nil {
@@ -265,16 +287,18 @@ func TestQualitySwitchToAbsentLayoutCreatesTargetTree(t *testing.T) {
 	if p.layout != "hd" || len(p.plan.Targets) != 1 || p.plan.Targets[0].Path != want || len(p.targetBaseline) != 0 {
 		t.Fatalf("plan layout=%q targets=%+v baseline=%+v", p.layout, p.plan.Targets, p.targetBaseline)
 	}
-	qualitySwitchRun(t, b, root, p)
-	if got := readTreeFile(t, root, want); !bytes.Equal(got, newHD) {
-		t.Fatalf("HD target = %q", got)
+	if got := qualitySwitchAttempt(t, b, root, delivery, adopted.Record); got.Kind == state.DownloadCommitted {
+		t.Fatalf("switch committed with absent target layout metadata: %+v", got)
 	}
-	if got := readTreeFile(t, root, "hd/Client/WindowsNoEditor/PatcherConfig/Patch_Windows.json"); !strings.Contains(string(got), `"branchName":"PC_160_HD"`) {
-		t.Fatalf("HD bootstrap = %s", got)
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(want))); !os.IsNotExist(err) {
+		t.Fatalf("failed switch created HD target tree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "hd/Client/WindowsNoEditor/PatcherConfig/Patch_Windows.json")); !os.IsNotExist(err) {
+		t.Fatalf("failed switch created HD bootstrap config: %v", err)
 	}
 	for rel, want := range before {
 		if got := readTreeFile(t, root, rel); !bytes.Equal(got, want) {
-			t.Fatalf("FHD file changed during switch: %s = %q, want %q", rel, got, want)
+			t.Fatalf("FHD file changed during failed switch: %s = %q, want %q", rel, got, want)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(root, "Client")); !os.IsNotExist(err) {

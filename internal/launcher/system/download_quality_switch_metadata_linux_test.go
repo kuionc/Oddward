@@ -7,17 +7,13 @@ package system
 import (
 	"bytes"
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
 	"github.com/nerv-base/Oddward/internal/gameres"
-	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
@@ -31,40 +27,6 @@ func qualitySwitchLaunchFixture(t *testing.T) (string, string) {
 	preloadSystemPut(t, root, "hd/Client/WindowsNoEditor/HT/Binaries/Win64/GameLauncher.config", []byte(bridge))
 	const templateRel = "NTELauncher/ResFilesM/1289/PatcherConfig/hd/PatcherConfig.json"
 	return root, templateRel
-}
-
-func qualitySwitchServer(t *testing.T, payload []byte) (*httptest.Server, gameDelivery) {
-	t.Helper()
-	delivery := qualitySwitchDelivery(t, "", "PC_160_HD", "1.6.11", payload)
-	obj := gameres.Object{MD5: delivery.Manifest.Files[0].MD5, Size: delivery.Manifest.Files[0].Size}
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cas, _ := gameres.CASURL(srvURL(r), "PC_160_HD", obj)
-		if r.URL.Path == cas[len(srvURL(r)):] {
-			http.ServeContent(w, r, "synthetic", time.Time{}, bytes.NewReader(payload))
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	delivery.ConfigResponse.Root = srv.URL
-	delivery.ConfigResponse.URL = srv.URL + "/observed-config.xml"
-	return srv, delivery
-}
-
-func qualitySwitchAttempt(t *testing.T, b *GameDownloadBackend, root string, delivery gameDelivery, base gameinstall.InstallRecord) state.Event {
-	t.Helper()
-	ctx := context.Background()
-	p, err := b.buildDownloadPlan(ctx, root, state.DownloadUpdate, delivery, base, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.putPlan(root, p)
-	req := launcher.DownloadRequest{Root: root, Kind: state.DownloadUpdate, Effect: state.Effect{Kind: state.EffectDownloadRun, Token: 1}}
-	if got := b.HandleDownload(ctx, req, nil); got.Kind != state.DownloadVerified {
-		t.Fatalf("run = %+v", got)
-	}
-	req.Effect.Kind = state.EffectDownloadCommit
-	return b.HandleDownload(ctx, req, nil)
 }
 
 func assertFHDStillLaunchable(t *testing.T, root string, store *gameinstall.Store) {
@@ -229,5 +191,38 @@ func TestQualitySwitchSyncFailureRollsBackToFHD(t *testing.T) {
 	top := readTreeFile(t, root, "NTELauncher/ResFilesM/1289/PatcherConfig/PatcherConfig.json")
 	if !bytes.Contains(top, []byte(`"branchName":"PC_160_FHD"`)) {
 		t.Fatalf("failed sync changed top patcher branch: %s", top)
+	}
+}
+
+func TestQualitySwitchRejectsAbsentTargetLayoutMetadata(t *testing.T) {
+	ctx := context.Background()
+	root, _ := qualityOfficialInstall(t, "fhd", "PC_160_FHD", []byte("old-fhd"))
+	before, err := launch.InspectLocal(ctx, root)
+	if err != nil || before.Layout != "fhd" || !before.Patcher.Complete() {
+		t.Fatalf("initial FHD install not launchable: %+v %v", before, err)
+	}
+	srv, delivery := qualitySwitchServer(t, []byte("new-hd-payload"))
+	b := qualitySwitchBackend(t, srv)
+	store, err := b.installStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	adopted, err := store.AdoptQuick(ctx, root, nil)
+	if err != nil || adopted.Record.Branch != "PC_160_FHD" {
+		t.Fatalf("adopt = %+v %v", adopted.Record, err)
+	}
+	if got := qualitySwitchAttempt(t, b, root, delivery, adopted.Record); got.Kind == state.DownloadCommitted {
+		t.Fatalf("switch committed with absent target layout metadata: %+v", got)
+	}
+	rec, err := store.ReadInstall(root)
+	if err != nil || rec.Branch != "PC_160_FHD" || rec.Version != "1.6.10" {
+		t.Fatalf("failed switch changed install record: %+v %v", rec, err)
+	}
+	after, err := launch.InspectLocal(ctx, root)
+	if err != nil || after.Layout != "fhd" || !after.Patcher.Complete() {
+		t.Fatalf("failed switch broke FHD preflight: %+v %v", after, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "hd", "Client", "WindowsNoEditor", "HT", "Content", "Paks", "demo.pak")); !os.IsNotExist(err) {
+		t.Fatalf("failed switch created HD target file: %v", err)
 	}
 }

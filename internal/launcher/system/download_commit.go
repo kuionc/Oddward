@@ -106,19 +106,13 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 	}
 	if p.kind != state.DownloadInstall && p.base.Root != "" && p.layout != gamelayout.Flat &&
 		(p.delivery.Branch != p.base.Branch || baseLayout != p.layout) {
-		present, err := gameinstall.OfficialLayoutPresent(p.root, p.layout)
-		if err != nil {
+		if err := gameinstall.ValidateOfficialLayoutForSwitch(p.root, p.layout, p.delivery.Branch, p.delivery.Config.UpdateBranch); err != nil {
 			return fail(err)
 		}
-		if present {
-			if err := gameinstall.ValidateOfficialLayoutForSwitch(p.root, p.layout, p.delivery.Branch, p.delivery.Config.UpdateBranch); err != nil {
-				return fail(err)
-			}
-			if err := launch.ValidateLayoutLaunch(p.root, p.layout); err != nil {
-				return fail(err)
-			}
-			strictSwitch = true
+		if err := launch.ValidateLayoutLaunch(p.root, p.layout); err != nil {
+			return fail(err)
 		}
+		strictSwitch = true
 	}
 	var metadataBackup *gameinstall.OfficialMetadataBackup
 	if p.kind != state.DownloadInstall && p.base.Root != "" {
