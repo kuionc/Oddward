@@ -57,6 +57,8 @@ func qualityOfficialInstall(t *testing.T, layout, branch string, content []byte)
 	preloadSystemPut(t, root, "NTELauncher/NTEGame.exe", []byte("launcher-placeholder"))
 	preloadSystemPut(t, root, "NTELauncher/Config/Config.ini", []byte("[General]\nOneAppId=1289\n"))
 	preloadSystemPut(t, root, "NTELauncher/WPGameClientSDK_64.dll", []byte("bridge"))
+	bridge := filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll")
+	preloadSystemPut(t, root, contentRel+"/HT/Binaries/Win64/GameLauncher.config", []byte(bridge))
 	return root, exe.Bytes()
 }
 

@@ -23,7 +23,9 @@ import (
 
 func qualitySwitchAddLayout(t *testing.T, root, layout, branch string, content []byte) {
 	t.Helper()
+	bridge := filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll")
 	contentRel := layout + "/Client/WindowsNoEditor"
+	preloadSystemPut(t, root, contentRel+"/HT/Binaries/Win64/GameLauncher.config", []byte(bridge))
 	preloadSystemPut(t, root, contentRel+"/HT/Content/Paks/demo.pak", content)
 	preloadSystemPut(t, root, contentRel+"/PatcherConfig/Patch_Windows.json", []byte(`{"appId":"1289","branchName":"`+branch+`","updateBranchName":"publish_Updata","gameResUrl":["https://example.invalid"],"gameGetServerListUrl":["https://example.invalid/`+layout+`-serverlist.json"]}`))
 	obj := adapterObject(content)

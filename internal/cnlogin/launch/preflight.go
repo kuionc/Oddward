@@ -50,6 +50,56 @@ type Info struct {
 
 type profileResolver func(context.Context, Info, string, string) (cnproto.Profile, error)
 
+// ValidateLayoutLaunch checks the on-disk launch prerequisites for one explicit
+// resource layout without selecting a potentially different layout or running
+// online profile resolution. It is used before a quality switch is published.
+func ValidateLayoutLaunch(root, layout string) error {
+	if !filepath.IsAbs(root) || strings.ContainsRune(root, 0) || !gamelayout.ValidDir(layout) {
+		return ErrFilesMissing
+	}
+	root = filepath.Clean(root)
+	var gameRel string
+	for _, spec := range installLayouts {
+		if spec.layout == layout {
+			gameRel = spec.game
+			break
+		}
+	}
+	if gameRel == "" {
+		return ErrFilesMissing
+	}
+	game := filepath.Join(root, filepath.FromSlash(gameRel))
+	if s, err := os.Stat(game); err != nil || !s.Mode().IsRegular() {
+		return ErrFilesMissing
+	}
+	launcher := filepath.Join(root, "NTELauncher", "NTEGame.exe")
+	if s, err := os.Stat(launcher); err != nil || !s.Mode().IsRegular() {
+		return ErrFilesMissing
+	}
+	if err := checkOneAppID(filepath.Join(root, "NTELauncher", "Config", "Config.ini")); err != nil {
+		return err
+	}
+	data, err := readBounded(filepath.Join(filepath.Dir(game), "GameLauncher.config"), 32768)
+	if err != nil {
+		return ErrFilesMissing
+	}
+	pointer, err := pointerText(data)
+	if err != nil {
+		return ErrFilesMissing
+	}
+	bridge, err := resolveBridgePath(root, pointer)
+	if err != nil {
+		return err
+	}
+	if s, err := os.Stat(bridge); err != nil || !s.Mode().IsRegular() {
+		return ErrFilesMissing
+	}
+	if !readPatcherForLayout(root, layout).Complete() {
+		return ErrPatcherConfig
+	}
+	return nil
+}
+
 // Inspect never modifies the install. Unknown builds require online verification.
 // Prepare additionally checks running processes and acquires the instance gate.
 func Inspect(ctx context.Context, root string) (Info, error) {

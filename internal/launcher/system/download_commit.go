@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/gamedl"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
 	"github.com/nerv-base/Oddward/internal/gamelayout"
@@ -94,6 +95,44 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 	store, err := b.installStore()
 	if err != nil {
 		return fail(err)
+	}
+	strictSwitch := false
+	baseLayout := ""
+	for _, target := range p.base.Targets {
+		if layout, ok := gamelayout.PathLayout(target.Path); ok {
+			baseLayout = layout
+			break
+		}
+	}
+	if p.kind != state.DownloadInstall && p.base.Root != "" && p.layout != gamelayout.Flat &&
+		(p.delivery.Branch != p.base.Branch || baseLayout != p.layout) {
+		present, err := gameinstall.OfficialLayoutPresent(p.root, p.layout)
+		if err != nil {
+			return fail(err)
+		}
+		if present {
+			if err := gameinstall.ValidateOfficialLayoutForSwitch(p.root, p.layout, p.delivery.Branch, p.delivery.Config.UpdateBranch); err != nil {
+				return fail(err)
+			}
+			if err := launch.ValidateLayoutLaunch(p.root, p.layout); err != nil {
+				return fail(err)
+			}
+			strictSwitch = true
+		}
+	}
+	var metadataBackup *gameinstall.OfficialMetadataBackup
+	if p.kind != state.DownloadInstall && p.base.Root != "" {
+		metadataBackup, err = gameinstall.BackupOfficialMetadata(p.root)
+		if err != nil {
+			return fail(err)
+		}
+	}
+	metadataTouched := false
+	restoreMetadata := func() error {
+		if !metadataTouched || metadataBackup == nil {
+			return nil
+		}
+		return metadataBackup.Restore()
 	}
 	candidate := gameinstall.InstallRecord{
 		Schema: 2, InstallKey: p.key, Root: p.root, Mode: "oddward", State: "ready", Branch: p.delivery.Branch, Version: p.delivery.Config.ResVersion, ListHash: p.delivery.Config.ListHash,
@@ -195,6 +234,35 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		report(state.Event{Kind: state.DownloadCommitStart})
 		return nil
 	}
+	if metadataBackup != nil {
+		input.BeforePublish = func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			metadataTouched = true
+			if err := gameinstall.SyncOfficialMetadataForLayout(ctx, p.root, p.layout, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags); err != nil {
+				if rerr := restoreMetadata(); rerr != nil {
+					return errors.Join(err, rerr)
+				}
+				return err
+			}
+			if strictSwitch {
+				if err := gameinstall.VerifyOfficialLayoutForSwitch(p.root, p.layout, p.delivery.Branch, p.delivery.Config.UpdateBranch); err != nil {
+					if rerr := restoreMetadata(); rerr != nil {
+						return errors.Join(err, rerr)
+					}
+					return err
+				}
+				if err := launch.ValidateLayoutLaunch(p.root, p.layout); err != nil {
+					if rerr := restoreMetadata(); rerr != nil {
+						return errors.Join(err, rerr)
+					}
+					return err
+				}
+			}
+			return nil
+		}
+	}
 	meter := newThroughputMeter()
 	var lastBytes int64
 	input.Progress = func(tp gameinstall.TxnProgress) {
@@ -236,6 +304,9 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 	}
 	status, err := store.Commit(ctx, input)
 	if err != nil && !(status.Published && !status.LaunchBlocked && errors.Is(err, gameinstall.ErrCleanupPending)) {
+		if rerr := restoreMetadata(); rerr != nil {
+			err = errors.Join(err, rerr)
+		}
 		if !commitStarted {
 			return fail(err)
 		}
@@ -245,7 +316,13 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		return event, err
 	}
 	if !status.Published || status.LaunchBlocked {
-		return event, gameinstall.ErrRecoveryRequired
+		if rerr := restoreMetadata(); rerr != nil {
+			err = errors.Join(err, rerr)
+		}
+		if err == nil {
+			err = gameinstall.ErrRecoveryRequired
+		}
+		return event, err
 	}
 	// The installation record is committed, but the success event may only be
 	// published once every remaining step succeeded: a failure here must surface
@@ -257,15 +334,15 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		if err := publishRuntimeComponents(p.root); err != nil {
 			return event, err
 		}
+		if err := gameinstall.SyncOfficialMetadataForLayout(ctx, p.root, p.layout, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags); err != nil {
+			return event, err
+		}
 	}
 	if p.kind == state.DownloadPreload {
 		if err = b.preloadCommitted(ctx, p); err != nil {
 			return event, err
 		}
 	}
-	// Best effort after publication. A fresh runtime may include a default
-	// PatcherConfig.json even when there is no PatcherSDK user data yet.
-	_ = gameinstall.SyncOfficialMetadataForLayout(ctx, p.root, p.layout, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags)
 	event.Kind, event.Message, event.Branch = state.DownloadCommitted, candidate.Version, candidate.Branch
 	if p.kind == state.DownloadPreload {
 		event.Kind = state.PreloadApplied
