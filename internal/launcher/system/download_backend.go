@@ -29,12 +29,15 @@ type GameDownloadBackend struct {
 		limit int64
 		pause bool
 	}
-	DB             *database.DB
-	StateRoot      string
-	Settings       *launchsettings.Store
-	Client         *http.Client
-	Version        string
-	roots          []string
+	DB        *database.DB
+	StateRoot string
+	Settings  *launchsettings.Store
+	Client    *http.Client
+	Version   string
+	roots     []string
+	// PrefixForRoot supplies the selected Proton prefix for Linux quality
+	// switch preflight so bridge pointers use the actual drive mapping.
+	PrefixForRoot  func(root string) string
 	processes      func(context.Context) (downloadProcesses, error)
 	patchSample    func() patchPressure
 	free           func(string) (int64, error)

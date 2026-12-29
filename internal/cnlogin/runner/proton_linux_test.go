@@ -59,6 +59,7 @@ func testProton(t *testing.T, script string, extraEnv ...string) (Proton, string
 }
 
 func TestToWindowsPath(t *testing.T) {
+	prefix := filepath.Join(t.TempDir(), "uninitialized-prefix")
 	cases := map[string]string{
 		"/":                     `Z:\`,
 		"/home/asuna/Games/a b": `Z:\home\asuna\Games\a b`,
@@ -66,13 +67,13 @@ func TestToWindowsPath(t *testing.T) {
 		"/home/../opt/data":     `Z:\opt\data`,
 	}
 	for input, want := range cases {
-		got, err := ToWindowsPath(input)
+		got, err := ToWindowsPath(prefix, input)
 		if err != nil || got != want {
 			t.Errorf("ToWindowsPath(%q) = %q, %v; want %q", input, got, err, want)
 		}
 	}
 	for _, input := range []string{"", "relative/path", "/bad\x00path"} {
-		if _, err := ToWindowsPath(input); !errors.Is(err, ErrInvalidPath) {
+		if _, err := ToWindowsPath(prefix, input); !errors.Is(err, ErrInvalidPath) {
 			t.Errorf("ToWindowsPath(%q) error = %v", input, err)
 		}
 	}
@@ -152,7 +153,7 @@ exec sleep 30
 	})
 
 	args := strings.Split(strings.TrimSpace(waitFile(t, argsPath)), "\n")
-	wantWin, err := ToWindowsPath(helper)
+	wantWin, err := ToWindowsPath(cfg.CompatData, helper)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ exec "$@"
 		t.Fatalf("wrapper process failed: %v", err)
 	}
 	gotArgs := strings.Split(strings.TrimSpace(waitFile(t, argsPath)), "\n")
-	wantWin, err := ToWindowsPath(helper)
+	wantWin, err := ToWindowsPath(cfg.CompatData, helper)
 	if err != nil {
 		t.Fatal(err)
 	}

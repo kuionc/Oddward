@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/cnproto"
+	"github.com/nerv-base/Oddward/internal/cnlogin/winepath"
 	"github.com/nerv-base/Oddward/internal/gamelayout"
 )
 
@@ -54,6 +55,13 @@ type profileResolver func(context.Context, Info, string, string) (cnproto.Profil
 // resource layout without selecting a potentially different layout or running
 // online profile resolution. It is used before a quality switch is published.
 func ValidateLayoutLaunch(root, layout string) error {
+	return ValidateLayoutLaunchWithPrefix(root, layout, "")
+}
+
+// ValidateLayoutLaunchWithPrefix is ValidateLayoutLaunch with the selected
+// Proton prefix so a remapped Z: bridge pointer resolves through the same
+// mapping as the game root and helper.
+func ValidateLayoutLaunchWithPrefix(root, layout, prefix string) error {
 	if !filepath.IsAbs(root) || strings.ContainsRune(root, 0) || !gamelayout.ValidDir(layout) {
 		return ErrFilesMissing
 	}
@@ -87,7 +95,7 @@ func ValidateLayoutLaunch(root, layout string) error {
 	if err != nil {
 		return ErrFilesMissing
 	}
-	bridge, err := resolveBridgePath(root, pointer)
+	bridge, err := resolveBridgePath(root, prefix, pointer)
 	if err != nil {
 		return err
 	}
@@ -106,6 +114,10 @@ func Inspect(ctx context.Context, root string) (Info, error) {
 	return inspect(ctx, root, officialSDK.resolve)
 }
 func inspect(ctx context.Context, root string, resolve profileResolver) (Info, error) {
+	return inspectWithPrefix(ctx, root, "", resolve)
+}
+
+func inspectWithPrefix(ctx context.Context, root, prefix string, resolve profileResolver) (Info, error) {
 	if err := ctx.Err(); err != nil {
 		return Info{}, err
 	}
@@ -139,7 +151,7 @@ func inspect(ctx context.Context, root string, resolve profileResolver) (Info, e
 	if err != nil {
 		return Info{}, ErrFilesMissing
 	}
-	bridge, err := resolveBridgePath(root, pointer)
+	bridge, err := resolveBridgePath(root, prefix, pointer)
 	if err != nil {
 		return Info{}, err
 	}
@@ -252,9 +264,10 @@ func isWindowsDrivePath(s string) bool {
 }
 
 // resolveBridgePath validates the absolute bridge pointer in
-// GameLauncher.config. Inside a Wine/Proton prefix the pointer names a C: path
-// while the launcher inspects the local drive_c directory.
-func resolveBridgePath(root, raw string) (string, error) {
+// GameLauncher.config. On Linux a Windows pointer is resolved through the
+// selected prefix's actual dosdevices mappings; an absolute host path is
+// accepted for migrated installs. The resolved bridge must stay inside root.
+func resolveBridgePath(root, prefix, raw string) (string, error) {
 	bridge := strings.TrimSpace(raw)
 	if bridge == "" || strings.ContainsRune(bridge, 0) {
 		return "", ErrFilesMissing
@@ -279,47 +292,47 @@ func resolveBridgePath(root, raw string) (string, error) {
 		}
 		return candidate, nil
 	}
-	if runtime.GOOS != "windows" {
-		if strings.HasPrefix(strings.ToUpper(bridge), `Z:\`) || strings.HasPrefix(strings.ToUpper(bridge), `Z:/`) {
-			rest := strings.TrimLeft(strings.ReplaceAll(bridge[3:], `\`, "/"), "/")
-			candidate := filepath.Clean("/" + rest)
-			if candidate == "/" {
-				return "", ErrFilesMissing
-			}
-			return validateCandidate(candidate)
+	if runtime.GOOS == "windows" {
+		if !isWindowsDrivePath(bridge) {
+			return "", ErrFilesMissing
 		}
-		if filepath.IsAbs(bridge) && !isWindowsDrivePath(bridge) {
-			return validateCandidate(filepath.Clean(bridge))
-		}
+		return filepath.Clean(bridge), nil
+	}
+	if filepath.IsAbs(bridge) && !isWindowsDrivePath(bridge) {
+		return validateCandidate(filepath.Clean(bridge))
 	}
 	if !isWindowsDrivePath(bridge) {
 		return "", ErrFilesMissing
 	}
-	if runtime.GOOS == "windows" {
-		return filepath.Clean(bridge), nil
+	if strings.TrimSpace(prefix) == "" {
+		prefix = winepath.InferPrefix(root)
 	}
-	driveC := driveCDirectory(root)
-	if driveC == "" {
+	try := func(p string) (string, error) {
+		candidate, err := winepath.WindowsToHost(p, bridge)
+		if err != nil {
+			return "", err
+		}
+		if candidate == "" || candidate == string(filepath.Separator) {
+			return "", ErrFilesMissing
+		}
+		return validateCandidate(candidate)
+	}
+	candidate, err := try(prefix)
+	if err == nil {
+		return candidate, nil
+	}
+	if errors.Is(err, winepath.ErrInvalidMapping) {
 		return "", ErrFilesMissing
 	}
-	rest := path.Clean("/" + strings.ReplaceAll(bridge[3:], `\`, "/"))
-	if rest == "/" {
-		return "", ErrFilesMissing
-	}
-	candidate := filepath.Join(driveC, filepath.FromSlash(strings.TrimPrefix(rest, "/")))
-	return validateCandidate(candidate)
-}
-
-func driveCDirectory(root string) string {
-	clean := filepath.Clean(root)
-	sep := string(filepath.Separator)
-	parts := strings.Split(clean, sep)
-	for i, part := range parts {
-		if strings.EqualFold(part, "drive_c") {
-			return strings.Join(parts[:i+1], sep)
+	// A C: pointer in an install moved away from the originally inferred
+	// prefix still names the bridge inside root. Try the prefix enclosing root
+	// as long as the selected prefix has no broken mapping.
+	if inferred := winepath.InferPrefix(root); inferred != "" && inferred != prefix {
+		if fallback, ferr := try(inferred); ferr == nil {
+			return fallback, nil
 		}
 	}
-	return ""
+	return "", ErrFilesMissing
 }
 
 func pathWithin(root, candidate string) bool {

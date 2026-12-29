@@ -5,6 +5,7 @@
 package launch
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -146,5 +147,39 @@ func TestResolveWindowsRootUsesDosdevicesZMapping(t *testing.T) {
 				t.Fatalf("broken Z mapping = %v, want ErrWindowsRootMismatch", err)
 			}
 		})
+	}
+}
+
+func TestResolveWindowsRootAllowsUninitializedDefaultPrefix(t *testing.T) {
+	base := t.TempDir()
+	prefix := filepath.Join(base, "not-created-yet", "prefix")
+	root := filepath.Join(base, "Games", "NTE")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ResolveWindowsRoot(root, prefix, "")
+	want := `Z:` + strings.ReplaceAll(root, "/", `\`)
+	if err != nil || got != want {
+		t.Fatalf("uninitialized prefix mapping = %q, %v; want %q", got, err, want)
+	}
+	client := filepath.Join(root, "fhd", "Client")
+	bin := filepath.Join(client, "WindowsNoEditor", "HT", "Binaries", "Win64")
+	f := linuxInstall{
+		root: root, game: filepath.Join(bin, "HTGame.exe"),
+		pointer: filepath.Join(bin, "GameLauncher.config"),
+		bridge:  filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll"),
+		version: filepath.Join(root, "NTELauncher", "UserData", "Patcher", "fhd", "PatcherSDK", "config.xml"),
+	}
+	writeLinuxTestFile(t, f.game, "game-placeholder")
+	writeLinuxTestFile(t, filepath.Join(root, "NTELauncher", "NTEGame.exe"), "launcher-placeholder")
+	writeLinuxTestFile(t, filepath.Join(root, "NTELauncher", "Config", "Config.ini"), "[General]\nOneAppId=1289\n")
+	writeLinuxTestFile(t, f.bridge, "bridge-placeholder")
+	writeLinuxTestFile(t, f.pointer, `Z:`+strings.ReplaceAll(filepath.Clean(f.bridge), "/", `\`)+"\n")
+	writeLinuxTestFile(t, f.version, "<config><ResVersion>1.6.9</ResVersion></config>")
+	patcherConfig := filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")
+	writeLinuxTestFile(t, filepath.Join(patcherConfig, "PatcherPath.json"), "{}")
+	writeLinuxTestFile(t, filepath.Join(patcherConfig, "fhd", "PatcherConfig.json"), `{"appId":"1289"}`)
+	if info, err := InspectLocalWithPrefix(context.Background(), f.root, prefix); err != nil || info.Bridge != f.bridge {
+		t.Fatalf("first launch preflight with uninitialized prefix = %+v, %v", info, err)
 	}
 }

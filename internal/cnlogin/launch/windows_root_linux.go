@@ -7,10 +7,11 @@ package launch
 import (
 	"errors"
 	"fmt"
-	"os"
 	pathpkg "path"
 	"path/filepath"
 	"strings"
+
+	"github.com/nerv-base/Oddward/internal/cnlogin/winepath"
 )
 
 // ErrWindowsRootMismatch reports that an explicit Windows game root does not
@@ -92,77 +93,14 @@ func ResolveWindowsRoot(root, prefix, configured string) (string, error) {
 	return string(drive) + `:\` + strings.ReplaceAll(rel, string(filepath.Separator), `\`), nil
 }
 
+func driveBase(prefix string, drive byte) (string, bool, error) {
+	base, ok, err := winepath.DriveBase(prefix, drive)
+	if err != nil {
+		return "", false, fmt.Errorf("%w: %v", ErrWindowsRootMismatch, err)
+	}
+	return base, ok, nil
+}
+
 func isASCIIAlpha(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-// driveBase resolves one Windows drive letter for prefix. Existing
-// dosdevices/<letter>: mappings take precedence (including remapped Z:);
-// otherwise C falls back to drive_c and Z falls back to Wine's host root /.
-func driveBase(prefix string, drive byte) (string, bool, error) {
-	prefix = strings.TrimSpace(prefix)
-	if prefix == "" || !filepath.IsAbs(prefix) || strings.ContainsAny(prefix, "\x00\r\n") {
-		return "", false, nil
-	}
-	resolved, err := filepath.EvalSymlinks(prefix)
-	if err != nil {
-		return "", false, nil
-	}
-	for _, dir := range []string{filepath.Join(resolved, "dosdevices"), filepath.Join(resolved, "pfx", "dosdevices")} {
-		entry := filepath.Join(dir, strings.ToLower(string(drive))+":")
-		info, lerr := os.Lstat(entry)
-		if errors.Is(lerr, os.ErrNotExist) {
-			continue
-		}
-		if lerr != nil || info.Mode()&os.ModeSymlink == 0 {
-			return "", false, ErrWindowsRootMismatch
-		}
-		target, terr := filepath.EvalSymlinks(entry)
-		if terr != nil {
-			return "", false, ErrWindowsRootMismatch
-		}
-		st, serr := os.Stat(target)
-		if serr != nil || !st.IsDir() {
-			return "", false, ErrWindowsRootMismatch
-		}
-		return filepath.Clean(target), true, nil
-	}
-	switch drive {
-	case 'C':
-		if driveC := prefixDriveC(prefix); driveC != "" {
-			return driveC, true, nil
-		}
-		return "", false, nil
-	case 'Z':
-		return string(filepath.Separator), true, nil
-	default:
-		return "", false, nil
-	}
-}
-
-// prefixDriveC locates the selected prefix's real C drive directory. Both the
-// Faugus layout (<prefix>/drive_c) and the standard Proton layout
-// (<prefix>/pfx/drive_c) are supported.
-func prefixDriveC(prefix string) string {
-	prefix = strings.TrimSpace(prefix)
-	if prefix == "" || !filepath.IsAbs(prefix) || strings.ContainsAny(prefix, "\x00\r\n") {
-		return ""
-	}
-	resolved, err := filepath.EvalSymlinks(prefix)
-	if err != nil {
-		return ""
-	}
-	for _, candidate := range []string{
-		filepath.Join(resolved, "drive_c"),
-		filepath.Join(resolved, "pfx", "drive_c"),
-	} {
-		info, lerr := os.Lstat(candidate)
-		if lerr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
-		if real, rerr := filepath.EvalSymlinks(candidate); rerr == nil {
-			return real
-		}
-	}
-	return ""
 }

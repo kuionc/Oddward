@@ -43,7 +43,13 @@ func (d *sdkDiscovery) resolve(_ context.Context, _ Info, launcher, bridge strin
 // SDK hash is not rejected here: the Windows helper inside the Proton prefix
 // performs the authoritative SDK verification before starting the game.
 func InspectLocal(ctx context.Context, root string) (Info, error) {
-	info, err := inspect(ctx, root, func(_ context.Context, _ Info, launcher, bridge string) (cnproto.Profile, error) {
+	return InspectLocalWithPrefix(ctx, root, "")
+}
+
+// InspectLocalWithPrefix inspects an installation with the selected Proton
+// prefix so C:/Z: bridge pointers resolve through its dosdevices mappings.
+func InspectLocalWithPrefix(ctx context.Context, root, prefix string) (Info, error) {
+	info, err := inspectWithPrefix(ctx, root, prefix, func(_ context.Context, _ Info, launcher, bridge string) (cnproto.Profile, error) {
 		if p, err := cnproto.ResolveProfile(launcher, bridge); err == nil {
 			return p, nil
 		}

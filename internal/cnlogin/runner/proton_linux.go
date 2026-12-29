@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/nerv-base/Oddward/internal/cnlogin/winepath"
 )
 
 const defaultTerminateGrace = 2 * time.Second
@@ -116,18 +118,18 @@ func (p Proton) resolve() (resolvedProto, error) {
 	}, nil
 }
 
-// ToWindowsPath converts an absolute Linux path into the Windows Z: path Wine
-// and Proton expose for the Linux filesystem root. It is intentionally pure:
-// no external winepath process is started.
-func ToWindowsPath(path string) (string, error) {
+// ToWindowsPath converts an absolute host path into the Windows path seen
+// inside prefix using the same dosdevices resolver as the game root and bridge
+// pointer. A remapped Z: that does not cover the path fails closed.
+func ToWindowsPath(prefix, path string) (string, error) {
 	if path == "" || !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
 		return "", ErrInvalidPath
 	}
-	clean := filepath.Clean(path)
-	if clean == "/" {
-		return `Z:\`, nil
+	win, err := winepath.HostToWindows(prefix, path)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrInvalidPath, err)
 	}
-	return `Z:` + strings.ReplaceAll(clean, "/", `\`), nil
+	return win, nil
 }
 
 // ReservedProtonEnvKey reports variables controlled by Oddward's Proton launch
@@ -231,7 +233,7 @@ func (p Proton) command(ctx context.Context, helperPath string, helperEnv []stri
 	if err != nil {
 		return nil, err
 	}
-	helperWin, err := ToWindowsPath(helperPath)
+	helperWin, err := ToWindowsPath(r.compatData, helperPath)
 	if err != nil {
 		return nil, err
 	}

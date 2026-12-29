@@ -143,7 +143,11 @@ func (b *linuxManagedBackend) Locate(ctx context.Context, path string) (string, 
 	if err != nil {
 		return "", linuxPrepareError(err)
 	}
-	info, err := launch.InspectLocal(ctx, root)
+	prefix := ""
+	if b.proton != nil {
+		prefix = b.proton.currentPrefix(root)
+	}
+	info, err := launch.InspectLocalWithPrefix(ctx, root, prefix)
 	if err != nil {
 		return "", linuxPrepareError(err)
 	}
@@ -740,6 +744,7 @@ func main() {
 	mainShell.ProtonBackend = protonRuntime
 	mainShell.AccountStorageBackend = accountBackendRuntime
 	if downloads != nil {
+		downloads.PrefixForRoot = protonRuntime.currentPrefix
 		mainShell.GameDownloads = downloads
 		mainShell.MigrateGame = downloads.MigrateGame
 		mainShell.GameUsage = downloads.GameUsage

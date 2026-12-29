@@ -30,6 +30,13 @@ import (
 // but cannot be read or parsed: overwriting it would destroy local configuration.
 var errDownloadBootstrapConfig = errors.New("安装目录中的启动配置无法读取，已中止更新以避免覆盖现有设置")
 
+func (b *GameDownloadBackend) prefixForRoot(root string) string {
+	if b != nil && b.PrefixForRoot != nil {
+		return b.PrefixForRoot(root)
+	}
+	return ""
+}
+
 func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.DownloadRequest, event state.Event, report func(state.Event)) (result state.Event, resultErr error) {
 	event.Kind = state.DownloadRecoveryNeeded
 	p := b.getPlan(req.Root)
@@ -109,7 +116,7 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		if err := gameinstall.ValidateOfficialLayoutForSwitch(p.root, p.layout, p.delivery.Branch, p.delivery.Config.UpdateBranch); err != nil {
 			return fail(err)
 		}
-		if err := launch.ValidateLayoutLaunch(p.root, p.layout); err != nil {
+		if err := launch.ValidateLayoutLaunchWithPrefix(p.root, p.layout, b.prefixForRoot(p.root)); err != nil {
 			return fail(err)
 		}
 		strictSwitch = true
@@ -247,7 +254,7 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 					}
 					return err
 				}
-				if err := launch.ValidateLayoutLaunch(p.root, p.layout); err != nil {
+				if err := launch.ValidateLayoutLaunchWithPrefix(p.root, p.layout, b.prefixForRoot(p.root)); err != nil {
 					if rerr := restoreMetadata(); rerr != nil {
 						return errors.Join(err, rerr)
 					}

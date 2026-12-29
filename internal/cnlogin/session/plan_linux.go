@@ -68,7 +68,7 @@ func Prepare(ctx context.Context, cfg Config) (*Plan, error) {
 	if cfg.Proton == nil {
 		return nil, errors.New("cnlogin/session: proton configuration is required")
 	}
-	info, err := launch.InspectLocal(ctx, cfg.Root)
+	info, err := launch.InspectLocalWithPrefix(ctx, cfg.Root, cfg.Proton.CompatData)
 	if err != nil {
 		return nil, err
 	}
