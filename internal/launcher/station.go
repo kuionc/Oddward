@@ -76,6 +76,12 @@ func (s *Shell) stationWindow(previous state.Model) {
 
 func (s *Shell) WindowOperated() { s.station.hidden = false }
 
+// TrayUsable reports whether hiding the window leaves a tray host able to
+// restore it.
+func (s *Shell) TrayUsable() bool {
+	return s.TrayAvailable == nil || s.TrayAvailable()
+}
+
 func (s *Shell) syncStation() {
 	t := &s.station
 	if t.results == nil {

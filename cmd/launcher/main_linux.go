@@ -1195,14 +1195,14 @@ func main() {
 			}
 		}
 		installLinuxWindowControls(w, mainShell)
+		mainShell.TrayAvailable = trayHostAvailable
+		installTray(w, mainShell)
 		mainShell.RequestFrame = w.Invalidate
 		// Source starts async reads only after RequestFrame is bound so results
 		// always wake the UI thread.
 		mainShell.Source = announcements
 		w.Invalidate()
-		w.OnClose(func(_ *mygo.CloseEvent) {
-			mainShell.Dispose()
-		})
+		installLinuxWindowClose(w, mainShell, mainShell.Dispose)
 	})
 	mygo.App.OnWindowAllClosed(func() {
 		mygo.App.Quit()

@@ -658,7 +658,7 @@ func main() {
 			if s.Model.Closed {
 				return
 			}
-			if s.Model.CloseToTray {
+			if s.Model.CloseToTray && s.TrayUsable() {
 				e.PreventDefault()
 				s.WindowOperated()
 				w.Hide()

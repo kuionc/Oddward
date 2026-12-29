@@ -214,7 +214,10 @@ type Shell struct {
 	// HideWindow keeps Oddward running in the tray; OpenFolder reveals a
 	// folder in Explorer. Both are nil in tests and headless builds.
 	HideWindow func()
-	OpenFolder func(string)
+	// TrayAvailable reports whether a tray host can restore a hidden window.
+	// Nil means no extra platform condition beyond HideWindow/ShowWindow.
+	TrayAvailable func() bool
+	OpenFolder    func(string)
 	// OpenURL sends a link to the system browser.
 	OpenURL func(string)
 	// SaveUIChoices persists the two launcher window and theming choices.
