@@ -103,3 +103,41 @@ func TestAccountBackendReducerApplyDetectAndErrors(t *testing.T) {
 		t.Fatalf("detect failed = %+v", failedDetect.Proton.Account)
 	}
 }
+
+func TestAccountBackendLateDetectCannotOverwriteSavedSelection(t *testing.T) {
+	m := InitialNormal()
+	m.Page, m.SettingsSection = LauncherSettings, SettingsProton
+	m, fx := Reduce(m, Event{Kind: AccountBackendDetect})
+	if len(fx) != 1 || fx[0].Kind != EffectDetectAccountBackend {
+		t.Fatalf("detect effect = %+v", fx)
+	}
+	detectToken := m.Proton.Account.DetectRequest
+	m, _ = Reduce(m, Event{Kind: AccountBackendApply, AccountBackend: "bitwarden"})
+	if m.Proton.Account.Detecting || m.Proton.Account.DetectRequest == detectToken {
+		t.Fatalf("save did not invalidate in-flight detect: %+v", m.Proton.Account)
+	}
+	saveToken := m.Proton.Account.Request
+	m, _ = Reduce(m, Event{Kind: AccountBackendSaved, Token: saveToken, AccountBackend: "bitwarden"})
+	if m.Proton.Account.Status.Stored != "bitwarden" || m.Proton.Account.Status.Effective != "bitwarden" {
+		t.Fatalf("saved selection = %+v", m.Proton.Account.Status)
+	}
+	oldStatus := AccountBackendStatus{Stored: "auto", Effective: "auto", SecretServiceError: "old probe"}
+	m, late := Reduce(m, Event{Kind: AccountBackendDetected, Token: detectToken, AccountStorage: oldStatus})
+	if len(late) != 0 || m.Proton.Account.Status.Stored != "bitwarden" || m.Proton.Account.Status.Effective != "bitwarden" {
+		t.Fatalf("late detect overwrote saved selection: %+v", m.Proton.Account.Status)
+	}
+	m, late = Reduce(m, Event{Kind: AccountBackendDetectFailed, Token: detectToken, Message: "late error"})
+	if len(late) != 0 || m.Proton.Account.DetectError != "" {
+		t.Fatalf("late detect failure changed state: %+v", m.Proton.Account)
+	}
+	// A fresh probe after saving must report the saved selection, including
+	// after a restart where the preference file is loaded again.
+	m, fx = Reduce(m, Event{Kind: AccountBackendDetect})
+	if len(fx) != 1 || fx[0].Token != m.Proton.Account.DetectRequest {
+		t.Fatalf("fresh detect effect = %+v", fx)
+	}
+	m, _ = Reduce(m, Event{Kind: AccountBackendDetected, Token: m.Proton.Account.DetectRequest, AccountStorage: AccountBackendStatus{Stored: "bitwarden", Effective: "bitwarden", ActiveStorageKind: "memory"}})
+	if m.Proton.Account.Status.Stored != "bitwarden" || m.Proton.Account.Status.Effective != "bitwarden" {
+		t.Fatalf("fresh detect selection = %+v", m.Proton.Account.Status)
+	}
+}

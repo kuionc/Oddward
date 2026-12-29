@@ -10,6 +10,7 @@ import (
 	_ "image/png"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -278,6 +279,8 @@ type Shell struct {
 	PickProtonPrefix        func(context.Context) (string, error)
 	PickProtonHelper        func(context.Context) (string, error)
 	workOut                 chan state.Event
+	accountDetectMu         sync.Mutex
+	accountDetectCancel     context.CancelFunc
 	updateProgress          chan state.Event
 	updateAutoChecked       bool
 	// CheckInBackend signs and reads the saved Tajiduo link. A nil backend
@@ -489,8 +492,31 @@ func (s *Shell) apply(fx []state.Effect) {
 	}
 }
 
+// cancelAccountDetect stops any in-flight account backend probe. Saving a new
+// backend or disposing the shell calls it.
+func (s *Shell) cancelAccountDetect() {
+	s.accountDetectMu.Lock()
+	cancel := s.accountDetectCancel
+	s.accountDetectCancel = nil
+	s.accountDetectMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *Shell) setAccountDetectCancel(cancel context.CancelFunc) {
+	s.accountDetectMu.Lock()
+	previous := s.accountDetectCancel
+	s.accountDetectCancel = cancel
+	s.accountDetectMu.Unlock()
+	if previous != nil {
+		previous()
+	}
+}
+
 func (s *Shell) Dispose() {
 	s.stopAllTimers()
+	s.cancelAccountDetect()
 	s.cancel()
 	s.resetBackgroundLoad()
 	s.library.work.Wait()

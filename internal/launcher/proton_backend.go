@@ -4,9 +4,12 @@ package launcher
 
 import (
 	"context"
+	"time"
 
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
+
+const accountBackendProbeTimeout = 3 * time.Second
 
 // ProtonSettingsBackend persists Linux Proton launch settings and detects the
 // locally installed Proton and wrapper capabilities. It is nil on Windows.
@@ -57,6 +60,7 @@ func (s *Shell) applyProtonEffect(f state.Effect) bool {
 			s.Dispatch(state.Event{Kind: state.AccountBackendSaveFailed, Token: token, Message: Localize("当前平台不支持账号存储设置")})
 			return true
 		}
+		s.cancelAccountDetect()
 		s.startWork(s.workOut, func(ctx context.Context) state.Event {
 			if err := backend.SaveAccountStorage(ctx, choice); err != nil {
 				return state.Event{Kind: state.AccountBackendSaveFailed, Token: token, Message: err.Error()}
@@ -70,13 +74,25 @@ func (s *Shell) applyProtonEffect(f state.Effect) bool {
 			s.Dispatch(state.Event{Kind: state.AccountBackendDetectFailed, Token: token, Message: Localize("当前平台不支持账号存储设置")})
 			return true
 		}
-		s.startWork(s.workOut, func(ctx context.Context) state.Event {
-			status, err := backend.DetectAccountStorage(ctx)
+		probeCtx, cancel := context.WithTimeout(s.ctx, accountBackendProbeTimeout)
+		s.setAccountDetectCancel(cancel)
+		go func() {
+			status, err := backend.DetectAccountStorage(probeCtx)
+			var ev state.Event
 			if err != nil {
-				return state.Event{Kind: state.AccountBackendDetectFailed, Token: token, Message: err.Error()}
+				ev = state.Event{Kind: state.AccountBackendDetectFailed, Token: token, Message: err.Error()}
+			} else {
+				ev = state.Event{Kind: state.AccountBackendDetected, Token: token, AccountStorage: status}
 			}
-			return state.Event{Kind: state.AccountBackendDetected, Token: token, AccountStorage: status}
-		})
+			select {
+			case s.workOut <- ev:
+				if wake := s.wake; wake != nil && s.ctx.Err() == nil {
+					wake()
+				}
+			case <-s.ctx.Done():
+			}
+			cancel()
+		}()
 		return true
 	default:
 		return false

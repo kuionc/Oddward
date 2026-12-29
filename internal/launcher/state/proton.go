@@ -197,6 +197,11 @@ func reduceProton(m Model, e Event) (Model, []Effect, bool) {
 		}
 		a.Request++
 		a.Saving, a.Saved, a.Error = true, false, ""
+		// Saving a new selection invalidates any probe already in flight. Its
+		// Detected/DetectFailed event carries the old DetectRequest and is
+		// ignored instead of overwriting the newly saved Stored/Effective.
+		a.DetectRequest++
+		a.Detecting, a.DetectError = false, ""
 		return m, []Effect{{Kind: EffectSaveAccountBackend, Token: a.Request, AccountBackend: e.AccountBackend}}, true
 	case AccountBackendSaved:
 		a := &st.Account
@@ -221,7 +226,7 @@ func reduceProton(m Model, e Event) (Model, []Effect, bool) {
 		return m, nil, true
 	case AccountBackendDetect:
 		a := &st.Account
-		if m.Page != LauncherSettings || m.Overlay != NoOverlay || m.SettingsSection != SettingsProton || a.Detecting || a.Saving {
+		if a.Detecting || a.Saving {
 			break
 		}
 		a.DetectRequest++
@@ -229,7 +234,7 @@ func reduceProton(m Model, e Event) (Model, []Effect, bool) {
 		return m, []Effect{{Kind: EffectDetectAccountBackend, Token: a.DetectRequest}}, true
 	case AccountBackendDetected:
 		a := &st.Account
-		if e.Token != a.DetectRequest || !a.Detecting {
+		if e.Token != a.DetectRequest || !a.Detecting || a.Saving {
 			break
 		}
 		a.Detecting, a.DetectError = false, ""
@@ -238,7 +243,7 @@ func reduceProton(m Model, e Event) (Model, []Effect, bool) {
 		return m, nil, true
 	case AccountBackendDetectFailed:
 		a := &st.Account
-		if e.Token != a.DetectRequest || !a.Detecting {
+		if e.Token != a.DetectRequest || !a.Detecting || a.Saving {
 			break
 		}
 		a.Detecting, a.DetectError = false, e.Message

@@ -719,9 +719,11 @@ func main() {
 		Settings: protonRuntime.currentSettings(), Capabilities: protonDetection.Capabilities,
 		Candidates: protonDetection.Candidates, CandidateCount: protonDetection.CandidateCount, Loaded: true,
 	}
-	if status, detectErr := accountBackendRuntime.DetectAccountStorage(ctx); detectErr != nil {
-		model.Proton.Account.DetectError = detectErr.Error()
+	if status, statusErr := accountBackendRuntime.StatusAccountStorage(); statusErr != nil {
+		model.Proton.Account.DetectError = statusErr.Error()
 	} else {
+		// Only a local file read happens before the window exists. External
+		// Secret Service/Bitwarden probes run asynchronously after startup.
 		model.Proton.Account.Status = status
 		model.Proton.Account.Loaded = true
 	}
@@ -1208,6 +1210,9 @@ func main() {
 		mainShell.Source = announcements
 		w.Invalidate()
 		installLinuxWindowClose(w, mainShell, mainShell.Dispose)
+		// Probe availability off the UI thread after the window is created;
+		// a hanging Bitwarden CLI or D-Bus service must not delay first paint.
+		mainShell.Dispatch(state.Event{Kind: state.AccountBackendDetect})
 	})
 	mygo.App.OnWindowAllClosed(func() {
 		mygo.App.Quit()
