@@ -15,21 +15,6 @@ import (
 
 var errDownloadMutation = errors.New("此安装正在启动或提交资源，请稍后重试")
 
-func (b *GameDownloadBackend) checkLaunch(ctx context.Context, root string) error {
-	store, err := b.installStore()
-	if err != nil {
-		return err
-	}
-	status, err := store.TransactionStatus(ctx, root, downloadWork(root))
-	if err != nil {
-		return err
-	}
-	if status.LaunchBlocked {
-		return gameinstall.ErrRecoveryRequired
-	}
-	return b.guard(ctx, true)
-}
-
 func (b *GameDownloadBackend) recoverDownload(ctx context.Context, req launcher.DownloadRequest, event state.Event) (state.Event, error) {
 	event.Kind = state.DownloadRecoveryNeeded
 	root, err := downloadDirectory(req.Root, true)

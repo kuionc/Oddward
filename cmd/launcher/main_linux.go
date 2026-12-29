@@ -116,13 +116,14 @@ type linuxAccountStore interface {
 }
 
 type linuxManagedBackend struct {
-	cfg       linuxLaunchConfig
-	accounts  linuxAccountStore
-	opener    string
-	client    *http.Client
-	downloads *system.GameDownloadBackend
-	playTime  *system.PlayTimeBackend
-	proton    *linuxProtonRuntime
+	cfg         linuxLaunchConfig
+	accounts    linuxAccountStore
+	opener      string
+	client      *http.Client
+	downloads   *system.GameDownloadBackend
+	launchGuard *system.LaunchGuard
+	playTime    *system.PlayTimeBackend
+	proton      *linuxProtonRuntime
 }
 
 func (b *linuxManagedBackend) Locate(ctx context.Context, path string) (string, error) {
@@ -152,13 +153,17 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	if progress != nil {
 		progress(launcher.ManagedTransfer{Stage: "checking"})
 	}
+	var launchErr error
 	if b.downloads != nil {
-		if err := b.downloads.CheckLaunch(ctx, root); err != nil {
-			if errors.Is(err, context.Canceled) {
-				return nil, err
-			}
-			return nil, errors.New(system.DownloadErrorMessage(err))
+		launchErr = b.downloads.CheckLaunch(ctx, root)
+	} else {
+		launchErr = b.launchGuard.CheckLaunch(ctx, root)
+	}
+	if launchErr != nil {
+		if errors.Is(launchErr, context.Canceled) {
+			return nil, launchErr
 		}
+		return nil, errors.New(system.DownloadErrorMessage(launchErr))
 	}
 	if b.proton == nil {
 		return nil, errors.New("Proton 设置不可用")
@@ -220,12 +225,13 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	if progress != nil {
 		progress(launcher.ManagedTransfer{Stage: "ready"})
 	}
-	return linuxGamePlan{plan: plan, downloads: b.downloads, playTime: b.playTime, root: root, loginActivation: loginActivation}, nil
+	return linuxGamePlan{plan: plan, downloads: b.downloads, launchGuard: b.launchGuard, playTime: b.playTime, root: root, loginActivation: loginActivation}, nil
 }
 
 type linuxGamePlan struct {
 	plan            *session.Plan
 	downloads       *system.GameDownloadBackend
+	launchGuard     *system.LaunchGuard
 	playTime        *system.PlayTimeBackend
 	root            string
 	loginActivation *desktopactivation.Grant
@@ -240,16 +246,20 @@ func (p linuxGamePlan) Start(ctx context.Context) (launcher.GameSession, error) 
 	if p.loginActivation != nil {
 		p.loginActivation.Reserve()
 	}
+	var release func()
+	var launchErr error
 	if p.downloads != nil {
-		release, err := p.downloads.BeginLaunch(ctx, p.root)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return nil, err
-			}
-			return nil, errors.New(system.DownloadErrorMessage(err))
-		}
-		defer release()
+		release, launchErr = p.downloads.BeginLaunch(ctx, p.root)
+	} else {
+		release, launchErr = p.launchGuard.BeginLaunch(ctx, p.root)
 	}
+	if launchErr != nil {
+		if errors.Is(launchErr, context.Canceled) {
+			return nil, launchErr
+		}
+		return nil, errors.New(system.DownloadErrorMessage(launchErr))
+	}
+	defer release()
 	started, err := p.plan.Start(ctx)
 	if err != nil {
 		return nil, linuxPrepareError(err)
@@ -533,12 +543,14 @@ func main() {
 	}
 	var downloads *system.GameDownloadBackend
 	var voicePacks *system.VoicePackBackend
+	var launchGuardDB *database.DB
 	if db != nil {
 		candidate := system.NewGameDownloadBackend(db, dataDir, settingsStore, &http.Client{Transport: network}, buildinfo.Version)
 		if importErr := candidate.ImportLegacy(ctx); importErr != nil {
 			log.Printf("download records not adopted, download features disabled: %v", importErr)
 		} else {
 			downloads = candidate
+			launchGuardDB = db
 		}
 		voicePacks = system.NewVoicePackBackend(db, dataDir, settingsStore, &http.Client{Transport: network}, buildinfo.Version)
 		voicePacks.SetGamePrefixResolver(protonRuntime.currentPrefix)
@@ -710,7 +722,8 @@ func main() {
 	if cfg.gameRoot != "" {
 		mainShell.InitialManagedRoot = cfg.gameRoot
 	}
-	backend := &linuxManagedBackend{cfg: cfg, accounts: accountStore, opener: loginUIExe, client: &http.Client{Transport: network}, downloads: downloads, playTime: playTimeBackend, proton: protonRuntime}
+	launchGuard := system.NewLaunchGuard(launchGuardDB, dataDir)
+	backend := &linuxManagedBackend{cfg: cfg, accounts: accountStore, opener: loginUIExe, client: &http.Client{Transport: network}, downloads: downloads, launchGuard: launchGuard, playTime: playTimeBackend, proton: protonRuntime}
 	mainShell.ManagedBackend = backend
 	mainShell.ProtonBackend = protonRuntime
 	if downloads != nil {

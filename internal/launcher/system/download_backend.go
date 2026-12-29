@@ -176,6 +176,10 @@ var (
 	errDownloadPlanMissing  = errors.New("下载计划已失效，请重新检查")
 )
 
+func (b *GameDownloadBackend) checkLaunch(ctx context.Context, root string) error {
+	return b.CheckLaunch(ctx, root)
+}
+
 func (b *GameDownloadBackend) HandleDownload(ctx context.Context, req launcher.DownloadRequest, report func(state.Event)) state.Event {
 	fx := req.Effect
 	event := state.Event{Token: fx.Token, Path: req.Root}
@@ -368,6 +372,8 @@ func downloadMessage(err error) string {
 		return "请退出游戏后提交更新"
 	case errors.Is(err, errDownloadProcessCheck):
 		return "无法确认游戏进程状态，请稍后重试"
+	case errors.Is(err, errLaunchStateUnknown):
+		return "无法确认安装更新状态，已阻止启动"
 	case errors.Is(err, errDownloadMetadata):
 		return "无法验证官方资源清单，请稍后重试"
 	case errors.Is(err, gameinstall.ErrRecoveryRequired):

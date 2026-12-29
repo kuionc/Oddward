@@ -11,7 +11,10 @@ func DownloadErrorMessage(err error) string { return downloadMessage(err) }
 // CheckLaunch verifies that an installation is not waiting for transaction or
 // preload recovery before it is prepared for launch.
 func (b *GameDownloadBackend) CheckLaunch(ctx context.Context, root string) error {
-	return b.checkLaunch(ctx, root)
+	if b == nil {
+		return errLaunchStateUnknown
+	}
+	return checkInstallLaunch(ctx, b.DB, b.StateRoot, root, b.observe)
 }
 
 // BeginLaunch pauses prebuild work and keeps the mutation exclusion alive until

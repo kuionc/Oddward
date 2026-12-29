@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/accounts"
+	"github.com/nerv-base/Oddward/internal/launcher/system"
 )
 
 type testProtector struct {
@@ -166,5 +167,19 @@ func TestLinuxManagedBackendLocateNormalizesSelections(t *testing.T) {
 		if got != root {
 			t.Fatalf("Locate(%q) = %q, want %q", selected, got, root)
 		}
+	}
+}
+
+func TestLinuxLaunchPlanRequiresGuardWithoutDownloads(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	guard := &system.LaunchGuard{}
+	plan := linuxGamePlan{root: t.TempDir(), launchGuard: guard}
+	if session, err := plan.Start(context.Background()); err == nil || session != nil {
+		t.Fatalf("Start without database/guard = %v, %v; want blocked", session, err)
+	}
+	backend := &linuxManagedBackend{accounts: accounts.NewMemoryStore()}
+	if _, err := backend.Prepare(context.Background(), t.TempDir(), nil); err == nil {
+		t.Fatal("Prepare without downloads or launch guard succeeded")
 	}
 }
