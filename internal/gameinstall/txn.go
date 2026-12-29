@@ -151,6 +151,9 @@ type txnJournal struct {
 	Kind           string          `json:"kind"`
 	Base           InstallRecord   `json:"base"`
 	Candidate      InstallRecord   `json:"candidate"`
+	CrossLayout    bool            `json:"crossLayout,omitempty"`
+	TargetLayout   string          `json:"targetLayout,omitempty"`
+	TargetBaseline []InstallTarget `json:"targetBaseline,omitempty"`
 	Phase          string          `json:"phase"`
 	Files          []txnEntry      `json:"files"`
 	RebuildCleanup []InstallTarget `json:"rebuildCleanup,omitempty"`
@@ -498,6 +501,9 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 			old[strings.ToUpper(t.Path)] = t
 		}
 	} else {
+		j.CrossLayout = true
+		j.TargetLayout = candidateLayout
+		j.TargetBaseline = append([]InstallTarget(nil), in.TargetBaseline...)
 		for _, t := range in.TargetBaseline {
 			key := strings.ToUpper(t.Path)
 			if _, exists := old[key]; exists {

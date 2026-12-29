@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 )
 
 // TransactionStatus reads durable evidence without changing game files. Callers
@@ -228,6 +230,37 @@ func txnValidateJournal(j *txnJournal, root, work string) error {
 	for _, t := range j.Base.Targets {
 		baseMap[t.Path] = t
 	}
+	candidateLayout, candidateHasLayout, err := targetsLayout(j.Candidate.Targets)
+	if err != nil || !candidateHasLayout {
+		return ErrInvalidState
+	}
+	baseLayout, baseHasLayout, err := targetsLayout(j.Base.Targets)
+	if err != nil {
+		return ErrInvalidState
+	}
+	pruneOwned := baseMap
+	if j.CrossLayout {
+		if !baseHasLayout || baseLayout == candidateLayout || j.TargetLayout != candidateLayout {
+			return ErrInvalidState
+		}
+		baselineMap := make(map[string]InstallTarget, len(j.TargetBaseline))
+		for _, t := range j.TargetBaseline {
+			if err := txnTargetValid(t); err != nil {
+				return ErrInvalidState
+			}
+			layout, ok := gamelayout.PathLayout(t.Path)
+			if !ok || layout != candidateLayout {
+				return ErrInvalidState
+			}
+			if _, exists := baselineMap[t.Path]; exists {
+				return ErrInvalidState
+			}
+			baselineMap[t.Path] = t
+		}
+		pruneOwned = baselineMap
+	} else if j.TargetLayout != "" || len(j.TargetBaseline) != 0 {
+		return ErrInvalidState
+	}
 	seen := map[string]bool{}
 	parents := map[string]bool{}
 	found := 0
@@ -264,7 +297,7 @@ func txnValidateJournal(j *txnJournal, root, work string) error {
 			}
 		}
 		if e.Prune {
-			if t, ok := baseMap[e.Path]; !ok || t != *e.Old {
+			if t, ok := pruneOwned[e.Path]; !ok || t != *e.Old {
 				return ErrInvalidState
 			}
 			if _, exists := targetMap[e.Path]; exists {
