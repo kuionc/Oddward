@@ -263,7 +263,7 @@ func TestStartCreatesPatcherRuntimeDirectories(t *testing.T) {
 	if _, err := p.Start(context.Background(), Options{PipeName: "invalid\\name"}); err == nil {
 		t.Fatal("invalid pipe accepted")
 	}
-	if _, err := os.Stat(filepath.Join(f.root, `NTELauncher\UserData\Patcher\PatcherSDK`)); os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(f.root, `NTELauncher\UserData\Patcher\PatcherSDK`)); !os.IsNotExist(err) {
 		t.Fatal("invalid options must not create patcher runtime directories")
 	}
 	p.logParent = t.TempDir()
