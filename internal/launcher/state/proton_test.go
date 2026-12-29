@@ -68,3 +68,38 @@ func TestProtonSelectionClearsFeedbackAndWrongSectionIgnoresApply(t *testing.T) 
 		t.Fatalf("selection did not clear feedback: %+v", m.Proton)
 	}
 }
+
+func TestAccountBackendReducerApplyDetectAndErrors(t *testing.T) {
+	m := InitialNormal()
+	m.Page, m.SettingsSection = LauncherSettings, SettingsProton
+
+	m, fx := Reduce(m, Event{Kind: AccountBackendApply, AccountBackend: "bitwarden"})
+	if len(fx) != 1 || fx[0].Kind != EffectSaveAccountBackend || fx[0].AccountBackend != "bitwarden" || !m.Proton.Account.Saving || m.Proton.Account.Request == 0 {
+		t.Fatalf("apply = %+v %+v", m.Proton.Account, fx)
+	}
+	token := m.Proton.Account.Request
+	m, _ = Reduce(m, Event{Kind: AccountBackendSaved, Token: token, AccountBackend: "bitwarden"})
+	if m.Proton.Account.Saving || !m.Proton.Account.Saved || m.Proton.Account.Status.Stored != "bitwarden" || m.Proton.Account.Status.Effective != "bitwarden" {
+		t.Fatalf("saved = %+v", m.Proton.Account)
+	}
+	m, _ = Reduce(m, Event{Kind: AccountBackendApply, AccountBackend: "secret-service"})
+	m, _ = Reduce(m, Event{Kind: AccountBackendSaveFailed, Token: m.Proton.Account.Request, Message: "denied"})
+	if m.Proton.Account.Saving || m.Proton.Account.Saved || m.Proton.Account.Error != "denied" || m.Proton.Account.Status.Stored != "bitwarden" {
+		t.Fatalf("failed save = %+v", m.Proton.Account)
+	}
+
+	m, fx = Reduce(m, Event{Kind: AccountBackendDetect})
+	if len(fx) != 1 || fx[0].Kind != EffectDetectAccountBackend || !m.Proton.Account.Detecting || m.Proton.Account.DetectRequest == 0 {
+		t.Fatalf("detect = %+v %+v", m.Proton.Account, fx)
+	}
+	status := AccountBackendStatus{Stored: "auto", Effective: "auto", ActiveStorageKind: "memory", SecretServiceError: "The name is not activatable"}
+	m, _ = Reduce(m, Event{Kind: AccountBackendDetected, Token: m.Proton.Account.DetectRequest, AccountStorage: status})
+	if m.Proton.Account.Detecting || m.Proton.Account.DetectError != "" || !m.Proton.Account.Loaded || m.Proton.Account.Status != status {
+		t.Fatalf("detected = %+v", m.Proton.Account)
+	}
+	m, _ = Reduce(m, Event{Kind: AccountBackendDetect})
+	failedDetect, _ := Reduce(m, Event{Kind: AccountBackendDetectFailed, Token: m.Proton.Account.DetectRequest, Message: "probe failed"})
+	if failedDetect.Proton.Account.Detecting || failedDetect.Proton.Account.DetectError != "probe failed" {
+		t.Fatalf("detect failed = %+v", failedDetect.Proton.Account)
+	}
+}

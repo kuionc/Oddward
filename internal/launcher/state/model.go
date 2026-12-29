@@ -218,6 +218,9 @@ type Event struct {
 	// Proton carries Linux-only Proton settings payloads.
 	ProtonSettings  ProtonSettings
 	ProtonDetection ProtonDetection
+	// AccountBackend and AccountStorage carry Linux account backend selection.
+	AccountBackend string
+	AccountStorage AccountBackendStatus
 }
 
 type EffectKind uint16
@@ -288,6 +291,8 @@ type Effect struct {
 	UpdateNotes UpdateNotesEffect
 	// ProtonSettings carries the settings being saved by SaveProtonSettings.
 	ProtonSettings ProtonSettings
+	// AccountBackend carries the selected Linux account backend.
+	AccountBackend string
 }
 
 // NewsStatus is the state of the official announcement feed. There is no

@@ -113,6 +113,7 @@ func (b linuxNetworkBackend) Apply(_ context.Context, v state.NetworkState) erro
 type linuxAccountStore interface {
 	session.Accounts
 	ListBasic(context.Context) ([]accounts.Account, string, error)
+	StorageKind() string
 }
 
 type linuxManagedBackend struct {
@@ -597,6 +598,7 @@ func main() {
 			}
 		}
 	}
+	accountBackendRuntime := newLinuxAccountBackendRuntime(accountPreferencePath, accountBackendFlag, accountBackendEnv, accountStore.StorageKind())
 
 	feed := news.NewClient()
 	feed.HTTP.Transport = network
@@ -713,6 +715,12 @@ func main() {
 		Settings: protonRuntime.currentSettings(), Capabilities: protonDetection.Capabilities,
 		Candidates: protonDetection.Candidates, CandidateCount: protonDetection.CandidateCount, Loaded: true,
 	}
+	if status, detectErr := accountBackendRuntime.DetectAccountStorage(ctx); detectErr != nil {
+		model.Proton.Account.DetectError = detectErr.Error()
+	} else {
+		model.Proton.Account.Status = status
+		model.Proton.Account.Loaded = true
+	}
 	mainShell := launcher.NewShell(model)
 	mainShell.FixedWindow = true
 	mainShell.DataDir = configRoot
@@ -730,6 +738,7 @@ func main() {
 	backend := &linuxManagedBackend{cfg: cfg, accounts: accountStore, opener: loginUIExe, client: &http.Client{Transport: network}, downloads: downloads, launchGuard: launchGuard, playTime: playTimeBackend, proton: protonRuntime}
 	mainShell.ManagedBackend = backend
 	mainShell.ProtonBackend = protonRuntime
+	mainShell.AccountStorageBackend = accountBackendRuntime
 	if downloads != nil {
 		mainShell.GameDownloads = downloads
 		mainShell.MigrateGame = downloads.MigrateGame

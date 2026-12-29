@@ -59,6 +59,7 @@ func reduceNetwork(m Model, e Event) (Model, []Effect, bool) {
 			m.SettingsSection = section
 			if section == SettingsProton && !m.Proton.Saving {
 				m.Proton.Saved, m.Proton.Error, m.Proton.DetectError = false, "", ""
+				m.Proton.Account.Saved, m.Proton.Account.Error, m.Proton.Account.DetectError = false, "", ""
 			}
 		}
 	case NetworkApply:

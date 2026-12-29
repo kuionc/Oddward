@@ -15,6 +15,13 @@ type ProtonSettingsBackend interface {
 	DetectProton(ctx context.Context) (state.ProtonDetection, error)
 }
 
+// AccountStorageBackend persists and probes the Linux-only account master-key
+// backend selection. It is nil on non-Linux platforms.
+type AccountStorageBackend interface {
+	SaveAccountStorage(ctx context.Context, backend string) error
+	DetectAccountStorage(ctx context.Context) (state.AccountBackendStatus, error)
+}
+
 func (s *Shell) applyProtonEffect(f state.Effect) bool {
 	switch f.Kind {
 	case state.EffectSaveProtonSettings:
@@ -42,6 +49,33 @@ func (s *Shell) applyProtonEffect(f state.Effect) bool {
 				return state.Event{Kind: state.ProtonSettingsDetectFailed, Token: token, Message: err.Error()}
 			}
 			return state.Event{Kind: state.ProtonSettingsDetected, Token: token, ProtonDetection: detection}
+		})
+		return true
+	case state.EffectSaveAccountBackend:
+		backend, token, choice := s.AccountStorageBackend, f.Token, f.AccountBackend
+		if backend == nil {
+			s.Dispatch(state.Event{Kind: state.AccountBackendSaveFailed, Token: token, Message: Localize("当前平台不支持账号存储设置")})
+			return true
+		}
+		s.startWork(s.workOut, func(ctx context.Context) state.Event {
+			if err := backend.SaveAccountStorage(ctx, choice); err != nil {
+				return state.Event{Kind: state.AccountBackendSaveFailed, Token: token, Message: err.Error()}
+			}
+			return state.Event{Kind: state.AccountBackendSaved, Token: token, AccountBackend: choice}
+		})
+		return true
+	case state.EffectDetectAccountBackend:
+		backend, token := s.AccountStorageBackend, f.Token
+		if backend == nil {
+			s.Dispatch(state.Event{Kind: state.AccountBackendDetectFailed, Token: token, Message: Localize("当前平台不支持账号存储设置")})
+			return true
+		}
+		s.startWork(s.workOut, func(ctx context.Context) state.Event {
+			status, err := backend.DetectAccountStorage(ctx)
+			if err != nil {
+				return state.Event{Kind: state.AccountBackendDetectFailed, Token: token, Message: err.Error()}
+			}
+			return state.Event{Kind: state.AccountBackendDetected, Token: token, AccountStorage: status}
 		})
 		return true
 	default:

@@ -82,6 +82,30 @@ func (d *ProtonDetection) SetCandidates(paths []string) {
 	}
 }
 
+// AccountBackendStatus describes Linux account master-key backend selection
+// and non-interactive availability probes.
+type AccountBackendStatus struct {
+	Stored, Effective, Override, ActiveStorageKind string
+	SecretServiceAvailable                         bool
+	SecretServiceError                             string
+	BitwardenAvailable                             bool
+	BitwardenError                                 string
+	BitwardenSummary                               string
+}
+
+// AccountBackendState is the pure UI state for the Linux account backend card.
+type AccountBackendState struct {
+	Status        AccountBackendStatus
+	Saving        bool
+	Saved         bool
+	Error         string
+	Request       uint64
+	Detecting     bool
+	DetectError   string
+	DetectRequest uint64
+	Loaded        bool
+}
+
 // ProtonSettingsState is the pure UI state for the Linux Proton settings page.
 type ProtonSettingsState struct {
 	Settings       ProtonSettings
@@ -96,6 +120,7 @@ type ProtonSettingsState struct {
 	Detecting      bool
 	DetectError    string
 	DetectRequest  uint64
+	Account        AccountBackendState
 }
 
 const (
@@ -105,11 +130,19 @@ const (
 	ProtonSettingsDetect
 	ProtonSettingsDetected
 	ProtonSettingsDetectFailed
+	AccountBackendApply
+	AccountBackendSaved
+	AccountBackendSaveFailed
+	AccountBackendDetect
+	AccountBackendDetected
+	AccountBackendDetectFailed
 )
 
 const (
 	EffectSaveProtonSettings   EffectKind = 245
 	EffectDetectProtonSettings EffectKind = 246
+	EffectSaveAccountBackend   EffectKind = 247
+	EffectDetectAccountBackend EffectKind = 248
 )
 
 func reduceProton(m Model, e Event) (Model, []Effect, bool) {
@@ -156,6 +189,59 @@ func reduceProton(m Model, e Event) (Model, []Effect, bool) {
 			break
 		}
 		st.Detecting, st.DetectError = false, e.Message
+		return m, nil, true
+	case AccountBackendApply:
+		a := &st.Account
+		if m.Page != LauncherSettings || m.Overlay != NoOverlay || m.SettingsSection != SettingsProton || a.Saving || e.AccountBackend == "" {
+			break
+		}
+		a.Request++
+		a.Saving, a.Saved, a.Error = true, false, ""
+		return m, []Effect{{Kind: EffectSaveAccountBackend, Token: a.Request, AccountBackend: e.AccountBackend}}, true
+	case AccountBackendSaved:
+		a := &st.Account
+		if e.Token != a.Request || !a.Saving {
+			break
+		}
+		a.Saving, a.Saved, a.Error = false, true, ""
+		a.Status.Stored = e.AccountBackend
+		if a.Status.Override == "" {
+			a.Status.Effective = e.AccountBackend
+		}
+		return m, nil, true
+	case AccountBackendSaveFailed:
+		a := &st.Account
+		if e.Token != a.Request || !a.Saving {
+			break
+		}
+		a.Saving, a.Saved, a.Error = false, false, e.Message
+		if a.Error == "" {
+			a.Error = "账号存储后端未保存"
+		}
+		return m, nil, true
+	case AccountBackendDetect:
+		a := &st.Account
+		if m.Page != LauncherSettings || m.Overlay != NoOverlay || m.SettingsSection != SettingsProton || a.Detecting || a.Saving {
+			break
+		}
+		a.DetectRequest++
+		a.Detecting, a.DetectError = true, ""
+		return m, []Effect{{Kind: EffectDetectAccountBackend, Token: a.DetectRequest}}, true
+	case AccountBackendDetected:
+		a := &st.Account
+		if e.Token != a.DetectRequest || !a.Detecting {
+			break
+		}
+		a.Detecting, a.DetectError = false, ""
+		a.Status = e.AccountStorage
+		a.Loaded = true
+		return m, nil, true
+	case AccountBackendDetectFailed:
+		a := &st.Account
+		if e.Token != a.DetectRequest || !a.Detecting {
+			break
+		}
+		a.Detecting, a.DetectError = false, e.Message
 		return m, nil, true
 	default:
 		return m, nil, false

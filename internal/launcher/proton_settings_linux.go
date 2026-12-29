@@ -316,6 +316,99 @@ func (s *Shell) protonSettingsSection() {
 			})
 		})
 	})
+	s.accountBackendSection(sig)
+}
+
+func accountBackendOptionLabel(backend string) string {
+	switch backend {
+	case "secret-service":
+		return Localize("Secret Service")
+	case "bitwarden":
+		return Localize("Bitwarden")
+	case "memory":
+		return Localize("内存会话（不持久化）")
+	default:
+		return Localize("自动（优先 Secret Service，其次 Bitwarden）")
+	}
+}
+
+func accountStorageKindLabel(kind string) string {
+	switch kind {
+	case "secret-service":
+		return Localize("Secret Service")
+	case "bitwarden":
+		return Localize("Bitwarden")
+	case "memory":
+		return Localize("内存会话（不持久化）")
+	default:
+		return kind
+	}
+}
+
+func (s *Shell) accountBackendSection(sig *shellSignals) {
+	ui.Dynamic(func() {
+		_ = sig.settings.Get()
+		a := s.Model.Proton.Account
+		s.settingsGroupCard("linux-account-backend-card", func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(4)).Children(func() {
+				ui.Text(Localize("Linux 账号存储（主密钥后端）")).Style(style.FontSize(16), style.FontWeight(700), style.TextColor(paper))
+				ui.Text(Localize("选择 Oddward 主密钥保存在 Secret Service 还是 Bitwarden；只保存后端名称，不保存密钥，修改后下次启动生效。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
+			})
+			hairlineRule()
+			ui.Text(Localize("当前生效：")+accountBackendOptionLabel(a.Status.Effective)).Style(style.FontSize(13), style.TextColor(paper))
+			if a.Status.Override != "" {
+				ui.Text(Localize("已被")+a.Status.Override+Localize("覆盖，设置页保存的选择下次不带覆盖参数时生效。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
+			}
+			ui.Text(Localize("当前会话存储：")+accountStorageKindLabel(a.Status.ActiveStorageKind)).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
+			if a.Status.ActiveStorageKind == "memory" {
+				ui.Text(Localize("当前为内存会话：账号不会持久化，塔吉多关联与抽卡同步不可用。")).Style(style.FontSize(12), style.TextColor(warning), style.LineHeight(1.45))
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
+				for _, option := range []string{"auto", "secret-service", "bitwarden"} {
+					value := option
+					selected := a.Status.Stored == value || (a.Status.Stored == "" && value == "auto")
+					b := s.quietButton("account-backend-"+value, accountBackendOptionLabel(value), a.Saving).Style(style.Height(34), style.Radius(10), style.Padding(0, 12))
+					if selected {
+						b.Style(style.TextColor(s.toneText()), style.BorderColor(s.toneText()))
+					}
+					b.OnClick(func() {
+						s.Dispatch(state.Event{Kind: state.AccountBackendApply, AccountBackend: value})
+					})
+				}
+			})
+			secretStatus := Localize("可用")
+			if !a.Status.SecretServiceAvailable {
+				secretStatus = Localize("不可用：") + a.Status.SecretServiceError
+			}
+			ui.Text(Localize("Secret Service：")+secretStatus).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
+			bitwardenStatus := Localize("可用")
+			if a.Status.BitwardenAvailable {
+				if a.Status.BitwardenSummary != "" {
+					bitwardenStatus = Localize("可用（") + a.Status.BitwardenSummary + Localize("）")
+				}
+			} else {
+				bitwardenStatus = Localize("不可用：") + a.Status.BitwardenError
+			}
+			ui.Text(Localize("Bitwarden：")+bitwardenStatus).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(10)).Children(func() {
+				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					switch {
+					case a.Error != "":
+						ui.Text(localizedFeedback(a.Error)).Style(style.FontSize(12), style.TextColor(warning), style.LineHeight(1.5))
+					case a.DetectError != "":
+						ui.Text(Localize("检测失败：")+localizedFeedback(a.DetectError)).Style(style.FontSize(12), style.TextColor(warning), style.LineHeight(1.5))
+					case a.Detecting:
+						ui.Text(Localize("正在检测账号后端…")).Style(style.FontSize(12), style.TextColor(muted))
+					case a.Saved:
+						ui.Text(Localize("账号存储后端已保存，下次启动生效")).Style(style.FontSize(12), style.TextColor(s.toneText()))
+					}
+				})
+				s.quietButton("account-backend-detect", Localize("重新检测后端"), a.Detecting || a.Saving).Style(style.Height(34), style.Radius(stationButtonRadius), style.Padding(0, 12)).OnClick(func() {
+					s.Dispatch(state.Event{Kind: state.AccountBackendDetect})
+				})
+			})
+		})
+	})
 }
 
 func (s *Shell) protonCapabilitiesRow(caps state.ProtonCapabilities) {

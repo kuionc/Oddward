@@ -152,3 +152,84 @@ func TestProtonSettingsDisablesUnavailableTools(t *testing.T) {
 		t.Fatal("missing NVIDIA-only hint")
 	}
 }
+
+type fakeAccountStorageBackend struct {
+	status    state.AccountBackendStatus
+	saved     []string
+	detectErr error
+	saveErr   error
+	calls     int
+}
+
+func (f *fakeAccountStorageBackend) SaveAccountStorage(_ context.Context, backend string) error {
+	if f.saveErr != nil {
+		return f.saveErr
+	}
+	f.saved = append(f.saved, backend)
+	return nil
+}
+
+func (f *fakeAccountStorageBackend) DetectAccountStorage(context.Context) (state.AccountBackendStatus, error) {
+	f.calls++
+	return f.status, f.detectErr
+}
+
+func TestProtonSettingsShowsLinuxAccountBackendCardAndSaves(t *testing.T) {
+	m := protonSettingsFixture()
+	m.Proton.Account = state.AccountBackendState{
+		Loaded: true,
+		Status: state.AccountBackendStatus{
+			Stored: "auto", Effective: "auto", ActiveStorageKind: "memory",
+			SecretServiceAvailable: false, SecretServiceError: "The name is not activatable",
+			BitwardenAvailable: false, BitwardenError: "Bitwarden CLI is not logged in; run bw login first",
+		},
+	}
+	s := NewShell(m)
+	t.Cleanup(s.Dispose)
+	backend := &fakeProtonBackend{detect: state.ProtonDetection{}}
+	accountsBackend := &fakeAccountStorageBackend{status: state.AccountBackendStatus{
+		Stored: "bitwarden", Effective: "bitwarden", ActiveStorageKind: "memory",
+		SecretServiceAvailable: true, BitwardenAvailable: true, BitwardenSummary: "已解锁",
+	}}
+	s.ProtonBackend = backend
+	s.AccountStorageBackend = accountsBackend
+	tt := ui.NewTester(s.View, 1280, 2400)
+	s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+	s.selectSettingsSection(state.SettingsProton)
+	tt.Frame()
+	for _, want := range []string{
+		"Linux 账号存储（主密钥后端）", "当前生效：自动（优先 Secret Service，其次 Bitwarden）",
+		"当前会话存储：内存会话（不持久化）", "当前为内存会话：账号不会持久化，塔吉多关联与抽卡同步不可用。",
+		"不可用：The name is not activatable", "不可用：Bitwarden CLI is not logged in; run bw login first",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("missing account backend text %q", want)
+		}
+	}
+	for _, label := range []string{"自动（优先 Secret Service，其次 Bitwarden）", "Secret Service", "Bitwarden", "重新检测后端"} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, label); !ok {
+			t.Errorf("missing account backend button %q", label)
+		}
+	}
+	scrollProtonTo(t, tt, "重新检测后端")
+	if err := tt.Click("Bitwarden"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, "account backend saved", func() bool { return s.Model.Proton.Account.Saved })
+	if len(accountsBackend.saved) != 1 || accountsBackend.saved[0] != "bitwarden" {
+		t.Fatalf("saved backends = %v", accountsBackend.saved)
+	}
+	if !tt.HasText("账号存储后端已保存，下次启动生效") {
+		t.Fatal("missing account backend saved message")
+	}
+	scrollProtonTo(t, tt, "重新检测后端")
+	if err := tt.Click("重新检测后端"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, "account backend detected", func() bool {
+		return accountsBackend.calls > 0 && !s.Model.Proton.Account.Detecting && s.Model.Proton.Account.Status.Stored == "bitwarden"
+	})
+	if !tt.HasText("Bitwarden：可用（已解锁）") {
+		t.Fatal("missing Bitwarden available summary")
+	}
+}

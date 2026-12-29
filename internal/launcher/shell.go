@@ -269,6 +269,7 @@ type Shell struct {
 	NetworkBackend          NetworkBackend
 	NetworkForm             NetworkForm
 	ProtonBackend           ProtonSettingsBackend
+	AccountStorageBackend   AccountStorageBackend
 	ProtonForm              ProtonForm
 	PickProtonExecutable    func(context.Context) (string, error)
 	PickProtonPrefix        func(context.Context) (string, error)
