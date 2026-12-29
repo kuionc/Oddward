@@ -25,6 +25,7 @@ func componentsStageDir(root string) string {
 // the game resources alone does not include them, so the first install is only
 // usable once they are published.
 func (b *GameDownloadBackend) stageRuntimeComponents(ctx context.Context, root string, report func(state.Event)) error {
+	prefix := b.prefixForRoot(root)
 	manifest, err := launcherfiles.Fetch(ctx, b.Client, componentVersionURL)
 	if err != nil {
 		return fmt.Errorf("获取运行组件清单失败：%w", err)
@@ -33,11 +34,11 @@ func (b *GameDownloadBackend) stageRuntimeComponents(ctx context.Context, root s
 	if err != nil {
 		return fmt.Errorf("官方组件清单缺少必要文件：%w", err)
 	}
-	if launcherfiles.Present(root, files) {
+	if launcherfiles.PresentWithPrefix(root, prefix, files) {
 		return nil
 	}
 	stage := componentsStageDir(root)
-	if launcherfiles.Present(stage, files) {
+	if launcherfiles.PresentWithPrefix(stage, prefix, files) {
 		return nil
 	}
 	total := launcherfiles.TotalSize(files)
@@ -65,7 +66,7 @@ func (b *GameDownloadBackend) stageRuntimeComponents(ctx context.Context, root s
 	if err := os.MkdirAll(stage, 0o700); err != nil {
 		return fmt.Errorf("创建运行组件暂存目录失败：%w", err)
 	}
-	if err := launcherfiles.Install(ctx, b.Client, stage, manifest, files, progress); err != nil {
+	if err := launcherfiles.InstallWithPrefix(ctx, b.Client, stage, prefix, manifest, files, progress); err != nil {
 		return fmt.Errorf("下载运行组件失败：%w", err)
 	}
 	return nil
@@ -74,7 +75,7 @@ func (b *GameDownloadBackend) stageRuntimeComponents(ctx context.Context, root s
 // publishRuntimeComponents moves the staged components under the game root and
 // points the game at the SDK bridge. It runs only after the installation
 // transaction has been published.
-func publishRuntimeComponents(root string) error {
+func publishRuntimeComponents(root, prefix string) error {
 	stage := componentsStageDir(root)
 	staged := filepath.Join(stage, "NTELauncher")
 	if _, err := os.Stat(staged); err != nil {
@@ -95,5 +96,5 @@ func publishRuntimeComponents(root string) error {
 			return err
 		}
 	}
-	return launcherfiles.WritePointer(root)
+	return launcherfiles.WritePointerWithPrefix(root, prefix)
 }

@@ -15,12 +15,15 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 const (
-	bitwardenItemName   = "Oddward Accounts Master Key"
-	bitwardenNoteHeader = "oddward-accounts-master-key-v1"
-	bitwardenFieldName  = "masterKey"
+	bitwardenCommandTimeout = 15 * time.Second
+	bitwardenUnlockTimeout  = 60 * time.Second
+	bitwardenItemName       = "Oddward Accounts Master Key"
+	bitwardenNoteHeader     = "oddward-accounts-master-key-v1"
+	bitwardenFieldName      = "masterKey"
 )
 
 type bitwardenBackend struct {
@@ -56,6 +59,11 @@ func (b *bitwardenBackend) env(withSession bool) []string {
 }
 
 func (b *bitwardenBackend) run(ctx context.Context, stdin []byte, withSession bool, args ...string) ([]byte, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, bitwardenCommandTimeout)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, b.path, args...)
 	cmd.Env = b.env(withSession)
 	if stdin != nil {
@@ -156,6 +164,11 @@ func (b *bitwardenBackend) unlock(ctx context.Context, password string) (string,
 		_ = w.Close()
 		close(written)
 	}()
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, bitwardenUnlockTimeout)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, b.path, "unlock", "--raw", "--passwordfile", "/proc/self/fd/3")
 	cmd.Env = b.env(false)
 	cmd.ExtraFiles = []*os.File{r}

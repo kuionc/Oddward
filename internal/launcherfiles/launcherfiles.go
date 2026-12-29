@@ -169,7 +169,11 @@ func TotalSize(files []File) int64 {
 
 // Present reports whether every required file already matches its manifest
 // entry under root\NTELauncher.
-func Present(root string, files []File) bool {
+func Present(root string, files []File) bool { return PresentWithPrefix(root, "", files) }
+
+// PresentWithPrefix is Present with the selected Proton prefix so a remapped
+// Z: bridge pointer is validated through the same mapping as the launcher.
+func PresentWithPrefix(root, prefix string, files []File) bool {
 	dir := LauncherDir(root)
 	for _, f := range files {
 		target, err := targetPath(dir, f.Path)
@@ -177,12 +181,18 @@ func Present(root string, files []File) bool {
 			return false
 		}
 	}
-	return pointerMatches(root)
+	return pointerMatches(root, prefix)
 }
 
 // Install downloads the missing files and writes GameLauncher.config. progress
 // is called with the bytes finished, including the partial current file.
 func Install(ctx context.Context, client *http.Client, root string, m Manifest, files []File, progress func(done, total int64)) error {
+	return InstallWithPrefix(ctx, client, root, "", m, files, progress)
+}
+
+// InstallWithPrefix is Install using the selected prefix's drive mapping for
+// the GameLauncher.config bridge pointer.
+func InstallWithPrefix(ctx context.Context, client *http.Client, root, prefix string, m Manifest, files []File, progress func(done, total int64)) error {
 	if client == nil {
 		return errors.New("launcher components: no client")
 	}
@@ -272,7 +282,7 @@ func Install(ctx context.Context, client *http.Client, root string, m Manifest, 
 			return firstErr
 		}
 	}
-	return writePointer(root)
+	return writePointer(root, prefix)
 }
 
 // LauncherDir is where the vendor's launcher package lives.
@@ -355,21 +365,36 @@ func pointerPath(root string) string {
 
 // BridgePointer returns the platform-specific GameLauncher.config bridge
 // pointer for root.
-func BridgePointer(root string) string { return bridgePointer(root) }
-
-// WritePointer writes the GameLauncher.config bridge pointer for root. Linux
-// uses a Wine Z: path so the Windows helper and game can resolve it; Windows
-// keeps the native path.
-func WritePointer(root string) error {
-	return writePointer(root)
+func BridgePointer(root string) string {
+	text, _ := bridgePointerFor(root, "")
+	return text
 }
 
-func writePointer(root string) error {
+// BridgePointerWithPrefix returns the bridge pointer under the selected
+// prefix's actual drive mapping.
+func BridgePointerWithPrefix(root, prefix string) (string, error) {
+	return bridgePointerFor(root, prefix)
+}
+
+// WritePointer writes the GameLauncher.config bridge pointer for root. Linux
+// resolves the Windows path through the selected prefix mapping; Windows keeps
+// the native path.
+func WritePointer(root string) error { return WritePointerWithPrefix(root, "") }
+
+// WritePointerWithPrefix writes the bridge pointer with the selected prefix.
+func WritePointerWithPrefix(root, prefix string) error {
+	return writePointer(root, prefix)
+}
+
+func writePointer(root, prefix string) error {
 	pointer := pointerPath(root)
 	if err := os.MkdirAll(filepath.Dir(pointer), 0700); err != nil {
 		return err
 	}
-	text := bridgePointer(root)
+	text, err := bridgePointerFor(root, prefix)
+	if err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(pointer), ".oddward-pointer-*")
 	if err != nil {
 		return err
@@ -391,12 +416,12 @@ func writePointer(root string) error {
 	return nil
 }
 
-func pointerMatches(root string) bool {
+func pointerMatches(root, prefix string) bool {
 	data, err := os.ReadFile(pointerPath(root))
 	if err != nil {
 		return false
 	}
-	if !pointerRefersTo(root, string(data)) {
+	if !pointerRefersTo(root, prefix, string(data)) {
 		return false
 	}
 	_, err = os.Stat(filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll"))

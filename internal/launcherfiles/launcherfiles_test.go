@@ -164,7 +164,7 @@ func TestFetchInstallsAndReusesComponents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read pointer: %v", err)
 	}
-	want := bridgePointer(root)
+	want := BridgePointer(root)
 	if strings.TrimSpace(string(pointer)) != want {
 		t.Fatalf("pointer = %q, want %q", pointer, want)
 	}
@@ -246,8 +246,8 @@ func TestWritePointerUsesActiveQualityLayout(t *testing.T) {
 			if err != nil {
 				t.Fatalf("quality pointer missing: %v", err)
 			}
-			if string(data) != bridgePointer(root) || !pointerMatches(root) {
-				t.Fatalf("quality pointer = %q / %v", data, pointerMatches(root))
+			if string(data) != BridgePointer(root) || !pointerMatches(root, "") {
+				t.Fatalf("quality pointer = %q / %v", data, pointerMatches(root, ""))
 			}
 			if _, err := os.Stat(filepath.Join(root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "GameLauncher.config")); !os.IsNotExist(err) {
 				t.Fatalf("unexpected flat pointer: %v", err)

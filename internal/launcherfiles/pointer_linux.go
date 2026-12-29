@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-
 //go:build linux
 
 package launcherfiles
@@ -8,57 +7,42 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nerv-base/Oddward/internal/cnlogin/winepath"
 )
 
-// bridgePointer returns the Windows path written to GameLauncher.config.
-// Wine/Proton exposes the host filesystem root as Z:, which works for both
-// prefix-internal and prefix-external game installations.
-func bridgePointer(root string) string {
+// bridgePointerFor returns the Windows path written to GameLauncher.config
+// using the selected prefix's actual dosdevices mapping.
+func bridgePointerFor(root, prefix string) (string, error) {
 	bridge := filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll")
-	return `Z:` + strings.ReplaceAll(filepath.Clean(bridge), "/", `\`)
+	if strings.TrimSpace(prefix) == "" {
+		prefix = winepath.InferPrefix(root)
+	}
+	return winepath.HostToWindows(prefix, bridge)
 }
 
-func pointerRefersTo(root, raw string) bool {
+func pointerRefersTo(root, prefix, raw string) bool {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.ContainsRune(raw, 0) {
 		return false
 	}
 	expected := filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll")
-	if local, ok := pointerLocalPath(root, raw); ok && sameLocalPath(local, expected) {
-		return true
+	if strings.TrimSpace(prefix) == "" {
+		prefix = winepath.InferPrefix(root)
 	}
-	return false
-}
-
-func pointerLocalPath(root, raw string) (string, bool) {
-	upper := strings.ToUpper(raw)
-	switch {
-	case strings.HasPrefix(upper, `Z:\`), strings.HasPrefix(upper, `Z:/`):
-		rest := strings.TrimLeft(strings.ReplaceAll(raw[3:], `\`, "/"), "/")
-		return filepath.Clean("/" + rest), true
-	case len(raw) >= 3 && raw[1] == ':' && (raw[2] == '\\' || raw[2] == '/'):
-		driveC := pointerDriveC(root)
-		if driveC == "" {
-			return "", false
+	var local string
+	if len(raw) >= 3 && raw[1] == ':' && (raw[2] == '\\' || raw[2] == '/') {
+		var err error
+		local, err = winepath.WindowsToHost(prefix, raw)
+		if err != nil {
+			return false
 		}
-		rest := strings.TrimLeft(strings.ReplaceAll(raw[3:], `\`, "/"), "/")
-		return filepath.Clean(filepath.Join(driveC, filepath.FromSlash(rest))), true
-	case filepath.IsAbs(raw):
-		return filepath.Clean(raw), true
-	default:
-		return "", false
+	} else if filepath.IsAbs(raw) {
+		local = filepath.Clean(raw)
+	} else {
+		return false
 	}
-}
-
-func pointerDriveC(root string) string {
-	clean := filepath.Clean(root)
-	parts := strings.Split(clean, string(filepath.Separator))
-	for i, part := range parts {
-		if strings.EqualFold(part, "drive_c") {
-			return strings.Join(parts[:i+1], string(filepath.Separator))
-		}
-	}
-	return ""
+	return sameLocalPath(local, expected)
 }
 
 func sameLocalPath(a, b string) bool {

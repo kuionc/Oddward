@@ -308,7 +308,7 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		if p.externalCache != "" && b.StateRoot != "" {
 			copies.checkpoint(ctx, b.StateRoot, operationHistoryKey("copy", p))
 		}
-		if err := publishRuntimeComponents(p.root); err != nil {
+		if err := publishRuntimeComponents(p.root, b.prefixForRoot(p.root)); err != nil {
 			return event, err
 		}
 		if err := gameinstall.SyncOfficialMetadataForLayout(ctx, p.root, p.layout, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags); err != nil {

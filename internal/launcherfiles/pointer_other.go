@@ -10,11 +10,11 @@ import (
 	"strings"
 )
 
-func bridgePointer(root string) string {
-	return filepath.ToSlash(filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll"))
+func bridgePointerFor(root, _ string) (string, error) {
+	return filepath.ToSlash(filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll")), nil
 }
 
-func pointerRefersTo(root, raw string) bool {
+func pointerRefersTo(root, _, raw string) bool {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.ContainsRune(raw, 0) {
 		return false
