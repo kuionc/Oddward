@@ -20,6 +20,11 @@ func newTestLaunchGuard(t *testing.T) *LaunchGuard {
 }
 
 func TestLaunchGuardBlocksWithoutDownloadBackend(t *testing.T) {
+	// Windows named mutexes are recursive per OS thread. Keep every lock this
+	// test acquires in the main goroutine on its own OS thread so contenders on
+	// other threads really contend instead of re-entering through the scheduler.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	root := t.TempDir()
 	guard := newTestLaunchGuard(t)
 	ready := make(chan struct{})
