@@ -12,6 +12,17 @@ directory. Paths in the tables below are relative to that license directory.
 `Oddward.LICENSE.txt` is also copied there at build time from the repository's
 `LICENSE`.
 
+## Portable Linux packages
+
+The launcher and helper notices are in `share/licenses/oddward/`. GTK 4 and
+its bundled shared libraries come from the [Ubuntu Noble snapshot](https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/).
+`share/licenses/gtk.lock` records the SHA-256, download path and
+shared library names for each binary package. The build sets their ELF RUNPATH
+to `$ORIGIN`. See `share/licenses/<package>/copyright` and
+`share/licenses/common-licenses/` for the corresponding license texts.
+The AppImage also includes the [Type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108)
+and its notices in `share/licenses/appimage-runtime.LICENSE`.
+
 ## Go executable components
 
 The Windows/amd64 launcher and stub use Go 1.27.3 and the exact module versions

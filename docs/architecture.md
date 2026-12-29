@@ -277,6 +277,10 @@ Windows 前台默认从一个重建任务开始。系统确认工作卷没有寻
 
 ## 依赖与许可
 
+Linux 便携包由 `scripts/build-linux.sh` 从同一份目录生成。`packaging/linux/gtk.lock` 固定 [Ubuntu 24.04 快照](https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/) 的 26 个二进制包、SHA-256 和 29 个库名。GTK 4.14.5（LGPL-2.1-or-later）及其依赖按各自条款分发，构建时只提取列出的动态库与版权声明。主程序的 ELF RUNPATH 指向 `$ORIGIN/../lib/oddward/gtk`，私有库的 RUNPATH 指向 `$ORIGIN`。`AppRun` 清除镜像定位变量，Proton 和游戏沿用宿主库搜索环境。
+
+AppImage 使用 [Type 2 runtime 20251108](https://github.com/AppImage/type2-runtime/tree/dd6cebedcbddde9c82f89b011e8e1d40b6e43868)（MIT，含静态依赖声明），构建脚本校验 x86_64 运行时的 SHA-256。`share/licenses/` 包含 Oddward 许可、依赖清单、各 Ubuntu 包的 `copyright` 与通用许可证全文，镜像另含 `appimage-runtime.LICENSE`。
+
 导航和通用操作采用 [Kubai Icons v0.28.2](https://github.com/kubai087/kubai-icons/tree/fafae2d25182d45076f64ebd2a4e7994e7406f54/packages/mygo) 的静态线稿。图标的 MIT 声明来自 packages/mygo/licenses/kubai-icons.txt，由 licenses/SOURCES.json 固定来源和摘要并随程序分发。
 
 Go 模块固定在 `go.mod` / `go.sum`（其中 MyGo 固定到 `v1.0.0-beta.13`，包含保留式信号架构与 PR #2248 native child uncloak 修复）。当前主要依赖为 MyGo、purego、go-text/typesetting、Linux Secret Service 使用的 `github.com/godbus/dbus/v5`、golang.org/x 系列包，以及纯 Go 的 `modernc.org/sqlite`（静态链接 SQLite，不需要额外的 DLL 或运行库）。

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Oddward
+Exec=oddward
+Icon=org.oddward.Oddward
+Categories=Game;
+Terminal=false

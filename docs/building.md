@@ -35,7 +35,37 @@ pwsh -File scripts/build-launcher.ps1 -Output artifacts/local/Oddward.exe
 
 ## Linux 构建与运行
 
-Linux 启动器使用纯 Go 构建，不启用 cgo：
+### 便携包
+
+Linux CI 的 `package` 作业和本地打包共用 `scripts/build-linux.sh`。在 Ubuntu 24.04 x86_64 上准备 Go 1.27.3、PowerShell 7、curl、dpkg、patchelf、squashfs-tools 和常用 GNU 命令行工具。脚本使用 `CGO_ENABLED=0` 和 `mygo_noinspector` 构建一次 Linux 主程序及 Windows 登录助手，下载并验证锁定的 GTK 运行库和 AppImage 运行时。
+
+```bash
+version=0.0.0-local
+bash scripts/build-linux.sh "$version"
+cd "artifacts/linux/$version"
+sha256sum -c SHA256SUMS.txt
+chmod +x "Oddward-$version-x86_64.AppImage"
+./Oddward-"$version"-x86_64.AppImage
+```
+
+Linux CI 使用 `0.0.0-ci.g<检出提交前 12 位>`，将两个包及 `SHA256SUMS.txt` 作为 Actions 构件保留 14 天。普通用户可直接运行 AppImage。没有可用的 FUSE 时，添加 `--appimage-extract-and-run`，或用 `tar -xzf "oddward-$version-linux-amd64.tar.gz"` 解压后运行 `"./oddward-$version/bin/oddward"`。
+
+两种格式都内置 GTK 4、GLib、Pango 和 Cairo。主机仍需 glibc ≥ 2.38、X11 和 Wayland 客户端库、Fontconfig、Vulkan 加载器及可用的图形会话。视频播放另需系统 GStreamer。包内库由 ELF 相对搜索路径加载，无需设置 `LD_LIBRARY_PATH`。AppImage 挂载点内的 `usr/` 与 tar 包的 `oddward-<版本>/` 共用以下布局，AppImage 另带运行时许可。
+
+```text
+bin/oddward
+lib/oddward/cnhelper.exe
+lib/oddward/gtk/
+share/applications/
+share/icons/
+share/licenses/
+```
+
+在仓库根目录以普通用户执行 `xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash scripts/verify-linux.sh "$version"` 可校验文件与实际窗口。需要 Xvfb、xauth、xdotool、dbus-daemon、file 和 desktop-file-utils。CI 在独立挂载和网络命名空间屏蔽宿主 GTK 4 与外网，依次验证 tar 包、AppImage 解包运行及可用时的 FUSE 挂载运行。测试使用临时用户目录和内存账号后端，检查已加载的库路径，游戏启动和登录另需实机验证。
+
+### 开发构建
+
+仅编译二进制时，运行环境需自行提供 GTK 4：
 
 ```bash
 export PATH=/path/to/go1.27.3/bin:$PATH
@@ -45,13 +75,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H=windowsg
 
 Linux 运行时需要本机已有可用的 Proton（Steam `steamapps/common`、`compatibilitytools.d` 中的 Proton/DW-Proton，或在「启动器设置 → Proton」中手动选择）；Oddward 不自动下载或安装 Proton。程序自动创建默认 Prefix `$XDG_DATA_HOME/oddward/prefix/nte` 和默认游戏目录 `~/Games/NevernessToEverness`，无需手动创建目录。已有 Faugus 或 Prefix 内游戏仍按 `drive_c`/`dosdevices` 推断原 Prefix。
 
-`cnhelper.exe` 是运行在 Proton 内的 Windows 登录助手，Linux 发行包必须随 Oddward 一起分发。启动器按以下顺序自动查找：`proton.json` 的 `helperPath`/`--helper`、启动器同目录、`lib/oddward/cnhelper.exe`、`libexec/oddward/cnhelper.exe`、`share/oddward/cnhelper.exe`、`$XDG_DATA_HOME/oddward/cnhelper.exe`。推荐发行包布局：
-
-```text
-/usr/bin/oddward
-/usr/lib/oddward/cnhelper.exe
-/usr/share/licenses/oddward/
-```
+`cnhelper.exe` 是运行在 Proton 内的 Windows 登录助手，Linux 发行包必须随 Oddward 一起分发。启动器按以下顺序自动查找：`proton.json` 的 `helperPath`/`--helper`、启动器同目录、`lib/oddward/cnhelper.exe`、`libexec/oddward/cnhelper.exe`、`share/oddward/cnhelper.exe`、`$XDG_DATA_HOME/oddward/cnhelper.exe`。
 
 开发构建只需把 `cnhelper.exe` 与 `oddward-linux` 放在同一目录。游戏目录可位于 Prefix 外，使用的 Bridge 指针写成 Wine `Z:\...` 路径；不要手动把 `GameLauncher.config` 改回 Linux 绝对路径。
 
