@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -144,7 +145,30 @@ func (s *Store) stateWrite(name string, value any, beforeRename func() error) er
 		return err
 	}
 	defer r.Close()
-	dir := filepath.Dir(name)
+	dir := filepath.ToSlash(filepath.Dir(name))
+	missingParents := map[string]bool{}
+	if dir != "" && dir != "." {
+		current := ""
+		for _, part := range strings.Split(dir, "/") {
+			if part == "" || part == "." {
+				continue
+			}
+			if current == "" {
+				current = part
+			} else {
+				current += "/" + part
+			}
+			if _, statErr := r.Lstat(current); errors.Is(statErr, os.ErrNotExist) {
+				parent := filepath.ToSlash(filepath.Dir(current))
+				if parent == "" {
+					parent = "."
+				}
+				missingParents[parent] = true
+			} else if statErr != nil {
+				return statErr
+			}
+		}
+	}
 	if err := r.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
@@ -173,7 +197,13 @@ func (s *Store) stateWrite(name string, value any, beforeRename func() error) er
 			return err
 		}
 	}
-	return r.Rename(temp, name)
+	if err := r.Rename(temp, name); err != nil {
+		return err
+	}
+	if err := syncRootDirectory(r, dir); err != nil {
+		return err
+	}
+	return syncRootDirectories(r, missingParents)
 }
 func stateReadBounded(root *os.Root, name string) ([]byte, error) {
 	f, err := root.Open(name)

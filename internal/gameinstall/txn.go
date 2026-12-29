@@ -960,6 +960,9 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 			}
 		}
 	}
+	if err := syncTxnBackupDirs(r.work, j); err != nil {
+		return blocked, err
+	}
 	if err := txnCheckpoint(in, "after-all-backups"); err != nil {
 		return blocked, err
 	}
@@ -1012,6 +1015,12 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 		return txnRequired(err)
 	}
 	if err := in.Guard(ctx); err != nil {
+		return blocked, err
+	}
+	if err := syncTxnBackupDirs(r.work, j); err != nil {
+		return blocked, err
+	}
+	if err := syncInstallParents(r.install, j); err != nil {
 		return blocked, err
 	}
 	j.Candidate.PublishedAt = time.Now().UTC()
