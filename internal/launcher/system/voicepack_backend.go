@@ -166,6 +166,7 @@ func (b *VoicePackBackend) ensureTaskRoot(key string) error {
 type voiceContext struct {
 	root         string
 	resourceRoot string
+	layout       string
 	installKey   string
 	branch       string
 	version      string
@@ -194,7 +195,7 @@ func (b *VoicePackBackend) inspectLocalInputs(ctx context.Context, root string, 
 	}
 	layout := gamelayout.Detect(cleanRoot, "")
 	resourceRoot := gamelayout.Dir(cleanRoot, layout)
-	vc := voiceContext{root: cleanRoot, resourceRoot: resourceRoot, installKey: key}
+	vc := voiceContext{root: cleanRoot, resourceRoot: resourceRoot, layout: layout, installKey: key}
 	vc.proc, vc.procErr = b.observe(ctx)
 
 	switch recovery {
@@ -894,11 +895,15 @@ func (b *VoicePackBackend) commitVoiceFiles(
 			TargetSize: spec.Size,
 		})
 	}
+	if !gamelayout.ValidDir(vc.layout) {
+		return voicepack.ErrPathUnsafe
+	}
 	rec := voiceTxnRecord{
 		TxnID:      txnID,
 		InstallKey: vc.installKey,
 		Kind:       "commit",
 		Language:   lang.Code(),
+		Layout:     vc.layout,
 		Phase:      voiceTxnPreparing,
 		BackupDir:  backupDir,
 		Entries:    entries,
@@ -1112,6 +1117,7 @@ func (b *VoicePackBackend) Switch(ctx context.Context, root, langCode string) (s
 		InstallKey:   vc.installKey,
 		Kind:         "switch",
 		Language:     lang.Code(),
+		Layout:       vc.layout,
 		Phase:        voiceTxnApplying,
 		BackupDir:    backupDir,
 		SettingsPath: vc.settingsPth,

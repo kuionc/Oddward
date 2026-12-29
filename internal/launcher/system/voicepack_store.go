@@ -50,6 +50,7 @@ type voiceTxnRecord struct {
 	InstallKey   string
 	Kind         string
 	Language     string
+	Layout       string
 	Phase        string
 	BackupDir    string
 	SettingsPath string
@@ -93,16 +94,17 @@ func (b *VoicePackBackend) saveVoiceTxn(ctx context.Context, rec voiceTxnRecord)
 	rec.UpdatedAt = now
 	return b.DB.Tx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
-INSERT INTO voicepack_txns(txn_id, install_key, kind, language, phase, backup_dir, settings_path, entries_json, err, created_at, updated_at)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO voicepack_txns(txn_id, install_key, kind, language, layout, phase, backup_dir, settings_path, entries_json, err, created_at, updated_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(txn_id) DO UPDATE SET
+	layout = excluded.layout,
 	phase = excluded.phase,
 	backup_dir = excluded.backup_dir,
 	settings_path = excluded.settings_path,
 	entries_json = excluded.entries_json,
 	err = excluded.err,
 	updated_at = excluded.updated_at`,
-			rec.TxnID, rec.InstallKey, rec.Kind, rec.Language, rec.Phase,
+			rec.TxnID, rec.InstallKey, rec.Kind, rec.Language, rec.Layout, rec.Phase,
 			rec.BackupDir, rec.SettingsPath, string(entriesBytes), rec.Err,
 			rec.CreatedAt, rec.UpdatedAt,
 		)
@@ -140,7 +142,7 @@ func (b *VoicePackBackend) listUnfinishedVoiceTxns(ctx context.Context, installK
 		return nil, nil
 	}
 	rows, err := b.DB.Query(ctx, `
-SELECT txn_id, install_key, kind, language, phase, backup_dir, settings_path, entries_json, err, created_at, updated_at
+SELECT txn_id, install_key, kind, language, layout, phase, backup_dir, settings_path, entries_json, err, created_at, updated_at
 FROM voicepack_txns
 WHERE install_key = ? AND phase NOT IN ('done', 'rolled_back')
 ORDER BY created_at DESC`, installKey)
@@ -152,7 +154,7 @@ ORDER BY created_at DESC`, installKey)
 	for rows.Next() {
 		var r voiceTxnRecord
 		var entriesJSON string
-		if err := rows.Scan(&r.TxnID, &r.InstallKey, &r.Kind, &r.Language, &r.Phase, &r.BackupDir, &r.SettingsPath, &entriesJSON, &r.Err, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.TxnID, &r.InstallKey, &r.Kind, &r.Language, &r.Layout, &r.Phase, &r.BackupDir, &r.SettingsPath, &entriesJSON, &r.Err, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if entriesJSON != "" {
@@ -271,8 +273,12 @@ func (b *VoicePackBackend) recoverPendingVoiceTxnsLocked(ctx context.Context, ro
 
 // rollbackCommitTxn 逆序回滚一次语音文件提交事务：
 // 已存在文件用备份原子恢复；本次新建文件仅在大小和 MD5 匹配本次目标时才删除，避免误删用户手动放入的文件。
+// 恢复目标固定为事务开始时记录的布局，绝不按当前激活画质重新探测。
 func rollbackCommitTxn(root string, rec voiceTxnRecord) error {
-	resourceRoot := gamelayout.ResourceRoot(root, "")
+	if !gamelayout.ValidDir(rec.Layout) {
+		return fmt.Errorf("%w: invalid voicepack transaction layout %q", voicepack.ErrRecoveryRequired, rec.Layout)
+	}
+	resourceRoot := gamelayout.Dir(root, rec.Layout)
 	if _, err := downloadDirectory(resourceRoot, false); err != nil {
 		return err
 	}
