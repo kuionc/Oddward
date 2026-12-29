@@ -77,7 +77,7 @@ func viewerTestAssets() []GalleryAsset {
 	}
 }
 
-func pressAcrossPlayheadTick(t *testing.T, tt *ui.Tester, label string) {
+func pressAcrossPlayheadTick(t *testing.T, tt *ui.Tester, label string, between ...func()) {
 	t.Helper()
 	r, ok := tt.Find(label)
 	if !ok {
@@ -86,6 +86,9 @@ func pressAcrossPlayheadTick(t *testing.T, tt *ui.Tester, label string) {
 	pt := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
 	tt.MoveTo(pt)
 	tt.Press(pt, 0)
+	for _, fn := range between {
+		fn()
+	}
 	tt.Advance(120 * time.Millisecond) // crosses the 100ms playhead timer
 	tt.Frame()
 	tt.Release(pt)
@@ -165,13 +168,14 @@ func TestGalleryViewerStepsAcrossVideosWithActivePlayer(t *testing.T) {
 		s.Dispatch(state.Event{Kind: state.GalleryOpenViewer, Gallery: state.GalleryPayload{AssetID: 2}})
 		tt.Frame()
 
-		// Pressing mute/play/next/prev/close across the 100ms playhead tick must work.
-		pressAcrossPlayheadTick(t, tt, "静音")
+		// Pressing mute/play/next/prev/close across the 100ms playhead tick and
+		// an unrelated gallery dirty update (async thumbnail/watcher work) must work.
+		pressAcrossPlayheadTick(t, tt, "静音", func() { s.markDirty(dirtyGallery) })
 		if !s.gallery.viewer.videoMuted {
 			t.Fatal("clicking 静音 across 100ms playhead tick did not mute video")
 		}
 
-		pressAcrossPlayheadTick(t, tt, "暂停视频")
+		pressAcrossPlayheadTick(t, tt, "暂停视频", func() { s.markDirty(dirtyGallery) })
 		if s.gallery.viewer.videoPlayer.Playing() {
 			t.Fatal("clicking 暂停视频 across 100ms playhead tick did not pause video")
 		}
@@ -202,17 +206,17 @@ func TestGalleryViewerStepsAcrossVideosWithActivePlayer(t *testing.T) {
 		if s.rx.sig.galleryVideoCancel == nil {
 			t.Fatal("恢复窗口后未更新播放进度")
 		}
-		pressAcrossPlayheadTick(t, tt, "下一项")
+		pressAcrossPlayheadTick(t, tt, "下一项", func() { s.markDirty(dirtyGallery) })
 		if s.Model.Gallery.ViewerID != 3 {
 			t.Fatalf("clicking 下一项 across 100ms playhead tick failed: ViewerID=%d, want 3", s.Model.Gallery.ViewerID)
 		}
 
-		pressAcrossPlayheadTick(t, tt, "上一项")
+		pressAcrossPlayheadTick(t, tt, "上一项", func() { s.markDirty(dirtyGallery) })
 		if s.Model.Gallery.ViewerID != 2 {
 			t.Fatalf("clicking 上一项 across 100ms playhead tick failed: ViewerID=%d, want 2", s.Model.Gallery.ViewerID)
 		}
 
-		pressAcrossPlayheadTick(t, tt, "关闭查看器")
+		pressAcrossPlayheadTick(t, tt, "关闭查看器", func() { s.markDirty(dirtyGallery) })
 		if s.Model.Gallery.ViewerOpen {
 			t.Fatal("clicking 关闭查看器 across 100ms playhead tick did not close viewer")
 		}
