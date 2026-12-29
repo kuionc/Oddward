@@ -187,6 +187,24 @@ func Trim(layout, rel string) string {
 	return rel
 }
 
+// PathLayout returns the supported resource layout encoded by a disk-relative
+// path: Client/... is Flat, fhd/Client/... is FHD and hd/Client/... is HD.
+// It returns ok=false for paths outside these three trees.
+func PathLayout(rel string) (layout string, ok bool) {
+	norm := strings.TrimLeft(strings.ReplaceAll(rel, `\`, "/"), "/")
+	lower := strings.ToLower(norm)
+	switch {
+	case strings.HasPrefix(lower, FHD+"/"):
+		return FHD, true
+	case strings.HasPrefix(lower, HD+"/"):
+		return HD, true
+	case strings.HasPrefix(lower, "client/"):
+		return Flat, true
+	default:
+		return Flat, false
+	}
+}
+
 // IsPointerRel reports whether rel is a GameLauncher.config path in any
 // supported layout.
 func IsPointerRel(rel string) bool {
