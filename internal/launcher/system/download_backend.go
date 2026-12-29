@@ -176,10 +176,6 @@ var (
 	errDownloadPlanMissing  = errors.New("下载计划已失效，请重新检查")
 )
 
-func (b *GameDownloadBackend) checkLaunch(ctx context.Context, root string) error {
-	return b.CheckLaunch(ctx, root)
-}
-
 func (b *GameDownloadBackend) HandleDownload(ctx context.Context, req launcher.DownloadRequest, report func(state.Event)) state.Event {
 	fx := req.Effect
 	event := state.Event{Token: fx.Token, Path: req.Root}

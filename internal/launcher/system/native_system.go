@@ -96,7 +96,7 @@ func (b NativeManagedBackend) Prepare(ctx context.Context, root string, progress
 		return nil, err
 	}
 	if b.Downloads != nil {
-		if err := b.Downloads.checkLaunch(ctx, found.Root); err != nil {
+		if err := b.Downloads.CheckLaunch(ctx, found.Root); err != nil {
 			return nil, errors.New(downloadMessage(err))
 		}
 	}
@@ -165,7 +165,7 @@ func (p nativePlan) Start(ctx context.Context) (launcher.GameSession, error) {
 			return nil, err
 		}
 		defer lock.Close()
-		if err := p.downloads.checkLaunch(ctx, p.root); err != nil {
+		if err := p.downloads.CheckLaunch(ctx, p.root); err != nil {
 			return nil, errors.New(downloadMessage(err))
 		}
 	}

@@ -30,7 +30,7 @@ func (b *GameDownloadBackend) BeginLaunch(ctx context.Context, root string) (fun
 		resume()
 		return nil, err
 	}
-	if err := b.checkLaunch(ctx, root); err != nil {
+	if err := b.CheckLaunch(ctx, root); err != nil {
 		_ = lock.Close()
 		resume()
 		return nil, err
