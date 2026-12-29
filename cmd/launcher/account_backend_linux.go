@@ -52,21 +52,33 @@ func (r *linuxAccountBackendRuntime) StatusAccountStorage() (state.AccountBacken
 	}
 	return state.AccountBackendStatus{
 		Stored: string(stored), Effective: string(effective), Override: override,
-		ActiveStorageKind: r.activeKind,
+		ActiveStorageKind: r.activeStorageKind(),
 	}, nil
+}
+
+func (r *linuxAccountBackendRuntime) setActiveKind(kind string) {
+	r.mu.Lock()
+	r.activeKind = kind
+	r.mu.Unlock()
+}
+
+func (r *linuxAccountBackendRuntime) activeStorageKind() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.activeKind
 }
 
 func (r *linuxAccountBackendRuntime) DetectAccountStorage(ctx context.Context) (state.AccountBackendStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return state.AccountBackendStatus{}, err
 	}
+	probeCtx, cancel := context.WithTimeout(ctx, linuxAccountProbeTimeout)
+	defer cancel()
+	probe := r.probe(probeCtx)
 	status, err := r.StatusAccountStorage()
 	if err != nil {
 		return state.AccountBackendStatus{}, err
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, linuxAccountProbeTimeout)
-	defer cancel()
-	probe := r.probe(probeCtx)
 	status.SecretServiceAvailable = probe.SecretServiceAvailable
 	status.SecretServiceError = probe.SecretServiceError
 	status.BitwardenAvailable = probe.BitwardenAvailable

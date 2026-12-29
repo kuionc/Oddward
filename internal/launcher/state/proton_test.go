@@ -141,3 +141,35 @@ func TestAccountBackendLateDetectCannotOverwriteSavedSelection(t *testing.T) {
 		t.Fatalf("fresh detect selection = %+v", m.Proton.Account.Status)
 	}
 }
+
+func TestAccountBackendDetectReplacesInFlightProbe(t *testing.T) {
+	m := InitialNormal()
+	m, first := Reduce(m, Event{Kind: AccountBackendDetect})
+	if len(first) != 1 || first[0].Kind != EffectDetectAccountBackend {
+		t.Fatalf("first detect = %+v", first)
+	}
+	staleToken := first[0].Token
+	m, second := Reduce(m, Event{Kind: AccountBackendDetect})
+	if len(second) != 1 || second[0].Kind != EffectDetectAccountBackend || second[0].Token == staleToken ||
+		!m.Proton.Account.Detecting || m.Proton.Account.DetectRequest != second[0].Token {
+		t.Fatalf("replacement detect = %+v %+v", m.Proton.Account, second)
+	}
+	m, late := Reduce(m, Event{Kind: AccountBackendDetected, Token: staleToken, AccountStorage: AccountBackendStatus{ActiveStorageKind: "memory"}})
+	if len(late) != 0 || m.Proton.Account.Status.ActiveStorageKind != "" {
+		t.Fatalf("stale detect result applied: %+v", m.Proton.Account.Status)
+	}
+	m, _ = Reduce(m, Event{Kind: AccountBackendDetected, Token: m.Proton.Account.DetectRequest, AccountStorage: AccountBackendStatus{ActiveStorageKind: "secret-service"}})
+	if m.Proton.Account.Detecting || m.Proton.Account.Status.ActiveStorageKind != "secret-service" {
+		t.Fatalf("replacement detect result = %+v", m.Proton.Account)
+	}
+	// Saving still blocks probes until the active save transaction finishes.
+	m.Page, m.SettingsSection = LauncherSettings, SettingsProton
+	m, applied := Reduce(m, Event{Kind: AccountBackendApply, AccountBackend: "bitwarden"})
+	if len(applied) != 1 || !m.Proton.Account.Saving || m.Proton.Account.Detecting {
+		t.Fatalf("save did not invalidate detect: %+v %+v", m.Proton.Account, applied)
+	}
+	m, blocked := Reduce(m, Event{Kind: AccountBackendDetect})
+	if len(blocked) != 0 || m.Proton.Account.Detecting {
+		t.Fatalf("detect started during save: %+v %+v", m.Proton.Account, blocked)
+	}
+}

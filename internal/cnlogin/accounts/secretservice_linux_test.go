@@ -66,7 +66,7 @@ func TestSecretServiceStoreAndLoad(t *testing.T) {
 	fake := &fakeSecretClient{}
 	backend := &secretServiceBackend{
 		attrs: map[string]string{"application": "oddward"},
-		dial: func() (secretServiceClient, error) {
+		dial: func(context.Context) (secretServiceClient, error) {
 			return fake, nil
 		},
 	}
@@ -116,7 +116,7 @@ func TestSecretServiceUnlockAndUnavailable(t *testing.T) {
 		unlocked:     []dbus.ObjectPath{dbus.ObjectPath("/item")},
 		value:        want,
 	}
-	backend := &secretServiceBackend{dial: func() (secretServiceClient, error) { return fake, nil }}
+	backend := &secretServiceBackend{dial: func(context.Context) (secretServiceClient, error) { return fake, nil }}
 	key, found, err := backend.Load(ctx)
 	if err != nil || !found || !bytes.Equal(key, want) {
 		t.Fatalf("locked Load = %x, %v, %v", key, found, err)
@@ -126,7 +126,7 @@ func TestSecretServiceUnlockAndUnavailable(t *testing.T) {
 	if _, _, err := backend.Load(ctx); !errors.Is(err, ErrKeyUnavailable) {
 		t.Fatalf("unlock failure = %v, want ErrKeyUnavailable", err)
 	}
-	down := &secretServiceBackend{dial: func() (secretServiceClient, error) { return nil, errors.New("no bus") }}
+	down := &secretServiceBackend{dial: func(context.Context) (secretServiceClient, error) { return nil, errors.New("no bus") }}
 	if _, _, err := down.Load(ctx); !errors.Is(err, ErrKeyUnavailable) {
 		t.Fatalf("dial failure = %v, want ErrKeyUnavailable", err)
 	}

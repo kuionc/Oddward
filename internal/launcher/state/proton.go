@@ -226,9 +226,11 @@ func reduceProton(m Model, e Event) (Model, []Effect, bool) {
 		return m, nil, true
 	case AccountBackendDetect:
 		a := &st.Account
-		if a.Detecting || a.Saving {
+		if a.Saving {
 			break
 		}
+		// A fresh detect replaces any in-flight probe; the shell cancels the old
+		// context and the increased request token discards its late result.
 		a.DetectRequest++
 		a.Detecting, a.DetectError = true, ""
 		return m, []Effect{{Kind: EffectDetectAccountBackend, Token: a.DetectRequest}}, true

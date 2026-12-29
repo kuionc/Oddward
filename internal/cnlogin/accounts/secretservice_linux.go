@@ -23,6 +23,7 @@ const (
 	secretItemLabel           = "Oddward accounts master key"
 	secretItemVersion         = "1"
 	secretPromptTimeout       = 5 * time.Minute
+	secretServiceDialTimeout  = 15 * time.Second
 )
 
 var secretServiceAttrs = map[string]string{
@@ -54,12 +55,46 @@ type dbusSecretService struct {
 	conn *dbus.Conn
 }
 
-func dialSecretService() (secretServiceClient, error) {
-	conn, err := dbus.ConnectSessionBus()
+// dialSecretService connects to the existing session bus without spawning
+// dbus-launch. The connection is tied to ctx, and a bounded handshake keeps a
+// hanging bus socket or authentication exchange from blocking a probe or
+// startup indefinitely.
+func dialSecretService(ctx context.Context) (secretServiceClient, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	conn, err := dbus.SessionBusPrivateNoAutoStartup(dbus.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
-	return &dbusSecretService{conn: conn}, nil
+	done := make(chan error, 1)
+	go func() {
+		if err := conn.Auth(nil); err != nil {
+			done <- err
+			return
+		}
+		done <- conn.Hello()
+	}()
+	timer := time.NewTimer(secretServiceDialTimeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return &dbusSecretService{conn: conn}, nil
+	case <-timer.C:
+		_ = conn.Close()
+		return nil, errors.New("secret service session bus handshake timed out")
+	case <-ctx.Done():
+		_ = conn.Close()
+		return nil, ctx.Err()
+	}
 }
 
 func (c *dbusSecretService) Close() error {
@@ -250,7 +285,7 @@ func promptObjectPath(result dbus.Variant) (dbus.ObjectPath, bool) {
 }
 
 type secretServiceBackend struct {
-	dial  func() (secretServiceClient, error)
+	dial  func(context.Context) (secretServiceClient, error)
 	attrs map[string]string
 }
 
@@ -261,11 +296,11 @@ func newSecretServiceBackend() *secretServiceBackend {
 func (b *secretServiceBackend) StorageKind() string    { return "secret-service" }
 func (b *secretServiceBackend) ProtectionKind() string { return protectionKindSecretService }
 
-func (b *secretServiceBackend) client() (secretServiceClient, error) {
+func (b *secretServiceBackend) client(ctx context.Context) (secretServiceClient, error) {
 	if b.dial == nil {
 		return nil, fmt.Errorf("%w: secret service dialect unavailable", ErrKeyUnavailable)
 	}
-	client, err := b.dial()
+	client, err := b.dial(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: session bus: %v", ErrKeyUnavailable, err)
 	}
@@ -273,7 +308,7 @@ func (b *secretServiceBackend) client() (secretServiceClient, error) {
 }
 
 func (b *secretServiceBackend) Load(ctx context.Context) ([]byte, bool, error) {
-	client, err := b.client()
+	client, err := b.client(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -306,7 +341,7 @@ func (b *secretServiceBackend) Load(ctx context.Context) ([]byte, bool, error) {
 }
 
 func (b *secretServiceBackend) Store(ctx context.Context, key []byte) error {
-	client, err := b.client()
+	client, err := b.client(ctx)
 	if err != nil {
 		return err
 	}

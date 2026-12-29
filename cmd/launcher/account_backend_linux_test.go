@@ -97,3 +97,19 @@ func TestLinuxAccountBackendStatusDoesNotProbeAndDetectHonorsCancellation(t *tes
 		t.Fatalf("timed out probe status = %+v", status)
 	}
 }
+
+func TestLinuxAccountBackendRuntimeDetectsUpgradedActiveKind(t *testing.T) {
+	path := t.TempDir() + "/account-backend.json"
+	rt := newLinuxAccountBackendRuntime(path, "", "", "memory")
+	rt.probe = func(context.Context) accounts.LinuxBackendProbe {
+		rt.setActiveKind("secret-service")
+		return accounts.LinuxBackendProbe{SecretServiceAvailable: true, BitwardenAvailable: true, BitwardenSummary: "已解锁"}
+	}
+	status, err := rt.DetectAccountStorage(context.Background())
+	if err != nil || status.ActiveStorageKind != "secret-service" || !status.SecretServiceAvailable {
+		t.Fatalf("detected status = %+v %v", status, err)
+	}
+	if status, err := rt.StatusAccountStorage(); err != nil || status.ActiveStorageKind != "secret-service" {
+		t.Fatalf("status after upgrade = %+v %v", status, err)
+	}
+}

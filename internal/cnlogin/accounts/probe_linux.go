@@ -46,8 +46,8 @@ func probeSecretServiceAvailability(ctx context.Context) error {
 	return probeSecretServiceAvailabilityWith(ctx, dialSecretService)
 }
 
-func probeSecretServiceAvailabilityWith(ctx context.Context, dial func() (secretServiceClient, error)) error {
-	client, err := dial()
+func probeSecretServiceAvailabilityWith(ctx context.Context, dial func(context.Context) (secretServiceClient, error)) error {
+	client, err := dial(ctx)
 	if err != nil {
 		return fmt.Errorf("connect session bus: %v", err)
 	}

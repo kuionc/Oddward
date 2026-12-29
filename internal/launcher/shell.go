@@ -292,6 +292,7 @@ type Shell struct {
 	accountOut       chan state.Event
 	accountsPending  bool
 	accountsStarted  bool
+	homeAccountsRead uint64
 	checkinVisit     bool
 	checkinVisitPage state.Page
 	// checkinAutoBusy serializes automatic-switch writes; checkinLaunch asks
@@ -799,6 +800,9 @@ func (s *Shell) syncHomeAccounts() {
 			if e.Kind == state.HomeAccountRemembered {
 				s.Dispatch(e)
 				s.beginWishLinkStatus()
+				continue
+			}
+			if e.Kind == state.HomeAccountsLoaded && e.Token != s.homeAccountsRead {
 				continue
 			}
 			s.accountsPending = false

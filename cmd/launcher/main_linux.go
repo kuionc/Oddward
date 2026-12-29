@@ -579,29 +579,12 @@ func main() {
 	if backendErr != nil {
 		log.Fatalf("invalid account backend: %v", backendErr)
 	}
-	accountStore := linuxAccountStore(accounts.NewMemoryStore())
-	var persistentAccounts *accounts.Store
-	selfExe, _ := os.Executable()
-	if persist && db != nil {
-		protector, keyErr := accounts.OpenLinuxKeyProtector(ctx, accounts.LinuxOptions{
-			Backend:        backendChoice,
-			PromptPassword: passwordPromptFor(selfExe),
-			Logf:           log.Printf,
-		})
-		if keyErr != nil {
-			log.Printf("account key backend unavailable, using memory session: %v", keyErr)
-		} else if protector != nil {
-			candidate, accountErr := accounts.Open(db, filepath.Join(dataDir, "accounts"), protector)
-			if accountErr != nil {
-				log.Printf("persistent account store unavailable, using memory session: %v", accountErr)
-			} else if importErr := candidate.ImportLegacy(ctx); importErr != nil {
-				log.Printf("persistent account records not adopted, using memory session: %v", importErr)
-			} else {
-				accountStore = candidate
-				persistentAccounts = candidate
-			}
-		}
-	}
+	// Start with the in-memory session so the window can open immediately. The
+	// selected key backend, persistent store and Tajiduo wiring initialize in a
+	// background worker after window creation, then upgrade this session.
+	accountStore := newLinuxAccountSession(accounts.NewMemoryStore())
+	accountCtx, cancelAccounts := context.WithCancel(ctx)
+	defer cancelAccounts()
 	accountBackendRuntime := newLinuxAccountBackendRuntime(accountPreferencePath, accountBackendFlag, accountBackendEnv, accountStore.StorageKind())
 
 	feed := news.NewClient()
@@ -686,18 +669,6 @@ func main() {
 		} else {
 			playTimeBackend = candidate
 			defer playTimeBackend.Close()
-		}
-	}
-
-	var tajiduoBackend *system.TajiduoBackend
-	if db != nil && persistentAccounts != nil && wishArchives != nil {
-		if checkInRecords, checkErr := checkin.Open(db, filepath.Join(dataDir, "checkin")); checkErr != nil {
-			log.Printf("check-in ledger unavailable: %v", checkErr)
-		} else if client, clientErr := tajiduo.NewClient(tajiduo.Config{HTTPClient: &http.Client{Transport: network}}); clientErr != nil {
-			log.Printf("Tajiduo client unavailable: %v", clientErr)
-		} else {
-			tajiduoBackend = system.NewTajiduoBackend(db, persistentAccounts, client, wishArchives, checkInRecords)
-			tajiduoBackend.SetCurtainWeights(&http.Client{Transport: network}, "")
 		}
 	}
 
@@ -922,12 +893,6 @@ func main() {
 	mainShell.TelemetryURL = buildinfo.TelemetryURL
 	mainShell.TelemetryVersion = buildinfo.Version
 	mainShell.Telemetry = system.NewTelemetry(mainShell.TelemetryURL, mainShell.TelemetryVersion, mainShell.DataDir, network)
-	if tajiduoBackend != nil {
-		mainShell.CloseTajiduo = tajiduoBackend.Close
-		mainShell.WishLinkBackend = tajiduoBackend
-		mainShell.TajiduoSessionBackend = tajiduoBackend
-		mainShell.CheckInBackend = tajiduoBackend
-	}
 	mainShell.PrepareWelcome(priorSettingsErr == nil || hadRadio)
 
 	if wishArchives != nil {
@@ -1209,12 +1174,53 @@ func main() {
 		// always wake the UI thread.
 		mainShell.Source = announcements
 		w.Invalidate()
-		installLinuxWindowClose(w, mainShell, mainShell.Dispose)
+		installLinuxWindowClose(w, mainShell, func() {
+			cancelAccounts()
+			mainShell.Dispose()
+		})
 		// Probe availability off the UI thread after the window is created;
 		// a hanging Bitwarden CLI or D-Bus service must not delay first paint.
 		mainShell.Dispatch(state.Event{Kind: state.AccountBackendDetect})
+		// Persistent account initialization also runs after the window exists:
+		// opening the key backend can wait on an unlock prompt or a slow CLI.
+		if persist && db != nil {
+			startLinuxPersistentAccounts(accountCtx, func(callCtx context.Context) (*accounts.Store, error) {
+				return openLinuxPersistentAccounts(callCtx, db, dataDir, backendChoice, passwordPromptFor(exe), log.Printf)
+			}, func(store *accounts.Store) {
+				var tajiduoBackend *system.TajiduoBackend
+				if wishArchives != nil {
+					if checkInRecords, checkErr := checkin.Open(db, filepath.Join(dataDir, "checkin")); checkErr != nil {
+						log.Printf("check-in ledger unavailable: %v", checkErr)
+					} else if client, clientErr := tajiduo.NewClient(tajiduo.Config{HTTPClient: &http.Client{Transport: network}}); clientErr != nil {
+						log.Printf("Tajiduo client unavailable: %v", clientErr)
+					} else {
+						tajiduoBackend = system.NewTajiduoBackend(db, store, client, wishArchives, checkInRecords)
+						tajiduoBackend.SetCurtainWeights(&http.Client{Transport: network}, "")
+					}
+				}
+				mygo.RunOnMain(func() {
+					if accountCtx.Err() != nil {
+						if tajiduoBackend != nil {
+							tajiduoBackend.Close()
+						}
+						return
+					}
+					accountStore.upgrade(store)
+					accountBackendRuntime.setActiveKind(store.StorageKind())
+					if tajiduoBackend != nil {
+						mainShell.CloseTajiduo = tajiduoBackend.Close
+						mainShell.WishLinkBackend = tajiduoBackend
+						mainShell.TajiduoSessionBackend = tajiduoBackend
+						mainShell.CheckInBackend = tajiduoBackend
+					}
+					mainShell.Dispatch(state.Event{Kind: state.HomeAccountsLoad})
+					mainShell.Dispatch(state.Event{Kind: state.AccountBackendDetect})
+				})
+			}, log.Printf)
+		}
 	})
 	mygo.App.OnWindowAllClosed(func() {
+		cancelAccounts()
 		mygo.App.Quit()
 	})
 	if err := mygo.App.Run(); err != nil {
