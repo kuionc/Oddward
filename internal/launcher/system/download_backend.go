@@ -60,6 +60,7 @@ func NewGameDownloadBackend(db *database.DB, stateRoot string, settings *launchs
 
 type downloadPlan struct {
 	root, key, id      string
+	layout             string
 	kind               state.DownloadKind
 	delivery           gameDelivery
 	syncedTags         []gameres.TagGroup

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nerv-base/Oddward/internal/gamedl"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
@@ -116,6 +117,11 @@ func (b *GameDownloadBackend) preloadFromAdvertisement(ctx context.Context, root
 	b.prebuild.Unlock()
 	input.ResourcePolicy = gameinstall.ResourcePolicy(root)
 	d.Manifest.Tags = input.ResourcePolicy.FilterTags(d.Manifest.Tags)
+	layout := gamelayout.Detect(root, base.Branch)
+	prefixedManifest := prefixManifestLayout(d.Manifest, layout)
+	snapshot := input.Snapshot
+	snapshot.Manifest = &prefixedManifest
+	input.Snapshot = snapshot
 	input.Budget.ReserveBytes = max(2<<30, (d.Config.ResSize+tagGroupBytes(d.Manifest.Tags))/50)
 	input.Availability.PartialBytes = b.probePreloadCached(ctx, root, d, local)
 	if freshFree, ferr := b.space(root); ferr == nil {
@@ -263,8 +269,8 @@ func (b *GameDownloadBackend) planPreload(ctx context.Context, req launcher.Down
 		return event, err
 	}
 	p := &downloadPlan{
-		root: root, key: key, id: hex.EncodeToString(nonce[:]), kind: state.DownloadPreload,
-		delivery: delivery, syncedTags: delivery.Manifest.Tags, base: base, free: input.Budget.VolumeFreeBytes, margin: input.Budget.ReserveBytes,
+		root: root, layout: gamelayout.Detect(root, base.Branch), key: key, id: hex.EncodeToString(nonce[:]), kind: state.DownloadPreload,
+		delivery: delivery, syncedTags: cloneTagGroups(delivery.Manifest.Tags), base: base, free: input.Budget.VolumeFreeBytes, margin: input.Budget.ReserveBytes,
 	}
 	lease, err := preloadSystemRootLease(p.root)
 	if err != nil {
@@ -278,7 +284,7 @@ func (b *GameDownloadBackend) planPreload(ctx context.Context, req launcher.Down
 	if current.Version != base.Version || current.ListHash != base.ListHash || current.ManifestDigest != base.ManifestDigest {
 		return event, gameinstall.ErrStaleState
 	}
-	scanExistingTagTargets(ctx, p.root, p.syncedTags, local)
+	scanExistingTagTargets(ctx, p.root, p.layout, p.syncedTags, local)
 	p.workRoot = preloadSystemWork(p.root, draft.Record)
 	if err = preloadSystemMakeWork(p.root, draft.Record); err != nil {
 		return event, err
@@ -293,7 +299,10 @@ func (b *GameDownloadBackend) planPreload(ctx context.Context, req launcher.Down
 		cacheGraph = delivery.Graph
 	}
 	input.Availability.PartialBytes = engine.PartialBytes(ctx, downloadCacheCandidates(delivery.Manifest, cacheGraph))
-	candidates := preloadMatchingBlobs(delivery.Manifest, cacheGraph, local, filepath.Join(p.workRoot, "cache", "blobs"))
+	if input.Snapshot.Manifest == nil {
+		return event, gameinstall.ErrPreloadRecord
+	}
+	candidates := preloadMatchingBlobs(*input.Snapshot.Manifest, cacheGraph, local, filepath.Join(p.workRoot, "cache", "blobs"))
 	if len(candidates) > 0 {
 		verified, err := engine.VerifyBlobsFast(ctx, candidates)
 		if err != nil {

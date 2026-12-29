@@ -10,6 +10,8 @@ import (
 	"os"
 	"path"
 	"strings"
+
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 )
 
 type migrationCopy struct {
@@ -36,7 +38,7 @@ func (job migrationCopy) file(ctx context.Context, out *os.Root, name string, st
 		return txnStamp{}, ErrStaleState
 	}
 	var reader io.Reader = f
-	if migrationPathEqual(name, migrationPointer) {
+	if gamelayout.IsPointerRel(name) {
 		if _, err := txnStatStamp(src, "NTELauncher/WPGameClientSDK_64.dll"); err != nil {
 			return txnStamp{}, err
 		}

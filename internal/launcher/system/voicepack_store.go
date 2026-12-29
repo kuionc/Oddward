@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/database"
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 	"github.com/nerv-base/Oddward/internal/voicepack"
 )
@@ -271,10 +272,11 @@ func (b *VoicePackBackend) recoverPendingVoiceTxnsLocked(ctx context.Context, ro
 // rollbackCommitTxn 逆序回滚一次语音文件提交事务：
 // 已存在文件用备份原子恢复；本次新建文件仅在大小和 MD5 匹配本次目标时才删除，避免误删用户手动放入的文件。
 func rollbackCommitTxn(root string, rec voiceTxnRecord) error {
-	if _, err := downloadDirectory(root, false); err != nil {
+	resourceRoot := gamelayout.ResourceRoot(root, "")
+	if _, err := downloadDirectory(resourceRoot, false); err != nil {
 		return err
 	}
-	installRoot, err := os.OpenRoot(root)
+	installRoot, err := os.OpenRoot(resourceRoot)
 	if err != nil {
 		return err
 	}
@@ -307,7 +309,7 @@ func rollbackCommitTxn(root string, rec voiceTxnRecord) error {
 				}
 				continue
 			}
-			destFull := filepath.Join(root, filepath.FromSlash(rel))
+			destFull := filepath.Join(resourceRoot, filepath.FromSlash(rel))
 			if err := copyFileAtomicVerify(bakPath, destFull, e.PrevSize, e.PrevMD5); err != nil {
 				if firstErr == nil {
 					firstErr = fmt.Errorf("恢复 %s 失败：%w", rel, err)

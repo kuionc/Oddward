@@ -225,6 +225,37 @@ func TestFetchResolvesVersionedManifestArchives(t *testing.T) {
 	}
 }
 
+func TestWritePointerUsesActiveQualityLayout(t *testing.T) {
+	for _, layout := range []string{"fhd", "hd"} {
+		t.Run(layout, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, layout, "Client", "WindowsNoEditor", "HT"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(root, "NTELauncher"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll"), []byte("bridge"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := WritePointer(root); err != nil {
+				t.Fatal(err)
+			}
+			pointer := filepath.Join(root, layout, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "GameLauncher.config")
+			data, err := os.ReadFile(pointer)
+			if err != nil {
+				t.Fatalf("quality pointer missing: %v", err)
+			}
+			if string(data) != bridgePointer(root) || !pointerMatches(root) {
+				t.Fatalf("quality pointer = %q / %v", data, pointerMatches(root))
+			}
+			if _, err := os.Stat(filepath.Join(root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "GameLauncher.config")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected flat pointer: %v", err)
+			}
+		})
+	}
+}
+
 func TestInstallRejectsBadChecksum(t *testing.T) {
 	entries := requiredEntries(t)
 	bad := entries[0]

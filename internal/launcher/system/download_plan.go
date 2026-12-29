@@ -16,6 +16,7 @@ import (
 
 	"github.com/nerv-base/Oddward/internal/gamedl"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
@@ -255,9 +256,15 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 	if err != nil {
 		return nil, err
 	}
+	layout := gamelayout.Flat
+	if base.Root != "" {
+		layout = gamelayout.Detect(root, base.Branch)
+	}
 	policy := gameinstall.ResourcePolicy(root)
 	selectedTags := policy.FilterTags(manifest.Tags)
+	logicalTags := cloneTagGroups(selectedTags)
 	manifest.Tags = selectedTags
+	manifest = prefixManifestLayout(manifest, layout)
 	key, err := gameinstall.InstallKey(root)
 	if err != nil {
 		return nil, err
@@ -266,7 +273,7 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 	if _, err = rand.Read(nonce[:]); err != nil {
 		return nil, err
 	}
-	p := &downloadPlan{root: root, key: key, id: hex.EncodeToString(nonce[:]), kind: kind, delivery: delivery, syncedTags: selectedTags, base: base}
+	p := &downloadPlan{root: root, layout: layout, key: key, id: hex.EncodeToString(nonce[:]), kind: kind, delivery: delivery, syncedTags: logicalTags, base: base}
 	if cache != "" {
 		if kind != state.DownloadInstall || base.Root != "" {
 			return nil, gameres.ErrPathUnsafe
@@ -290,7 +297,7 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 			local.installed[strings.ToUpper(target.Path)] = gameres.Object{MD5: target.MD5, Size: target.Size}
 		}
 		if len(selectedTags) > 0 {
-			scanExistingTagTargets(ctx, root, selectedTags, local)
+			scanExistingTagTargets(ctx, root, layout, selectedTags, local)
 		}
 	}
 	caps := b.patchCapabilities(ctx, base, delivery)

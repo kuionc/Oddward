@@ -19,6 +19,7 @@ import (
 
 	"github.com/nerv-base/Oddward/internal/gamedl"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
@@ -327,10 +328,10 @@ func (b *GameDownloadBackend) stageBootstrap(ctx context.Context, p *downloadPla
 		return nil, err
 	}
 	defer scratch.Close()
-	return stageBootstrapFiles(ctx, scratch, p.id, config, provenance)
+	return stageBootstrapFiles(ctx, scratch, p.id, p.layout, config, provenance)
 }
 
-func stageBootstrapFiles(ctx context.Context, scratch *os.Root, taskID string, config, provenance any) ([]gameinstall.TxnFile, error) {
+func stageBootstrapFiles(ctx context.Context, scratch *os.Root, taskID, layout string, config, provenance any) ([]gameinstall.TxnFile, error) {
 	var files []gameinstall.TxnFile
 	for _, item := range []struct {
 		name  string
@@ -349,7 +350,7 @@ func stageBootstrapFiles(ctx context.Context, scratch *os.Root, taskID string, c
 		if err := stageBootstrapFile(scratch, name, payload); err != nil {
 			return nil, err
 		}
-		files = append(files, gameinstall.TxnFile{Path: downloadContent + "PatcherConfig/" + item.name, Source: "bootstrap/" + name, MD5: digest, Size: int64(len(payload)), Origin: "bootstrap"})
+		files = append(files, gameinstall.TxnFile{Path: gamelayout.Join(layout, downloadContent+"PatcherConfig/"+item.name), Source: "bootstrap/" + name, MD5: digest, Size: int64(len(payload)), Origin: "bootstrap"})
 	}
 	return files, nil
 }
@@ -413,7 +414,8 @@ func mergeBranchBootstrap(root, branch, updateBranch string, cdn []string) (map[
 		return nil, false, err
 	}
 	defer r.Close()
-	f, err := r.Open(downloadContent + "PatcherConfig/Patch_Windows.json")
+	layout := gamelayout.Detect(root, branch)
+	f, err := r.Open(gamelayout.Join(layout, downloadContent+"PatcherConfig/Patch_Windows.json"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil

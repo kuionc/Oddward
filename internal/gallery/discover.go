@@ -229,6 +229,7 @@ func gameContentRoots(ctx context.Context, gameRoot, override string) []string {
 		add(filepath.Join(gameRoot, "WindowsNoEditor"))
 	default:
 		add(filepath.Join(gameRoot, "fhd", "Client", "WindowsNoEditor"))
+		add(filepath.Join(gameRoot, "hd", "Client", "WindowsNoEditor"))
 		add(filepath.Join(gameRoot, "Client", "WindowsNoEditor"))
 	}
 	return roots

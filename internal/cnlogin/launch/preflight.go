@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/cnproto"
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 )
 
 var (
@@ -107,16 +108,14 @@ func inspect(ctx context.Context, root string, resolve profileResolver) (Info, e
 }
 
 // installLayouts lists the supported Windows game layouts under the
-// installation root. Retail builds use the fhd tree; older test and install
-// trees use the original Client tree.
+// installation root. Official FHD (极致) and HD (高清) builds keep resources
+// under fhd/ and hd/; Oddward-native and legacy installs use Client at root.
 var installLayouts = []struct {
-	game, directory, savedDirSuffix string
+	layout, game, directory, savedDirSuffix string
 }{
-	// The official fhd launcher starts HTGame.exe with its working directory
-	// at the resource root, so relative resource paths such as
-	// Client/WindowsNoEditor/... resolve inside fhd.
-	{"fhd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "fhd", "Fhd"},
-	{"Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "Client", ""},
+	{gamelayout.FHD, "fhd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "fhd", "Fhd"},
+	{gamelayout.HD, "hd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "hd", "Hd"},
+	{gamelayout.Flat, "Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "Client", ""},
 }
 
 // findGameLayout returns the existing game executable, its working directory
@@ -124,10 +123,31 @@ var installLayouts = []struct {
 // missing layout from a layout that cannot yet be statted (BuildPlan tests use
 // synthetic Windows roots).
 func findGameLayout(root string) (string, string, string, bool) {
-	for _, layout := range installLayouts {
-		exe := filepath.Join(root, filepath.FromSlash(layout.game))
-		if s, err := os.Stat(exe); err == nil && s.Mode().IsRegular() {
-			return exe, filepath.Join(root, filepath.FromSlash(layout.directory)), layout.savedDirSuffix, true
+	order := make([]string, 0, 3)
+	if detected := gamelayout.Detect(root, ""); detected != gamelayout.Flat {
+		order = append(order, detected)
+	}
+	for _, layout := range []string{gamelayout.FHD, gamelayout.HD, gamelayout.Flat} {
+		found := false
+		for _, seen := range order {
+			if seen == layout {
+				found = true
+				break
+			}
+		}
+		if !found {
+			order = append(order, layout)
+		}
+	}
+	for _, key := range order {
+		for _, layout := range installLayouts {
+			if layout.layout != key {
+				continue
+			}
+			exe := filepath.Join(root, filepath.FromSlash(layout.game))
+			if s, err := os.Stat(exe); err == nil && s.Mode().IsRegular() {
+				return exe, filepath.Join(root, filepath.FromSlash(layout.directory)), layout.savedDirSuffix, true
+			}
 		}
 	}
 	return "", "", "", false
@@ -269,12 +289,28 @@ var (
 // Missing or malformed metadata is not fatal: callers fall back to the launcher
 // version.
 func readInstalledVersion(root string) string {
+	versionPaths := []string{}
+	if layout := gamelayout.Detect(root, ""); layout != gamelayout.Flat {
+		versionPaths = append(versionPaths, gamelayout.PatcherSDKRel(layout)+"/config.xml")
+	}
+	versionPaths = append(versionPaths,
+		gamelayout.PatcherSDKRel(gamelayout.FHD)+"/config.xml",
+		gamelayout.PatcherSDKRel(gamelayout.HD)+"/config.xml",
+		gamelayout.PatcherSDKRel(gamelayout.Flat)+"/config.xml",
+	)
+	for _, rel := range versionPaths {
+		file := struct {
+			path    string
+			pattern *regexp.Regexp
+		}{filepath.Join(root, filepath.FromSlash(rel)), resVersionPattern}
+		if version := readVersionMatch(file.path, file.pattern); version != "" {
+			return version
+		}
+	}
 	for _, file := range []struct {
 		path    string
 		pattern *regexp.Regexp
 	}{
-		{filepath.Join(root, "NTELauncher", "UserData", "Patcher", "fhd", "PatcherSDK", "config.xml"), resVersionPattern},
-		{filepath.Join(root, "NTELauncher", "UserData", "Patcher", "PatcherSDK", "config.xml"), resVersionPattern},
 		{filepath.Join(root, ".collapse-nte", "installed", "1289", "ResList.xml"), resListVersionPattern},
 	} {
 		if version := readVersionMatch(file.path, file.pattern); version != "" {
@@ -401,14 +437,16 @@ func readPatcher(root string) PatcherPaths {
 	if _, err := readBounded(filepath.Join(dir, "PatcherPath.json"), 1<<20); err != nil {
 		return PatcherPaths{}
 	}
-	fhd := false
-	if s, err := os.Stat(filepath.Join(root, filepath.FromSlash("fhd/Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe"))); err == nil && s.Mode().IsRegular() {
-		fhd = true
+	layout := gamelayout.Detect(root, "")
+	if layout != gamelayout.Flat {
+		if s, err := os.Stat(filepath.Join(root, filepath.FromSlash(gamelayout.ExecutableRel(layout)))); err != nil || !s.Mode().IsRegular() {
+			layout = gamelayout.Flat
+		}
 	}
 	configDir := dir
 	configFile := filepath.Join(dir, "PatcherConfig.json")
-	if fhd {
-		configDir = filepath.Join(dir, "fhd")
+	if layout != gamelayout.Flat {
+		configDir = filepath.Join(dir, layout)
 		configFile = filepath.Join(configDir, "PatcherConfig.json")
 	}
 	b, err := readBounded(configFile, 1<<20)
@@ -464,13 +502,14 @@ func readPatcher(root string) PatcherPaths {
 	if err != nil || n != 1289 {
 		return PatcherPaths{}
 	}
-	if fhd {
-		// Retail FHD starts HTGame.exe from the resource tree. PatcherSDK reads
-		// these five variables directly; pointing them at the root or the legacy
-		// Patcher locations makes in-game resource checks fail with error 1000.
+	if layout != gamelayout.Flat {
+		// Retail FHD/HD starts HTGame.exe from the quality resource tree.
+		// PatcherSDK reads these five variables directly; pointing them at the
+		// root or the legacy Patcher locations makes in-game resource checks
+		// fail with error 1000.
 		return PatcherPaths{
-			Res:      filepath.Join(root, "fhd"),
-			SDK:      filepath.Join(root, "NTELauncher", "UserData", "Patcher", "fhd", "PatcherSDK"),
+			Res:      gamelayout.Dir(root, layout),
+			SDK:      filepath.Join(root, filepath.FromSlash(gamelayout.PatcherSDKRel(layout))),
 			Config:   configDir,
 			UserData: user,
 			Log:      filepath.Join(user, "Log"),

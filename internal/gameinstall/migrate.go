@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gamelocate"
 )
 
@@ -134,8 +135,6 @@ func (s *Store) FinishMigration(target string) {
 	}
 }
 
-const migrationPointer = "Client/WindowsNoEditor/HT/Binaries/Win64/GameLauncher.config"
-
 type migrationTree map[string]txnStamp
 
 // 仅纳入游戏和启动器目录，忽略下载工作区及官启暂存。目录以零值标识。
@@ -163,7 +162,9 @@ func scanMigration(ctx context.Context, root *os.Root, source bool) (migrationTr
 			return fs.SkipDir
 		}
 		if source {
-			if !strings.Contains(name, "/") && !migrationPathEqual(name, "Client") && !migrationPathEqual(name, "NTELauncher") {
+			if !strings.Contains(name, "/") &&
+				!migrationPathEqual(name, "Client") && !migrationPathEqual(name, "NTELauncher") &&
+				!migrationPathEqual(name, gamelayout.FHD) && !migrationPathEqual(name, gamelayout.HD) {
 				if d.IsDir() {
 					return fs.SkipDir
 				}
@@ -172,7 +173,8 @@ func scanMigration(ctx context.Context, root *os.Root, source bool) (migrationTr
 				}
 				return nil
 			}
-			if d.IsDir() && migrationPathEqual(name, "NTELauncher/UserData/Patcher/PatcherSDK/tmp") {
+			if d.IsDir() && (migrationPathEqual(name, "NTELauncher/UserData/Patcher/PatcherSDK/tmp") ||
+				strings.HasSuffix(strings.ToLower(name), "/patchersdk/tmp")) {
 				return fs.SkipDir
 			}
 			if !d.IsDir() && (strings.EqualFold(filepath.Ext(name), ".part") || strings.EqualFold(filepath.Ext(name), ".tmp")) {
@@ -194,7 +196,7 @@ func scanMigration(ctx context.Context, root *os.Root, source bool) (migrationTr
 }
 
 func migrationSize(name, target string, st txnStamp) int64 {
-	if migrationPathEqual(name, migrationPointer) {
+	if gamelayout.IsPointerRel(name) {
 		return int64(len(migrationBridge(target)))
 	}
 	return st.Size
@@ -338,7 +340,7 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 		return err
 	}
 	// 最后才发布 Client，防止半成品被当作可启动安装。
-	for _, dir := range []string{"NTELauncher", "Client"} {
+	for _, dir := range []string{"NTELauncher", gamelayout.FHD, gamelayout.HD, "Client"} {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

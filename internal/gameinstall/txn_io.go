@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
 
@@ -284,7 +285,7 @@ func txnSafeLedger(r *os.Root, name string, missing bool, ledger *txnLedger) err
 }
 func txnTargetValid(t InstallTarget) error {
 	p, err := gameres.NormalizePath(t.Path)
-	if err != nil || p != t.Path || !strings.HasPrefix(strings.ToLower(p), "client/windowsnoeditor/") || !stateValidMD5(t.MD5) || t.Size <= 0 || t.Size > 32<<30 {
+	if err != nil || p != t.Path || !validRecordTargetPath(strings.ToLower(p)) || !stateValidMD5(t.MD5) || t.Size <= 0 || t.Size > 32<<30 {
 		return ErrUnsafeTarget
 	}
 	return nil
@@ -308,7 +309,13 @@ func txnIDValid(id string) bool {
 	return true
 }
 func txnBootstrapPath(name string) bool {
-	return name == "Client/WindowsNoEditor/PatcherConfig/Patch_Windows.json" || name == "Client/WindowsNoEditor/PatcherConfig/Patch_Windows.source.json"
+	for _, layout := range []string{gamelayout.Flat, gamelayout.FHD, gamelayout.HD} {
+		base := gamelayout.Join(layout, "Client/WindowsNoEditor/PatcherConfig/")
+		if name == base+"Patch_Windows.json" || name == base+"Patch_Windows.source.json" {
+			return true
+		}
+	}
+	return false
 }
 
 func txnStatStamp(r *os.Root, name string) (txnStamp, error) {

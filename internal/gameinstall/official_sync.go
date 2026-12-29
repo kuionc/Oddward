@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
 
@@ -202,6 +203,7 @@ func parseOfficialResListPreserved(data []byte) (officialResListPreserved, error
 
 type officialSyncEntry struct {
 	path      string
+	disk      string
 	md5       string
 	size      int64
 	timestamp int64
@@ -245,8 +247,10 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 		return err
 	}
 	defer r.Close()
+	layout := recordLayout(root, branch)
+	sdkDir := officialSDKDirRel(layout)
 
-	cfgRel := adoptOfficialDir + "config.xml"
+	cfgRel := sdkDir + "config.xml"
 	if err := txnSafe(r, cfgRel, false); errors.Is(err, os.ErrNotExist) {
 		return syncOfficialPatcherConfig(r, branch, cfg.UpdateBranch)
 	} else if err != nil {
@@ -262,7 +266,7 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 	}
 
 	var preservedRes officialResListPreserved
-	resRel := adoptOfficialDir + "ResList.xml"
+	resRel := sdkDir + "ResList.xml"
 	if err := txnSafe(r, resRel, false); err == nil {
 		existingResBytes, err := stateReadBounded(r, resRel)
 		if err != nil {
@@ -334,6 +338,7 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 			seen[key] = true
 			list = append(list, officialSyncEntry{
 				path:   normalized,
+				disk:   gamelayout.Join(layout, normalized),
 				md5:    strings.ToLower(hash),
 				size:   size,
 				blocks: blocks,
@@ -356,10 +361,10 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 		// 先按清单顺序去重，再并发核对磁盘文件。所有检查完成前不发布元数据。
 		err := txnRunParallel(ctx, len(list), func(_ context.Context, i int) error {
 			entry := &list[i]
-			if err := txnSafe(r, entry.path, false); err != nil {
+			if err := txnSafe(r, entry.disk, false); err != nil {
 				return err
 			}
-			st, err := r.Stat(entry.path)
+			st, err := r.Stat(entry.disk)
 			if err != nil {
 				return err
 			}
@@ -456,7 +461,7 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	dirRel := strings.TrimSuffix(adoptOfficialDir, "/")
+	dirRel := strings.TrimSuffix(sdkDir, "/")
 	if err := txnSafe(r, dirRel, false); err != nil {
 		return err
 	}

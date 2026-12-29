@@ -155,6 +155,46 @@ func TestBuildPlanLinuxFHDLayout(t *testing.T) {
 	}
 }
 
+func TestInspectLinuxHDLayoutAndBuildPlan(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "hd install")
+	bin := filepath.Join(root, "hd", "Client", "WindowsNoEditor", "HT", "Binaries", "Win64")
+	game := filepath.Join(bin, "HTGame.exe")
+	bridge := filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll")
+	writeLinuxTestFile(t, game, "game-placeholder")
+	writeLinuxTestFile(t, filepath.Join(root, "NTELauncher", "NTEGame.exe"), "launcher-placeholder")
+	writeLinuxTestFile(t, filepath.Join(root, "NTELauncher", "Config", "Config.ini"), "[General]\nOneAppId=1289\n")
+	writeLinuxTestFile(t, bridge, "bridge-placeholder")
+	writeLinuxTestFile(t, filepath.Join(bin, "GameLauncher.config"), bridge)
+	writeLinuxTestFile(t, filepath.Join(root, "NTELauncher", "UserData", "Patcher", "hd", "PatcherSDK", "config.xml"), "<config><ResVersion>1.6.10</ResVersion></config>")
+	patcherConfig := filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")
+	writeLinuxTestFile(t, filepath.Join(patcherConfig, "PatcherPath.json"), "{}")
+	writeLinuxTestFile(t, filepath.Join(patcherConfig, "hd", "PatcherConfig.json"), `{"appId":"1289"}`)
+	info, err := InspectLocal(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.GameExecutable != game || info.InstalledVersion != "1.6.10" {
+		t.Fatalf("hd inspect = %+v", info)
+	}
+	wantPatcher := PatcherPaths{
+		Res: filepath.Join(root, "hd"), SDK: filepath.Join(root, "NTELauncher", "UserData", "Patcher", "hd", "PatcherSDK"),
+		Config: filepath.Join(patcherConfig, "hd"), UserData: filepath.Join(root, "NTELauncher", "UserData"), Log: filepath.Join(root, "NTELauncher", "UserData", "Log"),
+	}
+	if info.Patcher != wantPatcher {
+		t.Fatalf("hd patcher = %+v, want %+v", info.Patcher, wantPatcher)
+	}
+	if got, err := ResolveInstallRoot(filepath.Join(root, "hd", "Client")); err != nil || got != root {
+		t.Fatalf("resolve hd client = %q %v", got, err)
+	}
+	plan, err := BuildPlan(BuildOptions{Root: root, Bridge: bridge, PipeName: `\\.\pipe\test`, LogDirectory: filepath.Join(t.TempDir(), "logs"), Patcher: info.Patcher})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Image != game || plan.Directory != filepath.Join(root, "hd") || plan.CommandLine != RequiredArguments+" --saveddirsuffix=Hd" {
+		t.Fatalf("hd plan = %+v", plan)
+	}
+}
+
 func TestReadPatcherFHDDoesNotFallBackToLegacyConfig(t *testing.T) {
 	f := newLinuxInstall(t)
 	dir := filepath.Join(f.root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")

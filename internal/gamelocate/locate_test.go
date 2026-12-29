@@ -84,6 +84,51 @@ func TestInspectNormalizesFourExplicitShapes(t *testing.T) {
 	}
 }
 
+func layoutFixture(t *testing.T, layout, branch string) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "quality install")
+	content := filepath.Join(root, layout, "Client", "WindowsNoEditor")
+	for _, dir := range []string{"HT/Binaries/Win64", "HT/Content/Paks", "PatcherConfig"} {
+		if err := os.MkdirAll(filepath.Join(content, filepath.FromSlash(dir)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pe := make([]byte, 90)
+	copy(pe, "MZ")
+	binary.LittleEndian.PutUint32(pe[60:64], 64)
+	copy(pe[64:68], "PE\x00\x00")
+	binary.LittleEndian.PutUint16(pe[68:70], 0x8664)
+	binary.LittleEndian.PutUint16(pe[84:86], 2)
+	binary.LittleEndian.PutUint16(pe[86:88], 0x0002)
+	binary.LittleEndian.PutUint16(pe[88:90], 0x20b)
+	putFixture(t, filepath.Join(content, "HT", "Binaries", "Win64", "HTGame.exe"), pe)
+	putFixture(t, filepath.Join(content, "PatcherConfig", "Patch_Windows.json"), []byte(`{"appId":"1289","branchName":"`+branch+`"}`))
+	return root
+}
+
+func TestInspectOfficialQualityLayouts(t *testing.T) {
+	for _, tc := range []struct{ layout, branch string }{
+		{"fhd", "PC_160_FHD"},
+		{"hd", "PC_160_HD"},
+	} {
+		t.Run(tc.layout, func(t *testing.T) {
+			root := layoutFixture(t, tc.layout, tc.branch)
+			client := filepath.Join(root, tc.layout, "Client")
+			content := filepath.Join(client, "WindowsNoEditor")
+			exe := filepath.Join(content, "HT", "Binaries", "Win64", "HTGame.exe")
+			for _, selected := range []string{root, filepath.Join(root, tc.layout), client, content, exe} {
+				got, err := Inspect(context.Background(), selected)
+				if err != nil {
+					t.Fatalf("Inspect(%s): %v", selected, err)
+				}
+				if got.Root != root || got.Client != client || got.ContentRoot != content || got.Executable != exe || got.Layout != tc.layout || got.Branch != tc.branch {
+					t.Fatalf("Inspect(%s) = %+v", selected, got)
+				}
+			}
+		})
+	}
+}
+
 func TestInspectRetainsStrictUnderlyingIdentityChecks(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

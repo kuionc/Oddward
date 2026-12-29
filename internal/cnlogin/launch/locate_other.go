@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 )
 
 // ResolveInstallRoot maps an explicitly selected game root, fhd/Client tree,
@@ -39,7 +41,7 @@ func ResolveInstallRoot(selected string) (string, error) {
 		return rootFromContentDir(root)
 	case strings.EqualFold(base, "Client"):
 		return rootFromClientDir(root), nil
-	case strings.EqualFold(base, "fhd"):
+	case strings.EqualFold(base, gamelayout.FHD), strings.EqualFold(base, gamelayout.HD):
 		return filepath.Dir(root), nil
 	case strings.EqualFold(base, "NTELauncher"):
 		return filepath.Dir(root), nil
@@ -78,7 +80,7 @@ func rootFromContentDir(content string) (string, error) {
 
 func rootFromClientDir(client string) string {
 	branch := filepath.Dir(client)
-	if strings.EqualFold(filepath.Base(branch), "fhd") {
+	if strings.EqualFold(filepath.Base(branch), gamelayout.FHD) || strings.EqualFold(filepath.Base(branch), gamelayout.HD) {
 		return filepath.Dir(branch)
 	}
 	return branch

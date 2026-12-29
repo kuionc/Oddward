@@ -125,7 +125,7 @@ func (b *GameDownloadBackend) preloadReconcileLocked(ctx context.Context, root s
 	policy := gameinstall.ResourcePolicy(root)
 	p.syncedTags = policy.FilterTags(formal.Manifest.Tags)
 	if downloadVersionNewer(formal.Config.ResVersion, base.Version) && checkBlobs {
-		scanExistingTagTargets(ctx, root, p.syncedTags, local)
+		scanExistingTagTargets(ctx, root, p.layout, p.syncedTags, local)
 	}
 	budget := gameres.BudgetInput{VolumeFreeBytes: free, CacheFreeBytes: free, ReserveBytes: max(2<<30, (formal.Config.ResSize+tagGroupBytes(p.syncedTags))/50), NetBytesPerSecond: rates.NetBytesPerSecond, VerifyBytesPerSecond: rates.HashBytesPerSecond, IOBytesPerSecond: rates.IOBytesPerSecond}
 	budget.RebuildRates = b.rebuildRates(root, false)

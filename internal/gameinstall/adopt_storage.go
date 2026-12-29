@@ -59,6 +59,14 @@ func InstallKey(root string) (string, error) {
 	sum := sha256.Sum256([]byte(canonical))
 	return hex.EncodeToString(sum[:])[:16], nil
 }
+func validRecordTargetPath(lower string) bool {
+	if strings.HasPrefix(lower, "client/windowsnoeditor/") {
+		return true
+	}
+	return strings.HasPrefix(lower, "fhd/client/windowsnoeditor/") ||
+		strings.HasPrefix(lower, "hd/client/windowsnoeditor/")
+}
+
 func stateValidMD5(s string) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == 16 && s == strings.ToLower(s)
@@ -113,7 +121,7 @@ func stateValidateRecord(r InstallRecord) error {
 		}
 		p, err := gameres.NormalizePath(t.Path)
 		key := strings.ToLower(p)
-		if err != nil || p != t.Path || !strings.HasPrefix(key, "client/windowsnoeditor/") || !stateValidMD5(t.MD5) || t.Size <= 0 || t.Size > 32<<30 || seen[key] {
+		if err != nil || p != t.Path || !validRecordTargetPath(key) || !stateValidMD5(t.MD5) || t.Size <= 0 || t.Size > 32<<30 || seen[key] {
 			return ErrInvalidState
 		}
 		seen[key] = true

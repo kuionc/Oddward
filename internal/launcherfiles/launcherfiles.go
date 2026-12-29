@@ -25,6 +25,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 )
 
 const (
@@ -347,7 +349,8 @@ func downloadFile(ctx context.Context, client *http.Client, base string, f File,
 }
 
 func pointerPath(root string) string {
-	return filepath.Join(root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "GameLauncher.config")
+	layout := gamelayout.Detect(root, "")
+	return filepath.Join(root, filepath.FromSlash(gamelayout.PointerRel(layout)))
 }
 
 // BridgePointer returns the platform-specific GameLauncher.config bridge
