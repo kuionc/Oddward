@@ -20,18 +20,13 @@ type downloadMutation struct {
 	file *os.File
 }
 
-// downloadMutationLockDir returns a stable per-user lock directory that does
-// not depend on TMPDIR/TMP/TEMP. Runtime/state/home are all process-stable for
-// a user session; if none are usable we fail closed instead of splitting locks.
+// downloadMutationLockDir returns one stable per-user lock directory that does
+// not depend on TMPDIR/TMP/TEMP or XDG_RUNTIME_DIR. Runtime directories may be
+// absent or differ between desktop and terminal sessions, so using them would
+// split the same installation across multiple lock files.
 func downloadMutationLockDir() (string, error) {
 	var base string
-	if runtime := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); runtime != "" && filepath.IsAbs(runtime) {
-		info, err := os.Lstat(runtime)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return "", errDownloadMutation
-		}
-		base = runtime
-	} else if state := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); state != "" && filepath.IsAbs(state) {
+	if state := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); state != "" && filepath.IsAbs(state) {
 		base = state
 	} else if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
 		base = filepath.Join(home, ".local", "state")
