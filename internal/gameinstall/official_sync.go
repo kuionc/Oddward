@@ -236,10 +236,17 @@ type officialSyncedTag struct {
 // (baseTag and syncedTags) and supplied rawXML digest is verified before any
 // official file is replaced atomically.
 func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, manifest gameres.ResList, branch string, rawXML gameres.ManifestXML, syncedTags []gameres.TagGroup) error {
+	return SyncOfficialMetadataForLayout(ctx, root, recordLayout(root, branch), cfg, manifest, branch, rawXML, syncedTags)
+}
+
+// SyncOfficialMetadataForLayout is SyncOfficialMetadata with an explicit target
+// layout. Quality switches must pass the target layout instead of letting
+// detection follow an old top-level config or a stale sibling tree.
+func SyncOfficialMetadataForLayout(ctx context.Context, root, layout string, cfg gameres.Config, manifest gameres.ResList, branch string, rawXML gameres.ManifestXML, syncedTags []gameres.TagGroup) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if cfg.ResVersion == "" || cfg.ListHash == "" || manifest.Version == "" {
+	if cfg.ResVersion == "" || cfg.ListHash == "" || manifest.Version == "" || !gamelayout.ValidDir(layout) {
 		return ErrInvalidState
 	}
 	r, err := os.OpenRoot(root)
@@ -247,7 +254,6 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 		return err
 	}
 	defer r.Close()
-	layout := recordLayout(root, branch)
 	sdkDir := officialSDKDirRel(layout)
 
 	cfgRel := sdkDir + "config.xml"

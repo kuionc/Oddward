@@ -110,6 +110,7 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 	}
 	input := gameinstall.TxnInput{Root: p.root, WorkRoot: downloadWork(p.root), TxnID: p.id, Guard: guard, BackupRetention: 0,
 		FreeBytes: func(context.Context) (int64, error) { return b.space(p.root) }, RequiredFreeBytes: p.margin,
+		TargetBaseline:        p.targetBaseline,
 		Repair:                p.base.Root != "" && p.base.Version == candidate.Version && p.base.ListHash == candidate.ListHash,
 		AllowMetadataBaseline: p.kind != state.DownloadInstall,
 	}
@@ -264,7 +265,7 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 	}
 	// Best effort after publication. A fresh runtime may include a default
 	// PatcherConfig.json even when there is no PatcherSDK user data yet.
-	_ = gameinstall.SyncOfficialMetadata(ctx, p.root, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags)
+	_ = gameinstall.SyncOfficialMetadataForLayout(ctx, p.root, p.layout, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags)
 	event.Kind, event.Message, event.Branch = state.DownloadCommitted, candidate.Version, candidate.Branch
 	if p.kind == state.DownloadPreload {
 		event.Kind = state.PreloadApplied
@@ -301,7 +302,7 @@ func (b *GameDownloadBackend) stageBootstrap(ctx context.Context, p *downloadPla
 		AssetURLs    []string `json:"gameUpdateAssetUrl"`
 	}{bootstrapAppID, "0.0", "0.0", p.delivery.Branch, branch, cdn, cdn}
 	if p.base.Root != "" {
-		merged, ok, mergeErr := mergeBranchBootstrap(p.root, p.delivery.Branch, branch, cdn)
+		merged, ok, mergeErr := mergeBranchBootstrap(p.root, p.layout, p.delivery.Branch, branch, cdn)
 		if mergeErr != nil {
 			return nil, mergeErr
 		}
@@ -413,13 +414,12 @@ func stageBootstrapFile(scratch *os.Root, name string, payload []byte) error {
 // file allows the caller's template; an unreadable or malformed file aborts the
 // bootstrap instead of silently overwriting configuration the user may still
 // need (for example server-list URLs).
-func mergeBranchBootstrap(root, branch, updateBranch string, cdn []string) (map[string]any, bool, error) {
+func mergeBranchBootstrap(root, layout, branch, updateBranch string, cdn []string) (map[string]any, bool, error) {
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, false, err
 	}
 	defer r.Close()
-	layout := gamelayout.Detect(root, branch)
 	f, err := r.Open(gamelayout.Join(layout, downloadContent+"PatcherConfig/Patch_Windows.json"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

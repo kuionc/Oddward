@@ -66,6 +66,7 @@ type downloadPlan struct {
 	syncedTags         []gameres.TagGroup
 	plan               gameres.Plan
 	base               gameinstall.InstallRecord
+	targetBaseline     []gameinstall.InstallTarget
 	need, free, margin int64
 	preload            *gameinstall.PreloadRecord
 	workRoot           string

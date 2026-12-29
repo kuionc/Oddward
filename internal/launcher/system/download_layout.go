@@ -3,9 +3,43 @@
 package system
 
 import (
+	"github.com/nerv-base/Oddward/internal/gameinstall"
 	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
+
+// downloadPlanLayouts separates the layout that owns the active baseline from
+// the layout written by a quality switch. Fresh and legacy flat installs stay
+// flat; only official FHD/HD trees switch between fhd/ and hd/.
+func downloadPlanLayouts(root string, base gameinstall.InstallRecord, branch string) (source, target string, err error) {
+	found := false
+	for _, t := range base.Targets {
+		got, ok := gamelayout.PathLayout(t.Path)
+		if !ok {
+			return "", "", gameres.ErrPathUnsafe
+		}
+		if !found {
+			source, found = got, true
+			continue
+		}
+		if got != source {
+			return "", "", gameinstall.ErrStaleState
+		}
+	}
+	if !found && base.Root != "" {
+		source = gamelayout.Detect(root, base.Branch)
+	}
+	target = source
+	if base.Root != "" && source != gamelayout.Flat && branch != base.Branch {
+		if dir := gamelayout.EditionDir(branch); dir != gamelayout.Flat {
+			target = dir
+		}
+	}
+	if !gamelayout.ValidDir(target) {
+		return "", "", gameinstall.ErrStaleState
+	}
+	return source, target, nil
+}
 
 // prefixManifestLayout maps logical Client/... manifest paths onto an
 // official fhd/ or hd/ resource layout. Flat layouts are unchanged. The input

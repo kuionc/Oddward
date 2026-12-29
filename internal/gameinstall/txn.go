@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
 
@@ -87,8 +88,12 @@ type TxnInput struct {
 	// ResumeCommit needs only destination evidence and never reopens SourceRoot.
 	// With SourceRoot set, RequiredFreeBytes is the destination reserve; Commit
 	// adds only the byte sizes of copies not already verified in staged/final.
-	SourceRoot       string
-	Candidate        InstallRecord
+	SourceRoot string
+	Candidate  InstallRecord
+	// TargetBaseline supplies ownership for a cross-layout quality switch.
+	// Base.Targets continue to describe the other quality tree and are never
+	// pruned or rewritten in that transaction.
+	TargetBaseline   []InstallTarget
 	Files, Bootstrap []TxnFile
 	// RebuildCleanup lists exact intermediate identities eligible for post-publish
 	// deletion. Source must be under WorkRoot/rebuild; unrelated files survive.
@@ -388,6 +393,25 @@ func txnValidateInput(in TxnInput) error {
 	if len(in.Files) == 0 || len(in.Files) != len(in.Candidate.Targets) || len(in.Bootstrap) > 2 {
 		return ErrInvalidState
 	}
+	baseLayout, baseHasLayout, err := targetsLayout(in.Candidate.Targets)
+	if err != nil {
+		return err
+	}
+	baselineSeen := map[string]bool{}
+	for _, t := range in.TargetBaseline {
+		if err := txnTargetValid(t); err != nil {
+			return err
+		}
+		got, ok := gamelayout.PathLayout(t.Path)
+		if !ok || !baseHasLayout || got != baseLayout {
+			return ErrInvalidState
+		}
+		key := strings.ToUpper(t.Path)
+		if baselineSeen[key] {
+			return ErrInvalidState
+		}
+		baselineSeen[key] = true
+	}
 	all := append(append([]TxnFile{}, in.Files...), in.Bootstrap...)
 	seen := map[string]bool{}
 	for i, f := range all {
@@ -457,8 +481,30 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 		}
 		rebuildSeen[key] = true
 	}
-	for _, t := range j.Base.Targets {
-		old[strings.ToUpper(t.Path)] = t
+	baseLayout, baseHasLayout, err := targetsLayout(j.Base.Targets)
+	if err != nil {
+		return err
+	}
+	candidateLayout, candidateHasLayout, err := targetsLayout(in.Candidate.Targets)
+	if err != nil {
+		return err
+	}
+	crossLayout := baseHasLayout && candidateHasLayout && baseLayout != candidateLayout
+	if !crossLayout {
+		if len(in.TargetBaseline) > 0 {
+			return ErrInvalidState
+		}
+		for _, t := range j.Base.Targets {
+			old[strings.ToUpper(t.Path)] = t
+		}
+	} else {
+		for _, t := range in.TargetBaseline {
+			key := strings.ToUpper(t.Path)
+			if _, exists := old[key]; exists {
+				return ErrInvalidState
+			}
+			old[key] = t
+		}
 	}
 	// Seed install-side stamps from verify.json so verified reused and old files
 	// need only a fresh handle/link/mtime/FileID check instead of full rehashing.
@@ -593,7 +639,14 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 	if len(j.Base.TargetTags) > 0 {
 		policy = ResourcePolicy(in.Root)
 	}
-	for _, t := range j.Base.Targets {
+	pruneOwned := j.Base.Targets
+	if crossLayout {
+		// Never infer that the other quality tree disappeared just because this
+		// transaction targets another layout. Only obsolete files owned by the
+		// target quality baseline may be pruned.
+		pruneOwned = in.TargetBaseline
+	}
+	for _, t := range pruneOwned {
 		if !targetSet[strings.ToUpper(t.Path)] && !j.Base.ExcludesTarget(policy, t.Path) {
 			pruneCandidates = append(pruneCandidates, t)
 		}

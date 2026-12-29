@@ -183,12 +183,12 @@ func TestSystemStageBootstrapKeepsUnreadablePatchConfig(t *testing.T) {
 
 func TestSystemMergeBranchBootstrapOnlyToleratesMissingConfig(t *testing.T) {
 	root := t.TempDir()
-	merged, ok, err := mergeBranchBootstrap(root, "PC_150", "publish_Updata", []string{"https://synthetic.invalid/clientRes"})
+	merged, ok, err := mergeBranchBootstrap(root, "", "PC_150", "publish_Updata", []string{"https://synthetic.invalid/clientRes"})
 	if err != nil || ok || merged != nil {
 		t.Fatalf("missing config must allow the template: %+v %v %v", merged, ok, err)
 	}
 	preloadSystemPut(t, root, "Client/WindowsNoEditor/PatcherConfig/Patch_Windows.json", []byte("not json"))
-	if merged, ok, err = mergeBranchBootstrap(root, "PC_150", "publish_Updata", nil); !errors.Is(err, errDownloadBootstrapConfig) || ok || merged != nil {
+	if merged, ok, err = mergeBranchBootstrap(root, "", "PC_150", "publish_Updata", nil); !errors.Is(err, errDownloadBootstrapConfig) || ok || merged != nil {
 		t.Fatalf("malformed config was merged: %+v %v %v", merged, ok, err)
 	}
 }
