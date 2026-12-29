@@ -6,7 +6,8 @@ set -euo pipefail
 sandbox=$(mktemp -d)
 mkdir -m 700 "$sandbox/run" "$sandbox/tmp"
 
-env HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" \
+# 启动器和 Proton 均不能依赖测试工具专用的库目录。
+env -u LD_LIBRARY_PATH HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" \
     XDG_CACHE_HOME="$sandbox/cache" XDG_RUNTIME_DIR="$sandbox/run" TMPDIR="$sandbox/tmp" \
     GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none \
     "$@" --account-backend memory >"$sandbox/launcher.log" 2>&1 &
@@ -40,8 +41,12 @@ for _ in {1..150}; do
             echo 'Unexpected AppImage or library search path in launcher environment' >&2
             exit 1
         fi
-        for lib in libgtk-4.so.1 libglib-2.0.so.0 libpango-1.0.so.0 libcairo.so.2; do
-            grep -Fq "$prefix/lib/oddward/gtk/$lib" "/proc/$ui/maps"
+        for lib in libgtk-4.so.1 libglib-2.0.so.0 libpango-1.0.so.0 libcairo.so.2 \
+                   libgio-2.0.so.0 libselinux.so.1 libpcre2-8.so.0 libmount.so.1 libblkid.so.1; do
+            if ! grep -Fq "$prefix/lib/oddward/gtk/$lib" "/proc/$ui/maps"; then
+                echo "Did not load bundled $lib" >&2
+                exit 1
+            fi
         done
         echo "Oddward loaded bundled GTK from $prefix"
         exit 0

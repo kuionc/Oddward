@@ -61,7 +61,7 @@ share/icons/
 share/licenses/
 ```
 
-在仓库根目录以普通用户执行 `xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash scripts/verify-linux.sh "$version"` 可校验文件与实际窗口。需要 Xvfb、xauth、xdotool、dbus-daemon、file 和 desktop-file-utils。CI 在独立挂载和网络命名空间屏蔽宿主 GTK 4 与外网，依次验证 tar 包、AppImage 解包运行及可用时的 FUSE 挂载运行。测试使用临时用户目录和内存账号后端，检查已加载的库路径，游戏启动和登录另需实机验证。
+在仓库根目录以普通用户执行 `xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash scripts/verify-linux.sh "$version"` 可校验文件与实际窗口。需要 patchelf、Xvfb、xauth、xdotool、dbus-daemon、file 和 desktop-file-utils。CI 在独立挂载和网络命名空间屏蔽宿主 GTK 4、`libselinux.so.1` 和外网。Ubuntu 测试工具单独使用一份 libselinux，启动 Oddward 前清除 `LD_LIBRARY_PATH`。测试检查 ELF 依赖，使用临时用户目录和内存账号后端，依次验证 tar 包、AppImage 解包运行及可用时的 FUSE 挂载运行，并核对进程实际加载的库路径。游戏启动和登录另需实机验证。
 
 ### 开发构建
 

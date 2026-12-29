@@ -277,7 +277,9 @@ Windows 前台默认从一个重建任务开始。系统确认工作卷没有寻
 
 ## 依赖与许可
 
-Linux 便携包由 `scripts/build-linux.sh` 从同一份目录生成。`packaging/linux/gtk.lock` 固定 [Ubuntu 24.04 快照](https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/) 的 26 个二进制包、SHA-256 和 29 个库名。GTK 4.14.5（LGPL-2.1-or-later）及其依赖按各自条款分发，构建时只提取列出的动态库与版权声明。主程序的 ELF RUNPATH 指向 `$ORIGIN/../lib/oddward/gtk`，私有库的 RUNPATH 指向 `$ORIGIN`。`AppRun` 清除镜像定位变量，Proton 和游戏沿用宿主库搜索环境。
+Linux 便携包由 `scripts/build-linux.sh` 从同一份目录生成。`packaging/linux/gtk.lock` 固定 [Ubuntu 24.04 快照](https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/) 的 34 个二进制包、SHA-256 和 37 个库名。GTK 4.14.5（LGPL-2.1-or-later）及其依赖按各自条款分发，构建时只提取列出的动态库与版权声明。主程序的 ELF RUNPATH 指向 `$ORIGIN/../lib/oddward/gtk`，私有库的 RUNPATH 指向 `$ORIGIN`。`AppRun` 清除镜像定位变量，Proton 和游戏沿用宿主库搜索环境。
+
+Ubuntu 的 GIO 和 libmount 都直接依赖 libselinux，便携包内置 libselinux（公有领域）、PCRE2（BSD-3-Clause，含二进制库例外）、libmount 和 libblkid（LGPL-2.1-or-later），以及 libffi、liblzma、Zstandard 和 zlib。各包许可详见 `share/licenses/<包名>/copyright`。验包脚本检查主程序和所有私有库的 ELF 依赖，宿主只提供基础 ABI、字体和图形栈。
 
 AppImage 使用 [Type 2 runtime 20251108](https://github.com/AppImage/type2-runtime/tree/dd6cebedcbddde9c82f89b011e8e1d40b6e43868)（MIT，含静态依赖声明），构建脚本校验 x86_64 运行时的 SHA-256。`share/licenses/` 包含 Oddward 许可、依赖清单、各 Ubuntu 包的 `copyright` 与通用许可证全文，镜像另含 `appimage-runtime.LICENSE`。
 

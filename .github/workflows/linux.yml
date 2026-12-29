@@ -151,15 +151,20 @@ jobs:
           version="0.0.0-ci.g${GITHUB_SHA::12}"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           bash scripts/build-linux.sh "$version"
-      - name: Verify packages without host GTK or network access
+      - name: Verify packages without host GTK, libselinux or network access
         run: |
+          # Ubuntu 的 tar、Xvfb 和 D-Bus 也依赖 libselinux，仅给测试工具保留一份。
+          tools=$(mktemp -d)
+          trap 'rm -rf -- "$tools"' EXIT
+          cp -L /usr/lib/x86_64-linux-gnu/libselinux.so.1 "$tools/"
           sudo unshare --mount --net --propagation private bash -euc '
             gtk=/usr/lib/x86_64-linux-gnu/libgtk-4.so.1
             if [[ -e $gtk ]]; then mount --bind /dev/null "$gtk"; fi
             ip link set lo up
-            exec runuser -u "$1" -- xvfb-run -a -s "-screen 0 1440x900x24" \
-              dbus-run-session -- bash scripts/verify-linux.sh "$2"
-          ' _ "$(id -un)" "$VERSION"
+            mount --bind /dev/null /usr/lib/x86_64-linux-gnu/libselinux.so.1
+            exec setpriv --reuid="$1" --regid="$2" --init-groups env LD_LIBRARY_PATH="$3" \
+              xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash scripts/verify-linux.sh "$4"
+          ' _ "$(id -u)" "$(id -g)" "$tools" "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: oddward-linux-amd64-${{ env.VERSION }}
