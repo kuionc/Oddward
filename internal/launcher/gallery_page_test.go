@@ -934,6 +934,7 @@ func TestGalleryInfiniteCanvasPanZoomAndClick(t *testing.T) {
 
 	s := NewShell(settled(state.Ready))
 	t.Cleanup(s.Dispose)
+	s.Model.Gallery.Initialized = true // skip the initial scan reload; this test drives the canvas directly
 	s.GalleryBackend = newFakeGalleryBackend(assets...)
 	s.WishLocation = time.FixedZone("CST", 8*3600)
 
@@ -941,7 +942,9 @@ func TestGalleryInfiniteCanvasPanZoomAndClick(t *testing.T) {
 	if clickFailed(tt, "相册") {
 		t.Fatal("failed to open gallery")
 	}
-	settleGallery(t, tt, func() bool { return s.Model.Gallery.Phase == state.GalleryReady && len(s.gallery.assets) == 24 })
+	settleGallery(t, tt, func() bool {
+		return s.Model.Gallery.Phase == state.GalleryReady && len(s.gallery.assets) == 24
+	})
 	tt.Frame()
 
 	if s.Model.Gallery.ViewMode != state.GalleryViewCanvas {
