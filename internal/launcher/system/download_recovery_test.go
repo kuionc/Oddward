@@ -18,7 +18,16 @@ func TestDownloadMutationSerializesIndependentProcesses(t *testing.T) {
 	ready := filepath.Join(root, "ready")
 	release := filepath.Join(root, "release")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestDownloadMutationWorker$", "-test.count=1")
-	cmd.Env = append(os.Environ(), downloadMutationWorkerEnv+"="+root)
+	childEnv := []string{
+		"XDG_STATE_HOME=" + t.TempDir(),
+		"HOME=" + t.TempDir(),
+		"XDG_RUNTIME_DIR=" + t.TempDir(),
+		"TMPDIR=" + t.TempDir(),
+	}
+	cmd.Env = append(append(os.Environ(), childEnv...), downloadMutationWorkerEnv+"="+root)
+	for _, key := range []string{"XDG_STATE_HOME", "HOME", "XDG_RUNTIME_DIR", "TMPDIR"} {
+		t.Setenv(key, t.TempDir())
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

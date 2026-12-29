@@ -6,13 +6,11 @@ package system
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 
-	"github.com/nerv-base/Oddward/internal/gameinstall"
 	"golang.org/x/sys/unix"
 )
 
@@ -20,93 +18,31 @@ type downloadMutation struct {
 	file *os.File
 }
 
-// downloadMutationLockDir returns one stable per-user lock directory that does
-// not depend on TMPDIR/TMP/TEMP or XDG_RUNTIME_DIR. Runtime directories may be
-// absent or differ between desktop and terminal sessions, so using them would
-// split the same installation across multiple lock files.
-func downloadMutationLockDir() (string, error) {
-	var base string
-	if state := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); state != "" && filepath.IsAbs(state) {
-		base = state
-	} else if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
-		base = filepath.Join(home, ".local", "state")
-	} else {
-		return "", errDownloadMutation
-	}
-	dir := filepath.Join(filepath.Clean(base), "oddward", "locks")
-	if err := ensureLockDirectory(dir); err != nil {
-		return "", errDownloadMutation
-	}
-	return dir, nil
-}
-
-func ensureLockDirectory(dir string) error {
-	clean := filepath.Clean(dir)
-	if !filepath.IsAbs(clean) || clean == string(filepath.Separator) {
-		return errDownloadMutation
-	}
-	parts := strings.Split(strings.TrimPrefix(clean, string(filepath.Separator)), string(filepath.Separator))
-	current := string(filepath.Separator)
-	for i, part := range parts {
-		if part == "" || part == "." || part == ".." {
-			return errDownloadMutation
-		}
-		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			if err := os.Mkdir(current, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-				return errDownloadMutation
-			}
-			info, err = os.Lstat(current)
-			if err != nil {
-				return errDownloadMutation
-			}
-		case err != nil:
-			return errDownloadMutation
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return errDownloadMutation
-		}
-		if i == len(parts)-1 && info.Mode().Perm()&0o077 != 0 {
-			if err := os.Chmod(current, 0o700); err != nil {
-				return errDownloadMutation
-			}
-		}
-	}
-	return nil
-}
-
-// Keep an exclusive per-user lock alive until launch-start or transaction
-// completion. Downloads use a separate work-root lease and can run meanwhile.
+// acquireDownloadMutation locks the canonical installation root directory
+// itself. The lock object is the install directory inode, so every process
+// targeting the same installation (including through symlink aliases) shares
+// one lock regardless of HOME, XDG_*, TMPDIR or the working directory.
+// Keeps the installation locked until launch-start or transaction completion.
+// Downloads use a separate work-root lease and can run meanwhile.
 func acquireDownloadMutation(root string) (downloadMutation, error) {
-	key, err := gameinstall.InstallKey(root)
-	if err != nil {
-		return downloadMutation{}, err
+	root = strings.TrimSpace(root)
+	if root == "" || !filepath.IsAbs(root) || strings.ContainsAny(root, "\x00\r\n") {
+		return downloadMutation{}, errDownloadMutation
 	}
-	dir, err := downloadMutationLockDir()
-	if err != nil {
-		return downloadMutation{}, err
-	}
-	dirFD, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(root))
 	if err != nil {
 		return downloadMutation{}, errDownloadMutation
 	}
-	name := fmt.Sprintf("mutation-%d-%s.lock", os.Getuid(), key)
-	fd, err := unix.Openat(dirFD, name, unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
-	closeDirErr := unix.Close(dirFD)
+	fd, err := unix.Open(resolved, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
-		if closeDirErr != nil {
-			return downloadMutation{}, errDownloadMutation
-		}
 		return downloadMutation{}, errDownloadMutation
 	}
 	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+	if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		_ = unix.Close(fd)
 		return downloadMutation{}, errDownloadMutation
 	}
-	f := os.NewFile(uintptr(fd), filepath.Join(dir, name))
+	f := os.NewFile(uintptr(fd), resolved)
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
