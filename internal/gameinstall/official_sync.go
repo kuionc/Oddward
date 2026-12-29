@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -239,6 +241,282 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 	return SyncOfficialMetadataForLayout(ctx, root, recordLayout(root, branch), cfg, manifest, branch, rawXML, syncedTags)
 }
 
+// OfficialLayoutPresent reports whether a non-flat quality layout carries any
+// official launch metadata (executable, pointer, PatcherSDK or layout patcher
+// template). A completely absent layout may still be populated by a planned
+// download; once any marker exists the layout must be launch-complete.
+func OfficialLayoutPresent(root, layout string) (bool, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	return officialLayoutPresentRoot(r, layout)
+}
+
+func officialLayoutPresentRoot(r *os.Root, layout string) (bool, error) {
+	if !gamelayout.ValidDir(layout) || layout == gamelayout.Flat {
+		return false, nil
+	}
+	markers := []string{
+		gamelayout.ExecutableRel(layout),
+		gamelayout.PointerRel(layout),
+		officialSDKDirRel(layout) + "config.xml",
+		officialSDKDirRel(layout) + "ResList.xml",
+		gamelayout.PatcherConfigDirRel(layout) + "/" + officialPatcherConfigFile,
+	}
+	for _, rel := range markers {
+		err := txnSafe(r, rel, false)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+func officialPatcherJSON(r *os.Root, rel string) (map[string]json.RawMessage, error) {
+	if err := txnSafe(r, rel, false); err != nil {
+		return nil, err
+	}
+	data, err := stateReadBounded(r, rel)
+	if err != nil {
+		return nil, err
+	}
+	var merged map[string]json.RawMessage
+	if err := json.Unmarshal(data, &merged); err != nil || merged == nil {
+		return nil, fmt.Errorf("parse official %s: %w", officialPatcherConfigFile, err)
+	}
+	raw, ok := merged["appId"]
+	if !ok {
+		return nil, fmt.Errorf("official %s missing appId", officialPatcherConfigFile)
+	}
+	text := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(text, `"`) {
+		var id string
+		if err := json.Unmarshal(raw, &id); err != nil {
+			return nil, fmt.Errorf("parse official %s appId: %w", officialPatcherConfigFile, err)
+		}
+		text = strings.TrimSpace(id)
+	}
+	if id, err := strconv.ParseUint(text, 10, 32); err != nil || id != 1289 {
+		return nil, fmt.Errorf("official %s appId is not 1289", officialPatcherConfigFile)
+	}
+	return merged, nil
+}
+
+func officialPatcherString(merged map[string]json.RawMessage, key string) (string, bool) {
+	raw, ok := merged[key]
+	if !ok {
+		return "", false
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(value), true
+}
+
+// ValidateOfficialLayoutForSwitch verifies that an already-present target
+// layout has complete, parseable official metadata before a cross-layout
+// switch commits. Missing templates are not silently skipped.
+func ValidateOfficialLayoutForSwitch(root, layout, branch, updateBranch string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	present, err := officialLayoutPresentRoot(r, layout)
+	if err != nil {
+		return err
+	}
+	if !present {
+		return nil
+	}
+	return validateOfficialLayoutSwitchRoot(r, layout, branch, updateBranch, false)
+}
+
+// VerifyOfficialLayoutForSwitch revalidates target metadata after syncing,
+// including branch/update-branch equality and SDK metadata consistency.
+func VerifyOfficialLayoutForSwitch(root, layout, branch, updateBranch string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return validateOfficialLayoutSwitchRoot(r, layout, branch, updateBranch, true)
+}
+
+func validateOfficialLayoutSwitchRoot(r *os.Root, layout, branch, updateBranch string, requireBranches bool) error {
+	if !gamelayout.ValidDir(layout) || branch == "" {
+		return ErrInvalidState
+	}
+	topRel := strings.TrimSuffix(officialPatcherConfigDir, "/") + "/" + officialPatcherConfigFile
+	top, err := officialPatcherJSON(r, topRel)
+	if err != nil {
+		return err
+	}
+	if layout != gamelayout.Flat {
+		targetRel := gamelayout.PatcherConfigDirRel(layout) + "/" + officialPatcherConfigFile
+		target, err := officialPatcherJSON(r, targetRel)
+		if err != nil {
+			return err
+		}
+		if requireBranches {
+			if err := requireOfficialPatcherBranches(target, branch, updateBranch); err != nil {
+				return err
+			}
+		}
+	}
+	if requireBranches {
+		if err := requireOfficialPatcherBranches(top, branch, updateBranch); err != nil {
+			return err
+		}
+	}
+	patcherPathRel := strings.TrimSuffix(officialPatcherConfigDir, "/") + "/PatcherPath.json"
+	if err := txnSafe(r, patcherPathRel, false); err != nil {
+		return err
+	}
+	if _, err := stateReadBounded(r, patcherPathRel); err != nil {
+		return err
+	}
+	sdkDir := officialSDKDirRel(layout)
+	cfgRel := sdkDir + "config.xml"
+	if data, err := stateReadBounded(r, cfgRel); err == nil {
+		if _, err := parseOfficialConfigPreserved(data); err != nil {
+			return err
+		}
+		if requireBranches {
+			cfg, err := gameres.ParseConfig(data)
+			if err != nil {
+				return err
+			}
+			if cfg.LocalBranch != "" && cfg.LocalBranch != branch {
+				return fmt.Errorf("official SDK config branch %q does not match %q", cfg.LocalBranch, branch)
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	resRel := sdkDir + "ResList.xml"
+	if data, err := stateReadBounded(r, resRel); err == nil {
+		if _, err := parseOfficialResListPreserved(data); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func requireOfficialPatcherBranches(merged map[string]json.RawMessage, branch, updateBranch string) error {
+	if branch != "" {
+		got, ok := officialPatcherString(merged, "branchName")
+		if !ok || got != branch {
+			return fmt.Errorf("official %s branchName %q does not match %q", officialPatcherConfigFile, got, branch)
+		}
+	}
+	if updateBranch != "" {
+		got, ok := officialPatcherString(merged, "updateBranchName")
+		if !ok || got != updateBranch {
+			return fmt.Errorf("official %s updateBranchName %q does not match %q", officialPatcherConfigFile, got, updateBranch)
+		}
+	}
+	return nil
+}
+
+type officialMetadataBackupEntry struct {
+	rel    string
+	exists bool
+	data   []byte
+}
+
+// OfficialMetadataBackup is a best-effort rollback snapshot of the official
+// metadata files touched by SyncOfficialMetadataForLayout. Restore writes the
+// original bytes back and removes files that did not exist before syncing.
+type OfficialMetadataBackup struct {
+	root    string
+	entries []officialMetadataBackupEntry
+}
+
+// BackupOfficialMetadata snapshots all official metadata files a layout sync
+// may update or remove.
+func BackupOfficialMetadata(root string) (*OfficialMetadataBackup, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	set := map[string]bool{}
+	add := func(rel string) { set[filepath.ToSlash(rel)] = true }
+	add(strings.TrimSuffix(officialPatcherConfigDir, "/") + "/" + officialPatcherConfigFile)
+	for _, layout := range []string{gamelayout.FHD, gamelayout.HD} {
+		add(gamelayout.PatcherConfigDirRel(layout) + "/" + officialPatcherConfigFile)
+	}
+	for _, layout := range []string{gamelayout.Flat, gamelayout.FHD, gamelayout.HD} {
+		sdk := officialSDKDirRel(layout)
+		for _, name := range []string{"config.xml", "ResList.xml", "tmp/ResList.xml", "tmp/lastdiff.xml"} {
+			add(sdk + name)
+		}
+	}
+	backup := &OfficialMetadataBackup{root: root}
+	for rel := range set {
+		entry := officialMetadataBackupEntry{rel: rel}
+		if err := txnSafe(r, rel, false); err == nil {
+			data, err := stateReadBounded(r, rel)
+			if err != nil {
+				return nil, err
+			}
+			entry.exists, entry.data = true, data
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		backup.entries = append(backup.entries, entry)
+	}
+	sort.Slice(backup.entries, func(i, j int) bool { return backup.entries[i].rel < backup.entries[j].rel })
+	return backup, nil
+}
+
+// Restore returns the official metadata files to the snapshot state.
+func (b *OfficialMetadataBackup) Restore() error {
+	if b == nil {
+		return nil
+	}
+	r, err := os.OpenRoot(b.root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	for _, entry := range b.entries {
+		if !entry.exists {
+			if err := txnSafe(r, entry.rel, false); err == nil {
+				if err := r.Remove(entry.rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		dirRel := filepath.ToSlash(filepath.Dir(entry.rel))
+		if err := txnSafe(r, dirRel, true); err != nil {
+			return err
+		}
+		dirRoot, err := r.OpenRoot(dirRel)
+		if err != nil {
+			return err
+		}
+		writeErr := officialAtomicWrite(dirRoot, filepath.Base(entry.rel), entry.data)
+		closeErr := dirRoot.Close()
+		if writeErr != nil || closeErr != nil {
+			return errors.Join(writeErr, closeErr)
+		}
+	}
+	return nil
+}
+
 // SyncOfficialMetadataForLayout is SyncOfficialMetadata with an explicit target
 // layout. Quality switches must pass the target layout instead of letting
 // detection follow an old top-level config or a stale sibling tree.
@@ -254,11 +532,27 @@ func SyncOfficialMetadataForLayout(ctx context.Context, root, layout string, cfg
 		return err
 	}
 	defer r.Close()
+	present, err := officialLayoutPresentRoot(r, layout)
+	if err != nil {
+		return err
+	}
+	required := false
+	if present && layout != gamelayout.Flat {
+		topRel := strings.TrimSuffix(officialPatcherConfigDir, "/") + "/" + officialPatcherConfigFile
+		if err := txnSafe(r, topRel, false); err == nil {
+			required = true
+			if err := validateOfficialLayoutSwitchRoot(r, layout, branch, cfg.UpdateBranch, false); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	sdkDir := officialSDKDirRel(layout)
 
 	cfgRel := sdkDir + "config.xml"
 	if err := txnSafe(r, cfgRel, false); errors.Is(err, os.ErrNotExist) {
-		return syncOfficialPatcherConfig(r, branch, cfg.UpdateBranch)
+		return syncOfficialPatcherConfig(r, layout, branch, cfg.UpdateBranch, required)
 	} else if err != nil {
 		return err
 	}
@@ -490,7 +784,7 @@ func SyncOfficialMetadataForLayout(ctx context.Context, root, layout string, cfg
 	if err := officialAtomicWrite(dirRoot, "config.xml", configXML); err != nil {
 		return err
 	}
-	return syncOfficialPatcherConfig(r, branch, cfg.UpdateBranch)
+	return syncOfficialPatcherConfig(r, layout, branch, cfg.UpdateBranch, required)
 }
 
 func writeXMLAttr(w *bytes.Buffer, name, value string) error {
@@ -742,27 +1036,39 @@ func writeOfficialTmpCache(dirRoot *os.Root, resSealed, diffSealed []byte, remov
 	return nil
 }
 
-func syncOfficialPatcherConfig(r *os.Root, branch, updateBranch string) error {
+func syncOfficialPatcherConfig(r *os.Root, layout, branch, updateBranch string, required bool) error {
 	if branch == "" && updateBranch == "" {
 		return nil
 	}
 	dirs := []string{strings.TrimSuffix(officialPatcherConfigDir, "/")}
+	if layout != gamelayout.Flat {
+		dirs = append(dirs, strings.TrimSuffix(gamelayout.PatcherConfigDirRel(layout), "/"))
+	}
 	if strings.HasSuffix(branch, "_FHD") {
 		dirs = append(dirs, officialPatcherConfigDir+"fhd")
 	} else if strings.HasSuffix(branch, "_HD") {
 		dirs = append(dirs, officialPatcherConfigDir+"hd")
 	}
+	seen := map[string]bool{}
 	for _, dirRel := range dirs {
-		if err := syncOneOfficialPatcherConfig(r, dirRel, branch, updateBranch); err != nil {
+		dirRel = strings.TrimSuffix(dirRel, "/")
+		if seen[dirRel] {
+			continue
+		}
+		seen[dirRel] = true
+		if err := syncOneOfficialPatcherConfig(r, dirRel, branch, updateBranch, required); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func syncOneOfficialPatcherConfig(r *os.Root, dirRel, branch, updateBranch string) error {
+func syncOneOfficialPatcherConfig(r *os.Root, dirRel, branch, updateBranch string, required bool) error {
 	rel := dirRel + "/" + officialPatcherConfigFile
 	if err := txnSafe(r, rel, false); errors.Is(err, os.ErrNotExist) {
+		if required {
+			return fmt.Errorf("missing official %s", rel)
+		}
 		return nil
 	} else if err != nil {
 		return err

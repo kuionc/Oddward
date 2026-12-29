@@ -117,6 +117,10 @@ type TxnInput struct {
 	// OnCommitStart runs after all baseline and candidate source verifications
 	// pass and before any source blob is moved or journal/install state mutates.
 	OnCommitStart func() error
+	// BeforePublish runs after candidate files are placed, verified and durably
+	// synced, but before the ready install record is published. Returning an
+	// error rolls the transaction back so the previous install stays usable.
+	BeforePublish func(context.Context) error
 	// Progress reports live candidate verification progress during Commit.
 	Progress func(TxnProgress)
 	// ExternalCopied 只上报已经校验并移入暂存区的独立副本。
@@ -1028,6 +1032,11 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 	}
 	if err := syncInstallParents(r.install, j); err != nil {
 		return blocked, err
+	}
+	if in.BeforePublish != nil {
+		if err := in.BeforePublish(ctx); err != nil {
+			return blocked, err
+		}
 	}
 	j.Candidate.PublishedAt = time.Now().UTC()
 	if err := s.writeInstallCheckpoint(ctx, j.Candidate, func() error { return txnCheckpoint(in, "before-install-rename") }); err != nil {

@@ -133,3 +133,41 @@ func TestMeasureUsageOfficialLayout(t *testing.T) {
 		t.Fatalf("voice classification = %d, want %d", got, UsageVoice)
 	}
 }
+
+func TestSyncOfficialMetadataForLayoutRejectsMissingTargetPatcherConfig(t *testing.T) {
+	ctx := context.Background()
+	root, manifest, oldSDKConfig := officialLayoutFixture(t, "hd", "PC_160_HD")
+	const topRel = "NTELauncher/ResFilesM/1289/PatcherConfig/PatcherConfig.json"
+	adoptPut(t, root, topRel, []byte(`{"appId":"1289","branchName":"PC_160_FHD","updateBranchName":"old_Updata"}`))
+	adoptPut(t, root, "NTELauncher/ResFilesM/1289/PatcherConfig/PatcherPath.json", []byte(`{}`))
+	origTop, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(topRel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := gameres.Config{
+		ResVersion: "1.6.11", UpdateBranch: "publish_Updata",
+		ListHash: fmt.Sprintf("%x", md5.Sum(manifest)), Tag: "baseTag", BaseTag: "baseTag",
+	}
+	resList := gameres.ResList{
+		Version: "1.6.11", Tag: "baseTag",
+		Files: []gameres.File{
+			{Path: "Client/WindowsNoEditor/HT/Content/Paks/a.pak", MD5: fmt.Sprintf("%x", md5.Sum([]byte("correct first"))), Size: 13},
+			{Path: "Client/WindowsNoEditor/HT/Content/Paks/b.pak", MD5: fmt.Sprintf("%x", md5.Sum([]byte("correct second"))), Size: 14},
+		},
+	}
+	if err := SyncOfficialMetadataForLayout(ctx, root, "hd", cfg, resList, "PC_160_HD", gameres.ManifestXML{}, nil); err == nil {
+		t.Fatal("sync accepted missing HD PatcherConfig.json template")
+	}
+	afterTop, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(topRel)))
+	if err != nil || string(afterTop) != string(origTop) {
+		t.Fatalf("missing template mutated top PatcherConfig: %v %s", err, afterTop)
+	}
+	afterSDK, err := os.ReadFile(filepath.Join(root, "NTELauncher/UserData/Patcher/hd/PatcherSDK/config.xml"))
+	if err != nil || string(afterSDK) != string(oldSDKConfig) {
+		t.Fatalf("missing template mutated SDK config: %v %s", err, afterSDK)
+	}
+	adoptPut(t, root, "NTELauncher/ResFilesM/1289/PatcherConfig/hd/PatcherConfig.json", []byte(`{"appId":"1289","branchName":"PC_160_FHD","updateBranchName":"old_Updata"}`))
+	if err := SyncOfficialMetadataForLayout(ctx, root, "hd", cfg, resList, "PC_160_HD", gameres.ManifestXML{}, nil); err != nil {
+		t.Fatalf("sync with complete HD PatcherConfig: %v", err)
+	}
+}
