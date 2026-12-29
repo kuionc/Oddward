@@ -198,7 +198,7 @@ func TestProtonSettingsShowsLinuxAccountBackendCardAndSaves(t *testing.T) {
 	s.selectSettingsSection(state.SettingsProton)
 	tt.Frame()
 	for _, want := range []string{
-		"Linux 账号存储（主密钥后端）", "当前生效：自动（优先 Secret Service，其次 Bitwarden）",
+		"Linux 账号存储（主密钥后端）", "下次启动生效：自动（优先 Secret Service，其次 Bitwarden）",
 		"当前会话存储：内存会话（不持久化）", "当前为内存会话：账号不会持久化，塔吉多关联与抽卡同步不可用。",
 		"不可用：The name is not activatable", "不可用：Bitwarden CLI is not logged in; run bw login first",
 	} {

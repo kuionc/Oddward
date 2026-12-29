@@ -355,7 +355,7 @@ func (s *Shell) accountBackendSection(sig *shellSignals) {
 				ui.Text(Localize("选择 Oddward 主密钥保存在 Secret Service 还是 Bitwarden；只保存后端名称，不保存密钥，修改后下次启动生效。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.5))
 			})
 			hairlineRule()
-			ui.Text(Localize("当前生效：")+accountBackendOptionLabel(a.Status.Effective)).Style(style.FontSize(13), style.TextColor(paper))
+			ui.Text(Localize("下次启动生效：")+accountBackendOptionLabel(a.Status.Effective)).Style(style.FontSize(13), style.TextColor(paper))
 			if a.Status.Override != "" {
 				ui.Text(Localize("已被")+a.Status.Override+Localize("覆盖，设置页保存的选择下次不带覆盖参数时生效。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
 			}
