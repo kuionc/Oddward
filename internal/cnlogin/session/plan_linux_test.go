@@ -7,6 +7,7 @@ package session
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/accounts"
+	"github.com/nerv-base/Oddward/internal/cnlogin/broker"
+	"github.com/nerv-base/Oddward/internal/cnlogin/helperipc"
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 	"github.com/nerv-base/Oddward/internal/cnlogin/runner"
 )
@@ -250,5 +253,87 @@ func TestPlanStartCancellationCleansUpHelperProcess(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+}
+
+type fakeLinuxHelperServer struct {
+	env    []string
+	conn   *fakeLinuxConn
+	closed bool
+}
+
+func (s *fakeLinuxHelperServer) Env() []string { return s.env }
+func (s *fakeLinuxHelperServer) Accept(context.Context) (io.ReadWriteCloser, error) {
+	return s.conn, nil
+}
+func (s *fakeLinuxHelperServer) Close() error {
+	s.closed = true
+	return nil
+}
+
+type fakeLinuxConn struct{ closed bool }
+
+func (c *fakeLinuxConn) Read([]byte) (int, error)    { return 0, io.EOF }
+func (c *fakeLinuxConn) Write(p []byte) (int, error) { return len(p), nil }
+func (c *fakeLinuxConn) Close() error                { c.closed = true; return nil }
+
+type fakeLinuxProcess struct{ terminates int }
+
+func (p *fakeLinuxProcess) Terminate(time.Duration) error {
+	p.terminates++
+	return nil
+}
+
+func TestPlanStartUnobservedBrokerErrorKeepsHelperAlive(t *testing.T) {
+	prefix, root, helper := linuxSessionFixture(t)
+	oldListen, oldStart, oldBroker := listenLinuxHelper, startLinuxHelper, startLinuxBroker
+	t.Cleanup(func() {
+		listenLinuxHelper, startLinuxHelper, startLinuxBroker = oldListen, oldStart, oldBroker
+	})
+	var sessionErr error
+	for _, tc := range []struct {
+		name        string
+		brokerErr   error
+		wantTerm    int
+		wantStarted bool
+	}{
+		{"unobserved", broker.ErrUnobserved, 0, true},
+		{"rejected", errors.New("start rejected"), 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := &fakeLinuxHelperServer{env: []string{"X=1"}, conn: &fakeLinuxConn{}}
+			proc := &fakeLinuxProcess{}
+			listenLinuxHelper = func(helperipc.Options) (linuxHelperServer, error) { return srv, nil }
+			startLinuxHelper = func(context.Context, runner.Proton, string, []string) (linuxHelperProcess, error) {
+				return proc, nil
+			}
+			startLinuxBroker = func(context.Context, io.ReadWriteCloser, string) (*broker.Client, error) {
+				return nil, tc.brokerErr
+			}
+			plan, err := Prepare(context.Background(), Config{
+				Root: root, Accounts: accounts.NewMemoryStore(),
+				Proton: &ProtonConfig{Path: "/tmp/proton", CompatData: prefix, HelperPath: helper},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer plan.Close()
+			sessionErr = tc.brokerErr
+			_, err = plan.Start(context.Background())
+			if !errors.Is(err, sessionErr) {
+				t.Fatalf("Start error = %v, want %v", err, sessionErr)
+			}
+			if !srv.closed {
+				t.Fatal("helper IPC server was not closed")
+			}
+			if proc.terminates != tc.wantTerm {
+				t.Fatalf("Terminate calls = %d, want %d", proc.terminates, tc.wantTerm)
+			}
+			if tc.wantStarted {
+				if _, err := plan.Start(context.Background()); !errors.Is(err, ErrStarted) {
+					t.Fatalf("retry after unobserved start = %v, want ErrStarted", err)
+				}
+			}
+		})
 	}
 }

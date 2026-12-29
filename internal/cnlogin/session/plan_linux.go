@@ -7,6 +7,7 @@ package session
 import (
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,6 +21,29 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/runner"
 )
 
+type linuxHelperServer interface {
+	Env() []string
+	Accept(context.Context) (io.ReadWriteCloser, error)
+	Close() error
+}
+
+type linuxHelperProcess interface {
+	Terminate(time.Duration) error
+}
+
+// Test seams for helper startup failure classification.
+var (
+	listenLinuxHelper = func(opts helperipc.Options) (linuxHelperServer, error) {
+		return helperipc.Listen(opts)
+	}
+	startLinuxHelper = func(ctx context.Context, p runner.Proton, helper string, env []string) (linuxHelperProcess, error) {
+		return runner.Start(ctx, p, helper, env)
+	}
+	startLinuxBroker = func(ctx context.Context, conn io.ReadWriteCloser, root string) (*broker.Client, error) {
+		return broker.StartConn(ctx, conn, root)
+	}
+)
+
 // Plan is a prepared native CN login on Linux. The site inspection is
 // read-only until Start launches the Windows helper inside the Proton prefix.
 type Plan struct {
@@ -29,7 +53,7 @@ type Plan struct {
 	mu      sync.Mutex
 	started bool
 	closed  bool
-	proc    *runner.Process
+	proc    linuxHelperProcess
 	client  *broker.Client
 }
 
@@ -79,12 +103,12 @@ func (p *Plan) Start(ctx context.Context) (*Session, error) {
 	if timeout <= 0 {
 		timeout = helperipc.DefaultStartTimeout
 	}
-	server, err := helperipc.Listen(helperipc.Options{StartTimeout: timeout})
+	server, err := listenLinuxHelper(helperipc.Options{StartTimeout: timeout})
 	if err != nil {
 		return nil, err
 	}
 	env := server.Env()
-	proc, err := runner.Start(ctx, runner.Proton{
+	proc, err := startLinuxHelper(ctx, runner.Proton{
 		Path:              pc.Path,
 		CompatData:        pc.CompatData,
 		WorkDir:           pc.WorkDir,
@@ -116,8 +140,17 @@ func (p *Plan) Start(ctx context.Context) (*Session, error) {
 	}
 	startCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	client, err := broker.StartConn(startCtx, conn, root)
+	client, err := startLinuxBroker(startCtx, conn, root)
 	if err != nil {
+		if errors.Is(err, broker.ErrUnobserved) {
+			// The start request may have reached the helper and created the
+			// game. Only tear down IPC; the helper must keep the SDK host and
+			// game alive until the real game exits.
+			_ = server.Close()
+			p.started = true
+			p.proc = proc
+			return nil, err
+		}
 		cleanup()
 		return nil, err
 	}
