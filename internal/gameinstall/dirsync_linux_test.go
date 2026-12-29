@@ -7,6 +7,8 @@ package gameinstall
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -128,6 +130,117 @@ func TestTxnCommitBackupSyncFailureRecovers(t *testing.T) {
 	testSyncDirHook = nil
 	if status, err := s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard); err != nil || status.LaunchBlocked {
 		t.Fatalf("Recover after backup sync failure = %+v %v", status, err)
+	}
+	txnAssertOld(t, in.Root)
+}
+
+func txnFixtureWithExpiredSubdir(t *testing.T) (*Store, TxnInput, InstallRecord, string, string) {
+	t.Helper()
+	s, in, old := txnFixture(t)
+	const expired = "Client/WindowsNoEditor/HT/Content/Paks/expired-only/expired.pak"
+	txnPut(t, in.Root, expired, "old-expired")
+	old.Targets = append(old.Targets, txnTarget(expired, "old-expired"))
+	old.VerifiedTargets = len(old.Targets)
+	if err := s.writeInstall(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	return s, in, old, "Client/WindowsNoEditor/HT/Content/Paks/expired-only", expired
+}
+
+func TestTxnCommitSyncsPruneOnlyParentBeforePublish(t *testing.T) {
+	s, in, _, parent, expired := txnFixtureWithExpiredSubdir(t)
+	var synced []string
+	withSyncDirHook(t, func(rel string) error {
+		synced = append(synced, rel)
+		return nil
+	})
+	if _, err := s.Commit(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, rel := range synced {
+		if rel == parent {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("prune-only parent %q was not synced before publish: %v", parent, synced)
+	}
+	if _, err := os.Stat(filepath.Join(in.Root, filepath.FromSlash(expired))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired file survived commit: %v", err)
+	}
+}
+
+func TestTxnCommitPruneParentSyncFailureKeepsRecordUnpublished(t *testing.T) {
+	s, in, old, parent, expired := txnFixtureWithExpiredSubdir(t)
+	fail := errors.New("synthetic prune parent sync failure")
+	failed := false
+	withSyncDirHook(t, func(rel string) error {
+		if !failed && rel == parent {
+			failed = true
+			return fail
+		}
+		return nil
+	})
+	if _, err := s.Commit(context.Background(), in); !errors.Is(err, fail) {
+		t.Fatalf("Commit error = %v, want prune parent sync failure", err)
+	}
+	if !failed {
+		t.Fatalf("prune-only parent %q sync was not invoked", parent)
+	}
+	record, err := s.ReadInstall(in.Root)
+	if err != nil || record.Version != old.Version || record.TxnID != old.TxnID {
+		t.Fatalf("install record published before prune parent sync: %+v %v", record, err)
+	}
+	if got := txnRead(t, in.Root, expired); got != "old-expired" {
+		t.Fatalf("expired file not restored after sync failure: %q", got)
+	}
+}
+
+func TestTxnRecoverRollbackSyncFailureKeepsJournalForRetry(t *testing.T) {
+	s, in, old := txnFixture(t)
+	crash := errors.New("synthetic abrupt stop")
+	in.Checkpoint = func(point string) error {
+		if point == "after-first-placement" {
+			return crash
+		}
+		return nil
+	}
+	if _, err := s.Commit(context.Background(), in); !errors.Is(err, crash) {
+		t.Fatalf("Commit error = %v, want crash checkpoint", err)
+	}
+	fail := errors.New("synthetic rollback install sync failure")
+	failed := false
+	withSyncDirHook(t, func(rel string) error {
+		if !failed && rel == "Client/WindowsNoEditor" {
+			failed = true
+			return fail
+		}
+		return nil
+	})
+	status, err := s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard)
+	if !errors.Is(err, fail) {
+		t.Fatalf("Recover error = %v, want rollback install sync failure", err)
+	}
+	if !failed {
+		t.Fatal("rollback install parent sync was not invoked")
+	}
+	if !status.LaunchBlocked || status.Action == "rolled_back" {
+		t.Fatalf("sync failure reported rollback success: %+v", status)
+	}
+	journals, readErr := s.txnReadActive(in.Root, in.WorkRoot)
+	if readErr != nil || len(journals) != 1 {
+		t.Fatalf("journal not retained after rollback sync failure: len=%d err=%v", len(journals), readErr)
+	}
+	testSyncDirHook = nil
+	status, err = s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard)
+	if err != nil || status.LaunchBlocked || status.Action != "rolled_back" {
+		t.Fatalf("Recover retry after sync failure = %+v %v", status, err)
+	}
+	record, err := s.ReadInstall(in.Root)
+	if err != nil || record.TxnID != old.TxnID || record.Version != old.Version {
+		t.Fatalf("rollback changed install record: %+v %v", record, err)
 	}
 	txnAssertOld(t, in.Root)
 }

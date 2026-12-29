@@ -446,6 +446,9 @@ func (s *Store) txnRecoverOne(ctx context.Context, r *txnRoots, j *txnJournal, g
 			return txnRequired(err)
 		}
 	}
+	if err := syncInstallParents(r.install, j); err != nil {
+		return txnRequired(err)
+	}
 	if err := s.txnClear(ctx, r, j, TxnInput{}, false, nil); err != nil {
 		return txnRequired(err)
 	}

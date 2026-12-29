@@ -106,12 +106,13 @@ func addSyncDirParent(dirs map[string]bool, rel string) {
 	dirs[parent] = true
 }
 
-// syncInstallParents flushes every directory containing placed files and
-// created parent directories before the SQLite ready record is published.
+// syncInstallParents flushes every directory containing placed or pruned files
+// and created parent directories before the SQLite ready record is published or
+// a rolled-back journal is cleared.
 func syncInstallParents(root *os.Root, j *txnJournal) error {
 	dirs := map[string]bool{}
 	for _, e := range j.Files {
-		if e.Prune || e.Reuse {
+		if e.Reuse {
 			continue
 		}
 		addSyncDirParent(dirs, e.Path)
