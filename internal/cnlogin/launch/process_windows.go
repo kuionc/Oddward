@@ -70,6 +70,9 @@ func prepare(ctx context.Context, root string, resolve profileResolver, check fu
 	if err != nil {
 		return nil, err
 	}
+	if !info.Patcher.Complete() {
+		return nil, ErrPatcherConfig
+	}
 	gate, err := acquireInstance(name)
 	if err != nil {
 		return nil, err
@@ -116,12 +119,18 @@ func (p *Prepared) Start(ctx context.Context, o Options) (*Game, error) {
 	if info.Profile != p.info.Profile || info.Bridge != p.info.Bridge {
 		return nil, ErrUnsupportedSDK
 	}
+	if !info.Patcher.Complete() {
+		return nil, ErrPatcherConfig
+	}
 	env := o.ParentEnvironment
 	if env == nil {
 		env = os.Environ()
 	}
-	build := BuildOptions{Root: info.Root, Bridge: info.Bridge, PipeName: o.PipeName, LogDirectory: filepath.Join(p.logParent, "pending"), AdditionalArguments: o.AdditionalArguments, Layout: info.Layout, ParentEnvironment: env, Patcher: info.Patcher}
+	build := BuildOptions{Root: info.Root, Bridge: info.Bridge, PipeName: o.PipeName, LogDirectory: filepath.Join(p.logParent, "pending"), AdditionalArguments: o.AdditionalArguments, Layout: info.Layout, ParentEnvironment: env, Patcher: info.Patcher, RequirePatcher: true}
 	if _, err := BuildPlan(build); err != nil {
+		return nil, err
+	}
+	if err := ensurePatcherRuntimeDirs(info); err != nil {
 		return nil, err
 	}
 	logs, err := createPrivateLogs(ctx, p.logParent)

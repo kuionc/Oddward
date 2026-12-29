@@ -18,6 +18,13 @@ const RequiredArguments = "/Game/LoginAndCreate/Map/Updater/Updater_P -SAVEWINPO
 // consumed by the in-game PatcherSDK.
 type PatcherPaths struct{ Res, SDK, Config, UserData, Log string }
 
+// Complete reports whether all five paths are present. A valid installation
+// must provide all of them; an incomplete layout would make PatcherSDK fall back
+// to legacy locations and fail in-game resource checks with error 1000.
+func (p PatcherPaths) Complete() bool {
+	return p.Res != "" && p.SDK != "" && p.Config != "" && p.UserData != "" && p.Log != ""
+}
+
 // BuildOptions supplies public paths and inherited environment to the pure builder.
 // Building a plan does not authorize starting a process; Prepare enforces the gate.
 type BuildOptions struct {
@@ -25,6 +32,9 @@ type BuildOptions struct {
 	Layout                                                    string
 	ParentEnvironment                                         []string
 	Patcher                                                   PatcherPaths
+	// RequirePatcher rejects an incomplete Patcher layout instead of silently
+	// planning the legacy two-variable form. Production starts set this.
+	RequirePatcher bool
 }
 
 // LaunchPlan describes the CreateProcess inputs. CommandLine is arguments-only.
@@ -44,9 +54,12 @@ func BuildPlan(o BuildOptions) (LaunchPlan, error) {
 		return LaunchPlan{}, bad
 	}
 	hasPatcher := o.Patcher.Res != "" || o.Patcher.SDK != "" || o.Patcher.Config != "" || o.Patcher.UserData != "" || o.Patcher.Log != ""
-	completePatcher := o.Patcher.Res != "" && o.Patcher.SDK != "" && o.Patcher.Config != "" && o.Patcher.UserData != "" && o.Patcher.Log != ""
+	completePatcher := o.Patcher.Complete()
 	if hasPatcher && !completePatcher {
 		return LaunchPlan{}, bad
+	}
+	if o.RequirePatcher && !completePatcher {
+		return LaunchPlan{}, ErrPatcherConfig
 	}
 	root := filepath.Clean(o.Root)
 	pipe := strings.TrimPrefix(o.PipeName, `\\.\pipe\`)

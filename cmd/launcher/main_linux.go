@@ -305,6 +305,10 @@ func linuxPrepareError(err error) error {
 		return errors.New("游戏目录与当前 Proton 前缀或 Windows 路径设置不一致，请检查前缀和 Windows 游戏路径")
 	case errors.Is(err, launch.ErrFilesMissing):
 		return errors.New("游戏文件不完整，请先确认选择的是含 fhd 与 NTELauncher 的游戏根目录")
+	case errors.Is(err, launch.ErrPatcherConfig):
+		return errors.New("游戏安装缺少或损坏 Patcher 配置，无法安全启动，请检查游戏目录完整性")
+	case errors.Is(err, launch.ErrPatcherRuntime):
+		return errors.New("无法创建游戏 Patcher 运行目录，请检查游戏目录写入权限")
 	case errors.Is(err, launch.ErrUnsupportedSDK):
 		return errors.New("当前游戏版本暂不支持原生登录，请使用官方启动器")
 	case errors.Is(err, runner.ErrProton):

@@ -31,6 +31,11 @@ var (
 	ErrHostRunning    = errors.New("CnLoginHostRunning")
 	ErrClosed         = errors.New("launch: closed")
 	ErrGameRunning    = errors.New("launch: game is still running")
+	// ErrPatcherConfig reports missing or invalid official Patcher metadata.
+	ErrPatcherConfig = errors.New("launch: patcher configuration unavailable")
+	// ErrPatcherRuntime reports that writable Patcher runtime directories could
+	// not be prepared safely before launch.
+	ErrPatcherRuntime = errors.New("launch: cannot prepare patcher runtime directories")
 )
 
 // Info is a copy of the read-only compatibility inspection. Mutating it cannot
@@ -464,19 +469,11 @@ func readPatcherForLayout(root, layout string) PatcherPaths {
 	}
 	dir := filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")
 	user := filepath.Join(root, "NTELauncher", "UserData")
-	s, err := os.Stat(user)
-	if err != nil || !s.IsDir() {
-		return PatcherPaths{}
-	}
 	if _, err := readBounded(filepath.Join(dir, "PatcherPath.json"), 1<<20); err != nil {
 		return PatcherPaths{}
 	}
-	configDir := dir
-	configFile := filepath.Join(dir, "PatcherConfig.json")
-	if layout != gamelayout.Flat {
-		configDir = filepath.Join(dir, layout)
-		configFile = filepath.Join(configDir, "PatcherConfig.json")
-	}
+	configDir := filepath.Join(root, filepath.FromSlash(gamelayout.PatcherConfigDirRel(layout)))
+	configFile := filepath.Join(configDir, "PatcherConfig.json")
 	b, err := readBounded(configFile, 1<<20)
 	if err != nil {
 		return PatcherPaths{}

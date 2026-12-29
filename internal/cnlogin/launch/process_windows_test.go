@@ -234,6 +234,53 @@ func TestPrepareGateAndFailedStartCleanup(t *testing.T) {
 	}
 }
 
+func TestPrepareAndStartRequirePatcherConfiguration(t *testing.T) {
+	f := newFakeInstall(t)
+	patcherConfig := filepath.Join(f.root, `NTELauncher\ResFilesM\1289\PatcherConfig`, "PatcherConfig.json")
+	p, err := prepare(context.Background(), f.root, syntheticProfile, func(context.Context) error { return nil }, `Local\Oddward.Launch.Patcher.`+filepath.Base(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if err := os.Remove(patcherConfig); err != nil {
+		t.Fatal(err)
+	}
+	if game, err := p.Start(context.Background(), Options{PipeName: "synthetic"}); game != nil || !errors.Is(err, ErrPatcherConfig) {
+		t.Fatalf("Start without patcher config = %v, %v; want ErrPatcherConfig", game, err)
+	}
+	if _, err := prepare(context.Background(), f.root, syntheticProfile, func(context.Context) error { return nil }, `Local\Oddward.Launch.Patcher.`+filepath.Base(t.TempDir())); !errors.Is(err, ErrPatcherConfig) {
+		t.Fatalf("prepare without patcher config = %v, want ErrPatcherConfig", err)
+	}
+}
+
+func TestStartCreatesPatcherRuntimeDirectories(t *testing.T) {
+	f := newFakeInstall(t)
+	p, err := prepare(context.Background(), f.root, syntheticProfile, func(context.Context) error { return nil }, `Local\Oddward.Launch.Runtime.`+filepath.Base(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if _, err := p.Start(context.Background(), Options{PipeName: "invalid\\name"}); err == nil {
+		t.Fatal("invalid pipe accepted")
+	}
+	if _, err := os.Stat(filepath.Join(f.root, `NTELauncher\UserData\Patcher\PatcherSDK`)); os.IsNotExist(err) {
+		t.Fatal("invalid options must not create patcher runtime directories")
+	}
+	p.logParent = t.TempDir()
+	if game, err := p.Start(context.Background(), Options{PipeName: "synthetic"}); err == nil || game != nil {
+		t.Fatalf("expected CreateProcess failure: %v %v", game, err)
+	}
+	for _, dir := range []string{
+		filepath.Join(f.root, `NTELauncher\UserData`),
+		filepath.Join(f.root, `NTELauncher\UserData\Patcher\PatcherSDK`),
+		filepath.Join(f.root, `NTELauncher\UserData\Log\Patcher\log\Game`),
+	} {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			t.Fatalf("patcher runtime directory %q not created: %v", dir, err)
+		}
+	}
+}
+
 func TestStartFailureRemovesPrivateLogs(t *testing.T) {
 	f := newFakeInstall(t)
 	p, err := prepare(context.Background(), f.root, syntheticProfile, func(context.Context) error { return nil }, `Local\Oddward.Launch.Failure.`+filepath.Base(t.TempDir()))

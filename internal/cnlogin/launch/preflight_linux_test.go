@@ -85,6 +85,91 @@ func TestInspectLinuxFHDLayoutAndPointer(t *testing.T) {
 	}
 }
 
+func newLinuxPatcherLayout(t *testing.T, layout string) (root, bridge string) {
+	t.Helper()
+	root = filepath.Join(t.TempDir(), "game root")
+	client := "Client"
+	if layout != "" {
+		client = layout + "/Client"
+	}
+	bin := filepath.Join(root, filepath.FromSlash(client+"/WindowsNoEditor/HT/Binaries/Win64"))
+	bridge = filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll")
+	writeLinuxTestFile(t, filepath.Join(bin, "HTGame.exe"), "game-placeholder")
+	writeLinuxTestFile(t, filepath.Join(root, "NTELauncher", "NTEGame.exe"), "launcher-placeholder")
+	writeLinuxTestFile(t, filepath.Join(root, "NTELauncher", "Config", "Config.ini"), "[General]\nOneAppId=1289\n")
+	writeLinuxTestFile(t, bridge, "bridge-placeholder")
+	writeLinuxTestFile(t, filepath.Join(bin, "GameLauncher.config"), `Z:`+strings.ReplaceAll(filepath.Clean(bridge), "/", `\`)+"\n")
+	patcherConfig := filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")
+	writeLinuxTestFile(t, filepath.Join(patcherConfig, "PatcherPath.json"), "{}")
+	config := "PatcherConfig.json"
+	if layout != "" {
+		config = layout + "/PatcherConfig.json"
+	}
+	writeLinuxTestFile(t, filepath.Join(patcherConfig, filepath.FromSlash(config)), `{"appId":"1289"}`)
+	return root, bridge
+}
+
+func TestInspectLinuxPatcherPathsWithoutUserData(t *testing.T) {
+	for _, layout := range []string{"", "fhd", "hd"} {
+		t.Run("layout="+layout, func(t *testing.T) {
+			root, bridge := newLinuxPatcherLayout(t, layout)
+			if _, err := os.Stat(filepath.Join(root, "NTELauncher", "UserData")); !os.IsNotExist(err) {
+				t.Fatalf("fixture unexpectedly has UserData: %v", err)
+			}
+			info, err := InspectLocal(context.Background(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Layout != layout || info.GameExecutable != filepath.Join(root, filepath.FromSlash(func() string {
+				if layout == "" {
+					return "Client"
+				}
+				return layout + "/Client"
+			}()), "WindowsNoEditor", "HT", "Binaries", "Win64", "HTGame.exe") {
+				t.Fatalf("inspect = %+v", info)
+			}
+			if !info.Patcher.Complete() {
+				t.Fatalf("patcher paths incomplete without UserData: %+v", info.Patcher)
+			}
+			want := patcherFixturePaths(root, layout)
+			if layout == "" {
+				// Flat paths preserve the historical mixed separator contract.
+				want.Config = filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig") + string(filepath.Separator)
+				want.UserData = filepath.Join(root, "NTELauncher", "UserData") + string(filepath.Separator)
+				want.SDK = filepath.Join(root, "NTELauncher") + `\UserData/Patcher/PatcherSDK`
+				want.Log = filepath.Join(root, "NTELauncher", "UserData", "Log", "Patcher", "log", "Game")
+			} else {
+				want.Res = filepath.Join(root, layout)
+				want.Config = filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig", layout)
+			}
+			if info.Patcher != want {
+				t.Fatalf("patcher = %+v, want %+v", info.Patcher, want)
+			}
+			plan, err := BuildPlan(BuildOptions{
+				Root: root, Bridge: bridge, PipeName: `\\.\pipe\Collapse.NTE.Login.test`,
+				LogDirectory: filepath.Join(t.TempDir(), "logs"), Layout: layout,
+				Patcher: info.Patcher, RequirePatcher: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{}
+			for _, entry := range plan.Environment {
+				key, value, ok := splitEnvironment(entry)
+				if !ok {
+					t.Fatalf("bad env %q", entry)
+				}
+				env[strings.ToUpper(key)] = value
+			}
+			for _, key := range []string{"_PATCHER_RES_PATH_", "_PATCHER_SDK_PATH_", "_PATCHER_CONFIG_PATH_", "_PATCHER_USERDATA_PATH_", "_PATCHER_LOG_PATH_"} {
+				if env[key] == "" {
+					t.Fatalf("missing %s in %+v", key, env)
+				}
+			}
+		})
+	}
+}
+
 func TestInspectLinuxResolvesWineZBridgePointer(t *testing.T) {
 	f := newLinuxInstall(t)
 	pointer := `Z:` + strings.ReplaceAll(filepath.Clean(f.bridge), "/", `\`)

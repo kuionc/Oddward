@@ -46,9 +46,26 @@ func linuxSessionFixture(t *testing.T) (prefix, root, helper string) {
 	writeLinuxSessionFile(t, filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll"), "bridge", 0o644)
 	writeLinuxSessionFile(t, filepath.Join(bin, "GameLauncher.config"), "C:/Neverness To Everness/NTELauncher/WPGameClientSDK_64.dll\r\n", 0o644)
 	writeLinuxSessionFile(t, filepath.Join(root, "NTELauncher", "UserData", "Patcher", "fhd", "PatcherSDK", "config.xml"), "<config><ResVersion>1.6.9</ResVersion></config>", 0o644)
+	patcherConfig := filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")
+	writeLinuxSessionFile(t, filepath.Join(patcherConfig, "PatcherPath.json"), "{}", 0o644)
+	writeLinuxSessionFile(t, filepath.Join(patcherConfig, "fhd", "PatcherConfig.json"), `{"appId":"1289"}`, 0o644)
 	helper = filepath.Join(t.TempDir(), "cnhelper.exe")
 	writeLinuxSessionFile(t, helper, "fake helper", 0o600)
 	return prefix, root, helper
+}
+
+func TestPrepareLinuxRejectsMissingPatcherConfig(t *testing.T) {
+	prefix, root, helper := linuxSessionFixture(t)
+	if err := os.Remove(filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig", "fhd", "PatcherConfig.json")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Prepare(context.Background(), Config{
+		Root: root, Accounts: accounts.NewMemoryStore(),
+		Proton: &ProtonConfig{Path: "/tmp/proton", CompatData: prefix, HelperPath: helper},
+	})
+	if !errors.Is(err, launch.ErrPatcherConfig) {
+		t.Fatalf("Prepare without fhd patcher config = %v, want ErrPatcherConfig", err)
+	}
 }
 
 func TestPrepareLinuxValidationAndSummary(t *testing.T) {

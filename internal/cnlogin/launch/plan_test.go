@@ -5,6 +5,7 @@
 package launch
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -51,6 +52,18 @@ func TestBuildPlanArgumentsAndEnvironment(t *testing.T) {
 	}
 	if !strings.Contains(string(utf16.Decode(block)), "KEEP=保留\x00") {
 		t.Fatal("UTF-16 environment lost unicode")
+	}
+}
+
+func TestBuildPlanRequiresCompletePatcherWhenRequested(t *testing.T) {
+	o := planFixture()
+	o.RequirePatcher = true
+	if _, err := BuildPlan(o); !errors.Is(err, ErrPatcherConfig) {
+		t.Fatalf("missing patcher = %v, want ErrPatcherConfig", err)
+	}
+	o.Patcher = PatcherPaths{Res: `D:\Game Root\fhd`, SDK: `D:\Game Root\NTELauncher\UserData\Patcher\fhd\PatcherSDK`, Config: `D:\Game Root\NTELauncher\ResFilesM\1289\PatcherConfig\fhd`, UserData: `D:\Game Root\NTELauncher\UserData`, Log: `D:\Game Root\NTELauncher\UserData\Log`}
+	if _, err := BuildPlan(o); err != nil {
+		t.Fatalf("complete patcher = %v", err)
 	}
 }
 

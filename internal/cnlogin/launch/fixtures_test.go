@@ -34,6 +34,7 @@ func newFakeInstall(t *testing.T) fakeInstall {
 	writeFile(t, f.bridge, "bridge-placeholder")
 	writeFile(t, f.pointer, "  "+f.bridge+"\r\n")
 	writeFile(t, filepath.Join(root, `NTELauncher\Config\Config.ini`), "[Main]\r\nOneAppId=1289\r\nOther=1\r\n")
+	addPatcher(t, root, `{"appId":1289}`)
 	return f
 }
 
@@ -58,7 +59,4 @@ func addPatcher(t *testing.T, root, configJSON string) {
 	dir := filepath.Join(root, `NTELauncher\ResFilesM\1289\PatcherConfig`)
 	writeFile(t, filepath.Join(dir, "PatcherPath.json"), "{}")
 	writeFile(t, filepath.Join(dir, "PatcherConfig.json"), configJSON)
-	if err := os.MkdirAll(filepath.Join(root, `NTELauncher\UserData`), 0o755); err != nil {
-		t.Fatal(err)
-	}
 }
