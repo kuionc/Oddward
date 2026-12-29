@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/cnproto"
+	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/cnlogin/sdkhost"
 	"github.com/nerv-base/Oddward/internal/process"
 )
@@ -542,5 +543,40 @@ func TestBrokerForwardsOpenURLAndWebViewBridge(t *testing.T) {
 	game.exit <- 0
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServerMapsKnownLaunchErrorsWithoutLeakingDetails(t *testing.T) {
+	a, b := net.Pipe()
+	secret := "/synthetic/private/game/path permission denied"
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(context.Background(), a, func(context.Context, string) (*owned, error) {
+			return nil, fmt.Errorf("%w: %s", launch.ErrPatcherRuntime, secret)
+		})
+	}()
+	sendFrame(t, b, "start", 1, startPayload{Root: `C:\synthetic`})
+	f := getFrame(t, b)
+	if f.Kind != "reply" || f.ID != 1 {
+		t.Fatalf("reply frame = %q id=%d", f.Kind, f.ID)
+	}
+	var reply replyPayload
+	if err := decode(f.Payload, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.ErrorCode != "patcher_runtime" {
+		t.Fatalf("error code = %q, want patcher_runtime", reply.ErrorCode)
+	}
+	if strings.Contains(string(f.Payload), "synthetic") || strings.Contains(string(f.Payload), "denied") || strings.Contains(string(f.Payload), "/private") {
+		t.Fatalf("reply leaked raw error details: %s", f.Payload)
+	}
+	_ = b.Close()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errRemote) {
+			t.Fatalf("serve error = %v, want errRemote", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server did not finish")
 	}
 }

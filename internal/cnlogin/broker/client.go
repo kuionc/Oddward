@@ -262,7 +262,11 @@ func (c *Client) receive(f wireFrame) bool {
 			// A canceled request may acknowledge later; its result cannot complete a
 			// newer request and can never make the caller commit credentials.
 			var late replyPayload
-			return f.Kind == "reply" && decode(f.Payload, &late) == nil && (late.ErrorCode == "" || late.ErrorCode == "failed" || late.ErrorCode == "canceled")
+			if f.Kind != "reply" || decode(f.Payload, &late) != nil {
+				return false
+			}
+			_, ok := replyErrorFromCode(late.ErrorCode)
+			return ok
 		}
 		var result error
 		if f.Kind == "started" {
@@ -278,16 +282,12 @@ func (c *Client) receive(f wireFrame) bool {
 			if decode(f.Payload, &v) != nil {
 				return false
 			}
-			switch v.ErrorCode {
-			case "":
-				if p.kind == "start" {
-					return false
-				}
-			case "failed":
-				result = errRemote
-			case "canceled":
-				result = context.Canceled
-			default:
+			var ok bool
+			result, ok = replyErrorFromCode(v.ErrorCode)
+			if !ok {
+				return false
+			}
+			if v.ErrorCode == "" && p.kind == "start" {
 				return false
 			}
 		}

@@ -215,16 +215,6 @@ func (l *link) sendFinal(kind string, id uint64, payload any) {
 	case <-l.ctx.Done():
 	}
 }
-func errorCode(err error) string {
-	if err == nil {
-		return ""
-	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return "canceled"
-	}
-	return "failed"
-}
-
 func serve(ctx context.Context, conn io.ReadWriteCloser, start startOwned) error {
 	if err := ctx.Err(); err != nil {
 		_ = conn.Close()
