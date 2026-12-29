@@ -75,6 +75,9 @@ func Prepare(ctx context.Context, cfg Config) (*Plan, error) {
 	if !info.Patcher.Complete() {
 		return nil, launch.ErrPatcherConfig
 	}
+	if err := runner.ValidateProtonEnv(cfg.Proton.Env); err != nil {
+		return nil, err
+	}
 	windowsRoot, err := launch.ResolveWindowsRoot(info.Root, cfg.Proton.CompatData, cfg.Proton.WindowsRoot)
 	if err != nil {
 		return nil, err

@@ -13,8 +13,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/nerv-base/Oddward/internal/cnlogin/helperipc"
 )
 
 const defaultTerminateGrace = 2 * time.Second
@@ -132,6 +130,24 @@ func ToWindowsPath(path string) (string, error) {
 	return `Z:` + strings.ReplaceAll(clean, "/", `\`), nil
 }
 
+// ReservedProtonEnvKey reports variables controlled by Oddward's Proton launch
+// configuration. Custom environment entries must not override them because
+// validation and the actual Proton process would otherwise use different paths.
+func ReservedProtonEnvKey(key string) bool {
+	switch key {
+	case "PYTHONHOME", "PYTHONPATH", "STEAM_COMPAT_DATA_PATH", "STEAM_COMPAT_CLIENT_INSTALL_PATH", "PROTON_USE_WINED3D":
+		return true
+	}
+	return strings.HasPrefix(key, "ODDWARD_CNHELPER_")
+}
+
+// ValidateProtonEnv validates custom Proton environment entries, rejecting
+// malformed keys and reserved variables.
+func ValidateProtonEnv(entries []string) error {
+	_, err := parseEnv(entries, false)
+	return err
+}
+
 func parseEnv(entries []string, allowReserved bool) ([]string, error) {
 	out := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -142,8 +158,8 @@ func parseEnv(entries []string, allowReserved bool) ([]string, error) {
 		if !ok || !validEnvKey(key) {
 			return nil, fmt.Errorf("%w: invalid environment entry", ErrInvalidConfig)
 		}
-		if !allowReserved && strings.HasPrefix(key, "ODDWARD_CNHELPER_") {
-			return nil, fmt.Errorf("%w: helper IPC variables are reserved", ErrInvalidConfig)
+		if !allowReserved && ReservedProtonEnvKey(key) {
+			return nil, fmt.Errorf("%w: reserved environment variable %s", ErrInvalidConfig, key)
 		}
 		out = append(out, entry)
 	}
@@ -186,20 +202,11 @@ func buildEnv(base []string, r resolvedProto, helperEnv []string) ([]string, err
 			return nil, fmt.Errorf("%w: only helper IPC variables belong in helperEnv", ErrInvalidConfig)
 		}
 	}
-	drop := map[string]bool{
-		"PYTHONHOME":                       true,
-		"PYTHONPATH":                       true,
-		"STEAM_COMPAT_DATA_PATH":           true,
-		"STEAM_COMPAT_CLIENT_INSTALL_PATH": true,
-		"PROTON_USE_WINED3D":               true,
-		helperipc.EndpointEnv:              true,
-		helperipc.TokenEnv:                 true,
-	}
 	env := make([]string, 0, len(base)+4+len(r.env)+len(helper))
 	position := make(map[string]int, len(base)+4+len(r.env)+len(helper))
 	for _, entry := range base {
 		key, _, ok := strings.Cut(entry, "=")
-		if !ok || drop[key] || strings.HasPrefix(key, "ODDWARD_CNHELPER_") {
+		if !ok || ReservedProtonEnvKey(key) {
 			continue
 		}
 		env = insertEnv(env, position, entry)

@@ -7,12 +7,14 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
@@ -190,6 +192,9 @@ func TestProtonSettingsValidation(t *testing.T) {
 		{"extra args", func(s *state.ProtonSettings) { s.GamescopeExtraArgs = `"open` }},
 		{"gamemode command", func(s *state.ProtonSettings) { s.GameModeCommand = `'open` }},
 		{"reserved env", func(s *state.ProtonSettings) { s.CustomEnvVars = "ODDWARD_CNHELPER_TOKEN=x" }},
+		{"reserved steam compat data env", func(s *state.ProtonSettings) { s.CustomEnvVars = "STEAM_COMPAT_DATA_PATH=/other-prefix" }},
+		{"reserved steam compat client env", func(s *state.ProtonSettings) { s.CustomEnvVars = "STEAM_COMPAT_CLIENT_INSTALL_PATH=/other-proton" }},
+		{"reserved proton wined3d env", func(s *state.ProtonSettings) { s.CustomEnvVars = "PROTON_USE_WINED3D=1" }},
 		{"invalid env", func(s *state.ProtonSettings) { s.CustomEnvVars = "NO_EQUALS" }},
 	}
 	for _, tc := range mutate {
@@ -387,5 +392,41 @@ func TestLinuxProtonDetectReturnsBoundedCandidates(t *testing.T) {
 	}
 	if int(det.CandidateCount) > state.MaxProtonCandidates {
 		t.Fatalf("candidate count = %d", det.CandidateCount)
+	}
+}
+
+func TestBuildLinuxProtonEnvRejectsReservedOverrides(t *testing.T) {
+	reserved := []string{
+		"STEAM_COMPAT_DATA_PATH=/other-prefix",
+		"STEAM_COMPAT_CLIENT_INSTALL_PATH=/other-proton",
+		"PROTON_USE_WINED3D=1",
+		"PYTHONHOME=/bad",
+		"PYTHONPATH=/bad",
+		"ODDWARD_CNHELPER_TOKEN=secret",
+	}
+	for _, entry := range reserved {
+		t.Run("custom/"+entry, func(t *testing.T) {
+			s := state.DefaultProtonSettings()
+			s.CustomEnvVars = entry
+			if env, err := buildLinuxProtonEnv(s, state.ProtonCapabilities{}, nil); err == nil {
+				t.Fatalf("accepted reserved custom env %q: %v", entry, env)
+			}
+		})
+		t.Run("cli/"+entry, func(t *testing.T) {
+			s := state.DefaultProtonSettings()
+			if env, err := buildLinuxProtonEnv(s, state.ProtonCapabilities{}, []string{entry}); err == nil {
+				t.Fatalf("accepted reserved CLI env %q: %v", entry, env)
+			}
+		})
+	}
+}
+
+func TestLinuxPrepareErrorMapsPatcherRuntimeWithoutDetails(t *testing.T) {
+	msg := linuxPrepareError(fmt.Errorf("%w: /secret/game/path denied", launch.ErrPatcherRuntime))
+	if msg == nil || !strings.Contains(msg.Error(), "写入权限") {
+		t.Fatalf("mapped error = %v", msg)
+	}
+	if strings.Contains(msg.Error(), "secret") || strings.Contains(msg.Error(), "denied") {
+		t.Fatalf("mapped error leaked internal detail: %v", msg)
 	}
 }

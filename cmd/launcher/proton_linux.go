@@ -337,7 +337,7 @@ func parseLinuxProtonEnv(text string) ([]string, error) {
 		if !ok || !validProtonEnvKey(key) {
 			return nil, fmt.Errorf("自定义环境变量格式无效：%s", line)
 		}
-		if strings.HasPrefix(key, "ODDWARD_CNHELPER_") {
+		if runner.ReservedProtonEnvKey(key) {
 			return nil, fmt.Errorf("自定义环境变量不能设置保留变量 %s", key)
 		}
 		if strings.ContainsAny(value, "\x00\r\n") {
@@ -562,6 +562,9 @@ func buildLinuxProtonEnv(s state.ProtonSettings, caps state.ProtonCapabilities, 
 	}
 	custom, err := parseLinuxProtonEnv(s.CustomEnvVars)
 	if err != nil {
+		return nil, err
+	}
+	if err := runner.ValidateProtonEnv(cliEnv); err != nil {
 		return nil, err
 	}
 	env = append(env, custom...)

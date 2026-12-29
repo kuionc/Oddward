@@ -354,3 +354,27 @@ func TestPrepareWindowsRootMatchesSelectedPrefix(t *testing.T) {
 		t.Fatalf("mismatched explicit root Prepare error = %v", err)
 	}
 }
+
+func TestPrepareLinuxRejectsReservedProtonEnv(t *testing.T) {
+	prefix, root, helper := linuxSessionFixture(t)
+	other := filepath.Join(t.TempDir(), "other-prefix")
+	if err := os.MkdirAll(filepath.Join(other, "drive_c"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []string{
+		"STEAM_COMPAT_DATA_PATH=" + other,
+		"STEAM_COMPAT_CLIENT_INSTALL_PATH=" + filepath.Dir(other),
+		"PROTON_USE_WINED3D=1",
+		"ODDWARD_CNHELPER_TOKEN=secret",
+	} {
+		t.Run(entry, func(t *testing.T) {
+			_, err := Prepare(context.Background(), Config{
+				Root: root, Accounts: accounts.NewMemoryStore(),
+				Proton: &ProtonConfig{Path: "/tmp/proton", CompatData: prefix, HelperPath: helper, Env: []string{entry}},
+			})
+			if !errors.Is(err, runner.ErrInvalidConfig) {
+				t.Fatalf("Prepare with reserved env %q = %v, want ErrInvalidConfig", entry, err)
+			}
+		})
+	}
+}

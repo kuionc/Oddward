@@ -339,3 +339,24 @@ func TestDiscoverProtonsListsPreferredOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestProtonRejectsReservedEnvOverrides(t *testing.T) {
+	for _, entry := range []string{
+		"STEAM_COMPAT_DATA_PATH=/other-prefix",
+		"STEAM_COMPAT_CLIENT_INSTALL_PATH=/other-proton",
+		"PROTON_USE_WINED3D=1",
+		"PYTHONHOME=/bad",
+		"PYTHONPATH=/bad",
+		"ODDWARD_CNHELPER_TOKEN=secret",
+	} {
+		t.Run(entry, func(t *testing.T) {
+			cfg, helper := testProton(t, "#!/bin/sh\nexit 0\n", entry)
+			if proc, err := Start(context.Background(), cfg, helper, nil); !errors.Is(err, ErrInvalidConfig) {
+				if proc != nil {
+					_ = proc.Terminate(time.Second)
+				}
+				t.Fatalf("Start with reserved env %q = %v, want ErrInvalidConfig", entry, err)
+			}
+		})
+	}
+}
