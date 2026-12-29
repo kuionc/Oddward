@@ -93,3 +93,49 @@ func TestResolveWindowsRootValidatesDosdevicesDrive(t *testing.T) {
 		t.Fatalf("outside prefix auto mapping = %q, %v; want Z:", got, err)
 	}
 }
+
+func TestResolveWindowsRootUsesDosdevicesZMapping(t *testing.T) {
+	for _, layout := range []string{"faugus", "pfx"} {
+		t.Run(layout, func(t *testing.T) {
+			base := t.TempDir()
+			prefix := filepath.Join(base, "prefix")
+			dosdevices := filepath.Join(prefix, "dosdevices")
+			if layout == "pfx" {
+				dosdevices = filepath.Join(prefix, "pfx", "dosdevices")
+			}
+			if err := os.MkdirAll(filepath.Join(prefix, "drive_c"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(dosdevices, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			mapped := filepath.Join(base, "mapped")
+			root := filepath.Join(mapped, "Games", "NTE")
+			if err := os.MkdirAll(root, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(mapped, filepath.Join(dosdevices, "z:")); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := ResolveWindowsRoot(root, prefix, ""); err != nil || got != `Z:\Games\NTE` {
+				t.Fatalf("auto remapped Z mapping = %q, %v; want Z:\\Games\\NTE", got, err)
+			}
+			if got, err := ResolveWindowsRoot(root, prefix, `Z:\Games\NTE`); err != nil || got != `Z:\Games\NTE` {
+				t.Fatalf("explicit remapped Z mapping = %q, %v", got, err)
+			}
+			if _, err := ResolveWindowsRoot(root, prefix, `Z:\Other\NTE`); !errors.Is(err, ErrWindowsRootMismatch) {
+				t.Fatalf("mismatched explicit remapped Z = %v, want ErrWindowsRootMismatch", err)
+			}
+			outside := filepath.Join(base, "outside", "NTE")
+			if err := os.MkdirAll(outside, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ResolveWindowsRoot(outside, prefix, ""); !errors.Is(err, ErrWindowsRootMismatch) {
+				t.Fatalf("outside remapped Z auto mapping = %v, want ErrWindowsRootMismatch", err)
+			}
+			if _, err := ResolveWindowsRoot(outside, prefix, `Z:\outside\NTE`); !errors.Is(err, ErrWindowsRootMismatch) {
+				t.Fatalf("outside remapped Z explicit mapping = %v, want ErrWindowsRootMismatch", err)
+			}
+		})
+	}
+}
