@@ -293,7 +293,12 @@ func TestCheckInShellLoadsOnEntryAndSignsWithoutBlockingUI(t *testing.T) {
 		t.Fatal("a linked account must offer the manual write")
 	}
 	// The write is blocked in the backend; the UI thread still finishes frames.
-	tt.Frame()
+	// The backend call runs on a worker goroutine, so wait for it to record the
+	// request instead of assuming it was scheduled by the first frame.
+	waitCheckIn(t, tt, func() bool {
+		_, signs := fake.counts()
+		return signs >= 1
+	})
 	if _, signs := fake.counts(); signs != 1 {
 		t.Fatalf("expected exactly one write, got %d", signs)
 	}
