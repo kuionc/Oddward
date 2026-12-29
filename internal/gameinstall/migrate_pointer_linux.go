@@ -7,11 +7,18 @@ package gameinstall
 import (
 	"path/filepath"
 	"strings"
+
+	"github.com/nerv-base/Oddward/internal/cnlogin/winepath"
 )
 
-// migrationBridge uses Wine's Z: mapping so the Windows game and helper can
-// resolve the bridge regardless of whether the game lives inside the prefix.
-func migrationBridge(target string) string {
+// migrationBridge resolves the Windows path of the helper bridge through the
+// selected prefix's actual Wine drive mappings. Callers that do not know a
+// prefix fall back to inference, preserving the Z: mapping for roots outside a
+// prefix.
+func migrationBridge(target, prefix string) (string, error) {
 	bridge := filepath.Join(target, "NTELauncher", "WPGameClientSDK_64.dll")
-	return `Z:` + strings.ReplaceAll(filepath.Clean(bridge), "/", `\`)
+	if strings.TrimSpace(prefix) == "" {
+		prefix = winepath.InferPrefix(target)
+	}
+	return winepath.HostToWindows(prefix, bridge)
 }

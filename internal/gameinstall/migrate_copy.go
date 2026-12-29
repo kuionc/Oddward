@@ -16,13 +16,13 @@ import (
 
 type migrationCopy struct {
 	source, destination, stage *os.Root
-	stageName, target          string
+	stageName, bridge          string
 	emit                       func(int64)
 }
 
 // 已完成文件只读复核；新文件在独立临时文件中落盘，同卷改名后重新打开并全量校验。
 func (job migrationCopy) file(ctx context.Context, out *os.Root, name string, st txnStamp, want InstallTarget, exists bool) (txnStamp, error) {
-	src, dst, target := job.source, job.destination, job.target
+	src, dst := job.source, job.destination
 	if !exists && out != job.stage {
 		return txnStamp{}, ErrUnsafeTarget
 	}
@@ -42,7 +42,7 @@ func (job migrationCopy) file(ctx context.Context, out *os.Root, name string, st
 		if _, err := txnStatStamp(src, "NTELauncher/WPGameClientSDK_64.dll"); err != nil {
 			return txnStamp{}, err
 		}
-		reader = strings.NewReader(migrationBridge(target))
+		reader = strings.NewReader(job.bridge)
 	}
 	if err := txnSafe(out, name, true); err != nil {
 		return txnStamp{}, err
@@ -101,7 +101,7 @@ func (job migrationCopy) file(ctx context.Context, out *os.Root, name string, st
 		return txnStamp{}, ErrStaleState
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
-	if size != migrationSize(name, target, st) || want.Path != "" && (want.MD5 != digest || want.Size != size) {
+	if size != migrationSize(name, job.bridge, st) || want.Path != "" && (want.MD5 != digest || want.Size != size) {
 		return txnStamp{}, ErrStaleState
 	}
 	if err := ctx.Err(); err != nil {

@@ -93,7 +93,7 @@ func (b *GameDownloadBackend) MigrateGame(ctx context.Context, source, target st
 	if err := guard(); err != nil {
 		return err
 	}
-	if err := store.CopyMigration(ctx, source, target, b.space, progress, guard); err != nil {
+	if err := store.CopyMigration(ctx, source, target, b.prefixForRoot(target), b.space, progress, guard); err != nil {
 		return err
 	}
 	if err := guard(); err != nil {

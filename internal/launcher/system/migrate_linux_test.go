@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
+	"github.com/nerv-base/Oddward/internal/cnlogin/winepath"
 	"github.com/nerv-base/Oddward/internal/database"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
 	"github.com/nerv-base/Oddward/internal/gameres"
@@ -97,5 +98,111 @@ func TestLinuxMigrationRejectsSymlinkedTarget(t *testing.T) {
 	}
 	if err := b.MigrateGame(t.Context(), source, link, nil); !errors.Is(err, gameinstall.ErrUnsafeTarget) && !errors.Is(err, gameres.ErrPathUnsafe) {
 		t.Fatalf("symlinked migration target = %v, want unsafe path rejection", err)
+	}
+}
+
+func TestLinuxMigrationPointerUsesRemappedZDrive(t *testing.T) {
+	b, source, _ := migrationFixture(t)
+	pointerPath := "Client/WindowsNoEditor/HT/Binaries/Win64/GameLauncher.config"
+	preloadSystemPut(t, source, pointerPath, []byte(`C:\Neverness To Everness\NTELauncher\WPGameClientSDK_64.dll`))
+	preloadSystemPut(t, source, "NTELauncher/WPGameClientSDK_64.dll", []byte("bridge"))
+
+	prefix := t.TempDir()
+	mapped := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(prefix, "dosdevices"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mapped, filepath.Join(prefix, "dosdevices", "z:")); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(mapped, "Game")
+	if err := os.MkdirAll(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	b.PrefixForRoot = func(root string) string {
+		if filepath.Clean(root) == filepath.Clean(target) {
+			return prefix
+		}
+		return ""
+	}
+	if err := b.MigrateGame(t.Context(), source, target, nil); err != nil {
+		t.Fatalf("remapped z migration = %v", err)
+	}
+	pointer, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(pointerPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `Z:\Game\NTELauncher\WPGameClientSDK_64.dll`
+	if string(pointer) != want {
+		t.Fatalf("remapped z pointer = %q, want %q", pointer, want)
+	}
+}
+
+func TestLinuxMigrationPointerUsesPrefixCDrive(t *testing.T) {
+	b, source, _ := migrationFixture(t)
+	pointerPath := "Client/WindowsNoEditor/HT/Binaries/Win64/GameLauncher.config"
+	preloadSystemPut(t, source, pointerPath, []byte(`Z:\Game\NTELauncher\WPGameClientSDK_64.dll`))
+	preloadSystemPut(t, source, "NTELauncher/WPGameClientSDK_64.dll", []byte("bridge"))
+
+	prefix := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(prefix, "drive_c"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(prefix, "drive_c", "Game")
+	if err := os.MkdirAll(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	b.PrefixForRoot = func(root string) string {
+		if filepath.Clean(root) == filepath.Clean(target) {
+			return prefix
+		}
+		return ""
+	}
+	if err := b.MigrateGame(t.Context(), source, target, nil); err != nil {
+		t.Fatalf("drive_c migration = %v", err)
+	}
+	pointer, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(pointerPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `C:\Game\NTELauncher\WPGameClientSDK_64.dll`
+	if string(pointer) != want {
+		t.Fatalf("drive_c pointer = %q, want %q", pointer, want)
+	}
+}
+
+func TestLinuxMigrationRemappedZFailsOutsideMapping(t *testing.T) {
+	b, source, _ := migrationFixture(t)
+	pointerPath := "Client/WindowsNoEditor/HT/Binaries/Win64/GameLauncher.config"
+	preloadSystemPut(t, source, pointerPath, []byte(`C:\Neverness To Everness\NTELauncher\WPGameClientSDK_64.dll`))
+	preloadSystemPut(t, source, "NTELauncher/WPGameClientSDK_64.dll", []byte("bridge"))
+
+	prefix := t.TempDir()
+	mapped := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(prefix, "dosdevices"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(mapped, filepath.Join(prefix, "dosdevices", "z:")); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	b.PrefixForRoot = func(root string) string {
+		if filepath.Clean(root) == filepath.Clean(target) {
+			return prefix
+		}
+		return ""
+	}
+	err := b.MigrateGame(t.Context(), source, target, nil)
+	if !errors.Is(err, winepath.ErrInvalidPath) {
+		t.Fatalf("outside remapped z migration = %v, want ErrInvalidPath", err)
+	}
+	for _, name := range []string{"Client", "NTELauncher"} {
+		if _, statErr := os.Stat(filepath.Join(target, name)); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("failed migration published %s: %v", name, statErr)
+		}
+	}
+	settings, loadErr := b.Settings.Load(t.Context())
+	if loadErr != nil || settings.GameRoot != source {
+		t.Fatalf("failed migration changed game root: %q %v", settings.GameRoot, loadErr)
 	}
 }

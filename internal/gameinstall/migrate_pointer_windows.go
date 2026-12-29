@@ -8,6 +8,6 @@ import (
 	"path/filepath"
 )
 
-func migrationBridge(target string) string {
-	return filepath.ToSlash(filepath.Join(target, "NTELauncher", "WPGameClientSDK_64.dll"))
+func migrationBridge(target, _ string) (string, error) {
+	return filepath.ToSlash(filepath.Join(target, "NTELauncher", "WPGameClientSDK_64.dll")), nil
 }

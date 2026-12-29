@@ -22,7 +22,7 @@ func TestMigrationInterruptedPublication(t *testing.T) {
 			}
 			space := func(string) (int64, error) { return 1 << 30, nil }
 			stop := errors.New("发布前中断")
-			if err := store.CopyMigration(t.Context(), source, target, space, nil, func() error { return stop }); !errors.Is(err, stop) {
+			if err := store.CopyMigration(t.Context(), source, target, "", space, nil, func() error { return stop }); !errors.Is(err, stop) {
 				t.Fatal(err)
 			}
 			j, err := store.migrationJournal(source, target)
@@ -42,7 +42,7 @@ func TestMigrationInterruptedPublication(t *testing.T) {
 				adoptPut(t, stage, pak, []byte("corrupt first"))
 			}
 			restarted := newStore(t, store.db, store.stateRoot)
-			err = restarted.CopyMigration(t.Context(), source, target, space, nil, func() error { return nil })
+			err = restarted.CopyMigration(t.Context(), source, target, "", space, nil, func() error { return nil })
 			if damage {
 				if !errors.Is(err, ErrStaleState) {
 					t.Fatalf("损坏副本 %v", err)

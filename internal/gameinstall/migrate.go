@@ -195,15 +195,19 @@ func scanMigration(ctx context.Context, root *os.Root, source bool) (migrationTr
 	return tree, err
 }
 
-func migrationSize(name, target string, st txnStamp) int64 {
+func migrationSize(name, bridge string, st txnStamp) int64 {
 	if gamelayout.IsPointerRel(name) {
-		return int64(len(migrationBridge(target)))
+		return int64(len(bridge))
 	}
 	return st.Size
 }
 
 // CopyMigration 在两端工作锁下执行。发布中断时，已移动的顶层目录和暂存目录共同组成待复核副本。
-func (s *Store) CopyMigration(ctx context.Context, source, target string, space func(string) (int64, error), progress func(int64, int64), guard func() error) error {
+func (s *Store) CopyMigration(ctx context.Context, source, target, prefix string, space func(string) (int64, error), progress func(int64, int64), guard func() error) error {
+	bridge, err := migrationBridge(target, prefix)
+	if err != nil {
+		return err
+	}
 	j, err := s.migrationJournal(source, target)
 	if err != nil {
 		return err
@@ -259,7 +263,7 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 	}
 	for name, st := range staged {
 		old, ok := tree[name]
-		if !ok || (old == txnStamp{}) != (st == txnStamp{}) || st.Size != migrationSize(name, target, old) {
+		if !ok || (old == txnStamp{}) != (st == txnStamp{}) || st.Size != migrationSize(name, bridge, old) {
 			return ErrUnsafeTarget
 		}
 	}
@@ -273,7 +277,7 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 	}
 	var total, needed int64
 	for name, st := range tree {
-		size := migrationSize(name, target, st)
+		size := migrationSize(name, bridge, st)
 		if size < 0 || size > math.MaxInt64-total {
 			return ErrInvalidState
 		}
@@ -297,7 +301,7 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 		}
 	}
 	emit(0)
-	copyJob := migrationCopy{source: src, destination: dst, stage: stage, stageName: stageName, target: target, emit: emit}
+	copyJob := migrationCopy{source: src, destination: dst, stage: stage, stageName: stageName, bridge: bridge, emit: emit}
 	for name, st := range tree {
 		if err := ctx.Err(); err != nil {
 			return err
