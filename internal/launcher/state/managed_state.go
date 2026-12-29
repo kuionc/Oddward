@@ -2,11 +2,6 @@
 
 package state
 
-import (
-	"path/filepath"
-	"strings"
-)
-
 // ManagedState is the ordinary user's workflow. It is separate from the explicit
 // demonstration clock and never infers successful game login from a host PID.
 type ManagedPhase uint8
@@ -330,7 +325,7 @@ func managedPresentation(m Model) (Presentation, bool) {
 // sameManagedRoot compares only already selected/inspected path spellings. It
 // neither follows links nor grants content trust or permission to launch.
 func SameManagedRoot(a, b string) bool {
-	return a != "" && b != "" && strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	return a != "" && b != "" && sameManagedRootPath(a, b)
 }
 
 func ManagedActive(p ManagedPhase) bool {
