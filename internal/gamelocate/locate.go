@@ -7,6 +7,7 @@ package gamelocate
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -38,6 +39,54 @@ type Installation struct {
 // can use errors.Is without depending on its diagnostic wording.
 var ErrNotInstallation = game.ErrNotInstallation
 
+func hasLayoutContent(root, layout string) bool {
+	if !gamelayout.ValidDir(layout) {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(gamelayout.ContentRel(layout))))
+	return err == nil && info.IsDir()
+}
+
+func hasAnyLayoutContent(root string) bool {
+	for _, layout := range []string{gamelayout.Flat, gamelayout.FHD, gamelayout.HD} {
+		if hasLayoutContent(root, layout) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNTELauncher(root string) bool {
+	info, err := os.Stat(filepath.Join(root, "NTELauncher"))
+	return err == nil && info.IsDir()
+}
+
+// isInstallationRoot reports whether path itself is an installation root rather
+// than a quality directory under a parent root. A root named HD/FHD with its
+// own supported content tree and NTELauncher marker wins over the directory
+// name; a quality directory is recognized when its parent contains a root tree.
+func isInstallationRoot(path string) bool {
+	clean := filepath.Clean(path)
+	if !hasAnyLayoutContent(clean) {
+		return false
+	}
+	if hasNTELauncher(clean) {
+		return true
+	}
+	base := strings.ToLower(filepath.Base(clean))
+	if base != gamelayout.FHD && base != gamelayout.HD {
+		return true
+	}
+	parent := filepath.Dir(clean)
+	if parent == clean {
+		return false
+	}
+	if hasNTELauncher(parent) || hasAnyLayoutContent(parent) {
+		return false
+	}
+	return true
+}
+
 func layoutFromClient(client string) (root, layout, content string, err error) {
 	client = filepath.Clean(client)
 	if !strings.EqualFold(filepath.Base(client), "Client") {
@@ -45,10 +94,12 @@ func layoutFromClient(client string) (root, layout, content string, err error) {
 	}
 	parent := filepath.Dir(client)
 	switch strings.ToLower(filepath.Base(parent)) {
-	case gamelayout.FHD:
-		layout, root = gamelayout.FHD, filepath.Dir(parent)
-	case gamelayout.HD:
-		layout, root = gamelayout.HD, filepath.Dir(parent)
+	case gamelayout.FHD, gamelayout.HD:
+		if isInstallationRoot(parent) {
+			layout, root = gamelayout.Flat, parent
+		} else {
+			layout, root = strings.ToLower(filepath.Base(parent)), filepath.Dir(parent)
+		}
 	default:
 		layout, root = gamelayout.Flat, parent
 	}
@@ -105,10 +156,17 @@ func Inspect(ctx context.Context, selected string) (Installation, error) {
 			return Installation{}, err
 		}
 	case strings.EqualFold(base, gamelayout.FHD) || strings.EqualFold(base, gamelayout.HD):
-		root = filepath.Dir(selected)
-		layout = strings.ToLower(base)
-		client = filepath.Join(selected, "Client")
-		content = filepath.Join(client, "WindowsNoEditor")
+		if isInstallationRoot(selected) {
+			root = selected
+			layout = gamelayout.Detect(root, "")
+			client = filepath.Join(root, filepath.FromSlash(gamelayout.ClientRel(layout)))
+			content = filepath.Join(root, filepath.FromSlash(gamelayout.ContentRel(layout)))
+		} else {
+			root = filepath.Dir(selected)
+			layout = strings.ToLower(base)
+			client = filepath.Join(selected, "Client")
+			content = filepath.Join(client, "WindowsNoEditor")
+		}
 	default:
 		root = selected
 		layout = gamelayout.Detect(root, "")
