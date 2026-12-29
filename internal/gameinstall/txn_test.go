@@ -488,3 +488,97 @@ func TestRollbackBlockedByOpenPlacementKeepsRecoveryEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestTxnRollbackNestedCreatedDirsRepeatedRecover(t *testing.T) {
+	s, in, _ := txnFixture(t)
+	target := txnTarget("Client/WindowsNoEditor/newdir/c.bin", "new-c")
+	txnPut(t, in.WorkRoot, "cache/blobs/newdir", "new-c")
+	in.Candidate.Version = "1.2"
+	in.Candidate.ListHash = fmt.Sprintf("%x", md5.Sum([]byte("nested list")))
+	in.Candidate.ManifestDigest = in.Candidate.ListHash
+	in.Candidate.Targets = append(in.Candidate.Targets, target)
+	in.Files = append(in.Files, TxnFile{Path: target.Path, MD5: target.MD5, Size: target.Size, Source: "cache/blobs/newdir", Origin: "full"})
+	crash := errors.New("synthetic stop")
+	hit := false
+	in.Checkpoint = func(point string) error {
+		if point == "after-all-placements" {
+			hit = true
+			return crash
+		}
+		return nil
+	}
+	if _, err := s.Commit(context.Background(), in); !errors.Is(err, crash) || !hit {
+		t.Fatalf("commit did not stop at after-all-placements: hit=%v err=%v", hit, err)
+	}
+	for i := 0; i < 2; i++ {
+		status, err := s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard)
+		if err != nil {
+			t.Fatalf("recover %d failed: %v", i+1, err)
+		}
+		if i == 0 && (status.Action != "rolled_back" || status.LaunchBlocked) {
+			t.Fatalf("first recover status = %+v", status)
+		}
+		if status.LaunchBlocked {
+			t.Fatalf("recover %d left launch blocked: %+v", i+1, status)
+		}
+		txnAssertOld(t, in.Root)
+		if _, err := os.Stat(filepath.Join(in.Root, filepath.FromSlash(target.Path))); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("nested added file survived recover %d: %v", i+1, err)
+		}
+	}
+	status, err := s.TransactionStatus(context.Background(), in.Root, in.WorkRoot)
+	if err != nil || status.LaunchBlocked {
+		t.Fatalf("transaction status after repeated recover = %+v, %v", status, err)
+	}
+}
+
+func TestTxnOfficialMetadataBackupPersistsAcrossRecoveryDirection(t *testing.T) {
+	metaRel := "NTELauncher/ResFilesM/1289/PatcherConfig/PatcherConfig.json"
+	oldMeta := `{"branchName":"old"}`
+	newMeta := `{"branchName":"new"}`
+	for _, tc := range []struct {
+		name      string
+		point     string
+		wantMeta  string
+		published bool
+	}{
+		{name: "before-install-rename", point: "before-install-rename", wantMeta: oldMeta},
+		{name: "after-install-rename", point: "after-install-rename", wantMeta: newMeta, published: true},
+		{name: "after-committed", point: "after-committed", wantMeta: newMeta, published: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, in, _ := txnFixture(t)
+			txnPut(t, in.Root, metaRel, oldMeta)
+			in.SnapshotOfficialMetadata = true
+			in.BeforePublish = func(context.Context) error {
+				txnPut(t, in.Root, metaRel, newMeta)
+				return nil
+			}
+			crash := errors.New("synthetic stop")
+			in.Checkpoint = func(point string) error {
+				if point == tc.point {
+					return crash
+				}
+				return nil
+			}
+			status, err := s.Commit(context.Background(), in)
+			if !errors.Is(err, crash) {
+				t.Fatalf("Commit error = %v, want crash", err)
+			}
+			if status.Published != tc.published {
+				t.Fatalf("published = %v, want %v (status %+v)", status.Published, tc.published, status)
+			}
+			rec, err := s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard)
+			if err != nil || rec.LaunchBlocked {
+				t.Fatalf("Recover = %+v, %v", rec, err)
+			}
+			if got := txnRead(t, in.Root, metaRel); got != tc.wantMeta {
+				t.Fatalf("metadata after recovery = %q, want %q", got, tc.wantMeta)
+			}
+			record, err := s.ReadInstall(in.Root)
+			if err != nil || (record.Version == "1.1") != tc.published {
+				t.Fatalf("install record direction = %+v, %v; published want %v", record, err, tc.published)
+			}
+		})
+	}
+}

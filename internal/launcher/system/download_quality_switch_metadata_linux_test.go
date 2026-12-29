@@ -7,6 +7,7 @@ package system
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -224,5 +225,73 @@ func TestQualitySwitchRejectsAbsentTargetLayoutMetadata(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "hd", "Client", "WindowsNoEditor", "HT", "Content", "Paks", "demo.pak")); !os.IsNotExist(err) {
 		t.Fatalf("failed switch created HD target file: %v", err)
+	}
+}
+
+func TestQualitySwitchInterruptedMetadataRecoveryKeepsFourViewsConsistent(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		point      string
+		wantBranch string
+		wantLayout string
+		wantPak    string
+		wantTop    string
+	}{
+		{point: "before-install-rename", wantBranch: "PC_160_FHD", wantLayout: "fhd", wantPak: "old-fhd", wantTop: `"branchName":"PC_160_FHD"`},
+		{point: "after-install-rename", wantBranch: "PC_160_HD", wantLayout: "hd", wantPak: "new-hd-payload", wantTop: `"branchName":"PC_160_HD"`},
+		{point: "after-committed", wantBranch: "PC_160_HD", wantLayout: "hd", wantPak: "new-hd-payload", wantTop: `"branchName":"PC_160_HD"`},
+	} {
+		t.Run(tc.point, func(t *testing.T) {
+			root, _ := qualitySwitchLaunchFixture(t)
+			srv, delivery := qualitySwitchServer(t, []byte("new-hd-payload"))
+			b := qualitySwitchBackend(t, srv)
+			store, err := b.installStore()
+			if err != nil {
+				t.Fatal(err)
+			}
+			adopted, err := store.AdoptQuick(ctx, root, nil)
+			if err != nil || adopted.Record.Branch != "PC_160_FHD" {
+				t.Fatalf("adopt = %+v %v", adopted.Record, err)
+			}
+			crash := errors.New("synthetic abrupt stop")
+			hit := false
+			b.checkpoint = func(point string) error {
+				if point == tc.point {
+					hit = true
+					return crash
+				}
+				return nil
+			}
+			got := qualitySwitchAttempt(t, b, root, delivery, adopted.Record)
+			if !hit {
+				t.Fatal("checkpoint was not reached")
+			}
+			if got.Kind == state.DownloadCommitted {
+				t.Fatalf("interrupted switch reported committed: %+v", got)
+			}
+			// Repeat recovery twice: rollback/direction must remain idempotent.
+			for i := 0; i < 2; i++ {
+				status, err := store.Recover(ctx, root, downloadWork(root), func(context.Context) error { return nil })
+				if err != nil || status.LaunchBlocked {
+					t.Fatalf("recover %d = %+v, %v", i+1, status, err)
+				}
+			}
+			rec, err := store.ReadInstall(root)
+			if err != nil || rec.Branch != tc.wantBranch {
+				t.Fatalf("install record = %+v, %v; want branch %s", rec, err, tc.wantBranch)
+			}
+			pak := readTreeFile(t, root, filepath.Join(tc.wantLayout, "Client/WindowsNoEditor/HT/Content/Paks/demo.pak"))
+			if string(pak) != tc.wantPak {
+				t.Fatalf("resource = %q, want %q", pak, tc.wantPak)
+			}
+			top := readTreeFile(t, root, "NTELauncher/ResFilesM/1289/PatcherConfig/PatcherConfig.json")
+			if !bytes.Contains(top, []byte(tc.wantTop)) {
+				t.Fatalf("top patcher config = %s, want %s", top, tc.wantTop)
+			}
+			info, err := launch.InspectLocal(ctx, root)
+			if err != nil || info.Layout != tc.wantLayout || !info.Patcher.Complete() {
+				t.Fatalf("preflight = %+v, %v; want layout %s", info, err, tc.wantLayout)
+			}
+		})
 	}
 }

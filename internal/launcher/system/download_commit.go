@@ -121,20 +121,7 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		}
 		strictSwitch = true
 	}
-	var metadataBackup *gameinstall.OfficialMetadataBackup
-	if p.kind != state.DownloadInstall && p.base.Root != "" {
-		metadataBackup, err = gameinstall.BackupOfficialMetadata(p.root)
-		if err != nil {
-			return fail(err)
-		}
-	}
-	metadataTouched := false
-	restoreMetadata := func() error {
-		if !metadataTouched || metadataBackup == nil {
-			return nil
-		}
-		return metadataBackup.Restore()
-	}
+	snapshotMetadata := p.kind != state.DownloadInstall && p.base.Root != ""
 	candidate := gameinstall.InstallRecord{
 		Schema: 2, InstallKey: p.key, Root: p.root, Mode: "oddward", State: "ready", Branch: p.delivery.Branch, Version: p.delivery.Config.ResVersion, ListHash: p.delivery.Config.ListHash,
 		ManifestDigest: p.delivery.Config.ListHash, CreatedAt: time.Now().UTC(), VerifyCoverage: "none",
@@ -150,9 +137,11 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 	}
 	input := gameinstall.TxnInput{Root: p.root, WorkRoot: downloadWork(p.root), TxnID: p.id, Guard: guard, BackupRetention: 0,
 		FreeBytes: func(context.Context) (int64, error) { return b.space(p.root) }, RequiredFreeBytes: p.margin,
-		TargetBaseline:        p.targetBaseline,
-		Repair:                p.base.Root != "" && p.base.Version == candidate.Version && p.base.ListHash == candidate.ListHash,
-		AllowMetadataBaseline: p.kind != state.DownloadInstall,
+		TargetBaseline:           p.targetBaseline,
+		Repair:                   p.base.Root != "" && p.base.Version == candidate.Version && p.base.ListHash == candidate.ListHash,
+		AllowMetadataBaseline:    p.kind != state.DownloadInstall,
+		SnapshotOfficialMetadata: snapshotMetadata,
+		Checkpoint:               b.checkpoint,
 	}
 	// Reused installation files and all staged sources are verified again by
 	// Commit before any replacement. Move a shared blob only on its last use.
@@ -235,29 +224,19 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		report(state.Event{Kind: state.DownloadCommitStart})
 		return nil
 	}
-	if metadataBackup != nil {
+	if snapshotMetadata {
 		input.BeforePublish = func(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			metadataTouched = true
 			if err := gameinstall.SyncOfficialMetadataForLayout(ctx, p.root, p.layout, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags); err != nil {
-				if rerr := restoreMetadata(); rerr != nil {
-					return errors.Join(err, rerr)
-				}
 				return err
 			}
 			if strictSwitch {
 				if err := gameinstall.VerifyOfficialLayoutForSwitch(p.root, p.layout, p.delivery.Branch, p.delivery.Config.UpdateBranch); err != nil {
-					if rerr := restoreMetadata(); rerr != nil {
-						return errors.Join(err, rerr)
-					}
 					return err
 				}
 				if err := launch.ValidateLayoutLaunchWithPrefix(p.root, p.layout, b.prefixForRoot(p.root)); err != nil {
-					if rerr := restoreMetadata(); rerr != nil {
-						return errors.Join(err, rerr)
-					}
 					return err
 				}
 			}
@@ -305,9 +284,9 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 	}
 	status, err := store.Commit(ctx, input)
 	if err != nil && !(status.Published && !status.LaunchBlocked && errors.Is(err, gameinstall.ErrCleanupPending)) {
-		if rerr := restoreMetadata(); rerr != nil {
-			err = errors.Join(err, rerr)
-		}
+		// Metadata direction is owned by the transaction journal and actual
+		// install record: unpublished recovery restores the snapshot, while a
+		// published record keeps the new metadata even if cleanup/logging failed.
 		if !commitStarted {
 			return fail(err)
 		}
@@ -317,9 +296,6 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		return event, err
 	}
 	if !status.Published || status.LaunchBlocked {
-		if rerr := restoreMetadata(); rerr != nil {
-			err = errors.Join(err, rerr)
-		}
 		if err == nil {
 			err = gameinstall.ErrRecoveryRequired
 		}

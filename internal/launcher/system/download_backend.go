@@ -38,6 +38,7 @@ type GameDownloadBackend struct {
 	// PrefixForRoot supplies the selected Proton prefix for Linux quality
 	// switch preflight so bridge pointers use the actual drive mapping.
 	PrefixForRoot  func(root string) string
+	checkpoint     func(string) error
 	processes      func(context.Context) (downloadProcesses, error)
 	patchSample    func() patchPressure
 	free           func(string) (int64, error)

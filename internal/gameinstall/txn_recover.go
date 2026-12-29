@@ -385,6 +385,13 @@ func (s *Store) txnRecoverOne(ctx context.Context, r *txnRoots, j *txnJournal, g
 	if err := txnValidateRollback(ctx, r, j); err != nil {
 		return txnRequired(err)
 	}
+	var metadataBackup *OfficialMetadataBackup
+	if j.OfficialMetadataBackup {
+		metadataBackup, err = LoadOfficialMetadataBackup(j.Root, r.work, txnMetadataDir(j))
+		if err != nil {
+			return txnRequired(err)
+		}
+	}
 	if err := guard(ctx); err != nil {
 		return txnRequired(err)
 	}
@@ -443,6 +450,11 @@ func (s *Store) txnRecoverOne(ctx context.Context, r *txnRoots, j *txnJournal, g
 			return txnRequired(err)
 		}
 		if err := r.install.Remove(j.CreatedDirs[i]); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return txnRequired(err)
+		}
+	}
+	if j.OfficialMetadataBackup {
+		if err := metadataBackup.Restore(); err != nil {
 			return txnRequired(err)
 		}
 	}
@@ -800,7 +812,7 @@ func (s *Store) txnClear(ctx context.Context, r *txnRoots, j *txnJournal, in Txn
 			return err
 		}
 	}
-	for _, dir := range []string{"staged", "backup", "pruned", "rebuild", ""} {
+	for _, dir := range []string{"staged", "backup", "pruned", "rebuild", "metadata", ""} {
 		name := txnDir(j)
 		if dir != "" {
 			name += "/" + dir
@@ -808,7 +820,13 @@ func (s *Store) txnClear(ctx context.Context, r *txnRoots, j *txnJournal, in Txn
 		if err := txnSafe(r.work, name, true); err != nil {
 			return err
 		}
-		if err := r.work.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		var err error
+		if dir == "metadata" {
+			err = r.work.RemoveAll(name)
+		} else {
+			err = r.work.Remove(name)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return txnCleanupIO{err}
 		}
 	}

@@ -426,7 +426,30 @@ type officialMetadataBackupEntry struct {
 	data   []byte
 }
 
-// OfficialMetadataBackup is a best-effort rollback snapshot of the official
+// officialMetadataRels lists every official metadata file a layout sync may
+// update or remove.
+func officialMetadataRels() []string {
+	set := map[string]bool{}
+	add := func(rel string) { set[filepath.ToSlash(rel)] = true }
+	add(strings.TrimSuffix(officialPatcherConfigDir, "/") + "/" + officialPatcherConfigFile)
+	for _, layout := range []string{gamelayout.FHD, gamelayout.HD} {
+		add(gamelayout.PatcherConfigDirRel(layout) + "/" + officialPatcherConfigFile)
+	}
+	for _, layout := range []string{gamelayout.Flat, gamelayout.FHD, gamelayout.HD} {
+		sdk := officialSDKDirRel(layout)
+		for _, name := range []string{"config.xml", "ResList.xml", "tmp/ResList.xml", "tmp/lastdiff.xml"} {
+			add(sdk + name)
+		}
+	}
+	out := make([]string, 0, len(set))
+	for rel := range set {
+		out = append(out, rel)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// OfficialMetadataBackup is a durable rollback snapshot of the official
 // metadata files touched by SyncOfficialMetadataForLayout. Restore writes the
 // original bytes back and removes files that did not exist before syncing.
 type OfficialMetadataBackup struct {
@@ -442,20 +465,8 @@ func BackupOfficialMetadata(root string) (*OfficialMetadataBackup, error) {
 		return nil, err
 	}
 	defer r.Close()
-	set := map[string]bool{}
-	add := func(rel string) { set[filepath.ToSlash(rel)] = true }
-	add(strings.TrimSuffix(officialPatcherConfigDir, "/") + "/" + officialPatcherConfigFile)
-	for _, layout := range []string{gamelayout.FHD, gamelayout.HD} {
-		add(gamelayout.PatcherConfigDirRel(layout) + "/" + officialPatcherConfigFile)
-	}
-	for _, layout := range []string{gamelayout.Flat, gamelayout.FHD, gamelayout.HD} {
-		sdk := officialSDKDirRel(layout)
-		for _, name := range []string{"config.xml", "ResList.xml", "tmp/ResList.xml", "tmp/lastdiff.xml"} {
-			add(sdk + name)
-		}
-	}
 	backup := &OfficialMetadataBackup{root: root}
-	for rel := range set {
+	for _, rel := range officialMetadataRels() {
 		entry := officialMetadataBackupEntry{rel: rel}
 		if err := txnSafe(r, rel, false); err == nil {
 			data, err := stateReadBounded(r, rel)
@@ -468,11 +479,122 @@ func BackupOfficialMetadata(root string) (*OfficialMetadataBackup, error) {
 		}
 		backup.entries = append(backup.entries, entry)
 	}
-	sort.Slice(backup.entries, func(i, j int) bool { return backup.entries[i].rel < backup.entries[j].rel })
 	return backup, nil
 }
 
-// Restore returns the official metadata files to the snapshot state.
+type officialMetadataManifestEntry struct {
+	Rel    string `json:"rel"`
+	Exists bool   `json:"exists"`
+	File   string `json:"file,omitempty"`
+}
+
+type officialMetadataManifest struct {
+	Schema  int                             `json:"schema"`
+	Entries []officialMetadataManifestEntry `json:"entries"`
+}
+
+// Persist writes the snapshot into the transaction work tree so recovery can
+// restore it after a crash. The caller must save the journal flag only after
+// this succeeds and its directories are synced.
+func (b *OfficialMetadataBackup) Persist(work *os.Root, dir string) error {
+	if b == nil {
+		return ErrInvalidState
+	}
+	if err := txnSafe(work, dir, true); err != nil {
+		return err
+	}
+	if err := work.MkdirAll(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	manifest := officialMetadataManifest{Schema: 1}
+	for i, entry := range b.entries {
+		item := officialMetadataManifestEntry{Rel: entry.rel, Exists: entry.exists}
+		if entry.exists {
+			item.File = strconv.Itoa(i)
+			name := dir + "/" + item.File
+			f, err := work.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				return err
+			}
+			_, werr := f.Write(entry.data)
+			serr := f.Sync()
+			cerr := f.Close()
+			if err := errors.Join(werr, serr, cerr); err != nil {
+				return err
+			}
+		}
+		manifest.Entries = append(manifest.Entries, item)
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	f, err := work.OpenFile(dir+"/manifest.json", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		return err
+	}
+	return syncExistingRootDirs(work, metadataDirSet(dir, ""))
+}
+
+// LoadOfficialMetadataBackup reads a snapshot persisted in the transaction work
+// tree. A missing or malformed manifest fails closed so rollback cannot clear
+// the journal while official metadata still points at the uncommitted layout.
+func LoadOfficialMetadataBackup(root string, work *os.Root, dir string) (*OfficialMetadataBackup, error) {
+	if err := txnSafe(work, dir+"/manifest.json", false); err != nil {
+		return nil, err
+	}
+	data, err := stateReadBounded(work, dir+"/manifest.json")
+	if err != nil {
+		return nil, err
+	}
+	var manifest officialMetadataManifest
+	if err := json.Unmarshal(data, &manifest); err != nil || manifest.Schema != 1 {
+		return nil, ErrInvalidState
+	}
+	allowed := map[string]bool{}
+	for _, rel := range officialMetadataRels() {
+		allowed[rel] = true
+	}
+	seen := map[string]bool{}
+	backup := &OfficialMetadataBackup{root: root}
+	for _, item := range manifest.Entries {
+		if !allowed[item.Rel] || seen[item.Rel] {
+			return nil, ErrInvalidState
+		}
+		seen[item.Rel] = true
+		entry := officialMetadataBackupEntry{rel: item.Rel, exists: item.Exists}
+		if item.Exists {
+			if item.File == "" || strings.ContainsAny(item.File, "/\\\x00") || item.File == "." || item.File == ".." {
+				return nil, ErrInvalidState
+			}
+			rel := dir + "/" + item.File
+			if err := txnSafe(work, rel, false); err != nil {
+				return nil, err
+			}
+			val, err := stateReadBounded(work, rel)
+			if err != nil {
+				return nil, err
+			}
+			entry.data = val
+		} else if item.File != "" {
+			return nil, ErrInvalidState
+		}
+		backup.entries = append(backup.entries, entry)
+	}
+	if len(seen) != len(allowed) {
+		return nil, ErrInvalidState
+	}
+	return backup, nil
+}
+
+// Restore returns the official metadata files to the snapshot state and syncs
+// every parent directory that still exists. It is safe to call repeatedly.
 func (b *OfficialMetadataBackup) Restore() error {
 	if b == nil {
 		return nil
@@ -482,6 +604,7 @@ func (b *OfficialMetadataBackup) Restore() error {
 		return err
 	}
 	defer r.Close()
+	dirs := map[string]bool{}
 	for _, entry := range b.entries {
 		if !entry.exists {
 			if err := txnSafe(r, entry.rel, false); err == nil {
@@ -491,6 +614,7 @@ func (b *OfficialMetadataBackup) Restore() error {
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
+			addMetadataDirAncestors(dirs, entry.rel)
 			continue
 		}
 		dirRel := filepath.ToSlash(filepath.Dir(entry.rel))
@@ -506,8 +630,66 @@ func (b *OfficialMetadataBackup) Restore() error {
 		if writeErr != nil || closeErr != nil {
 			return errors.Join(writeErr, closeErr)
 		}
+		addMetadataDirAncestors(dirs, entry.rel)
 	}
-	return nil
+	return syncExistingRootDirs(r, dirs)
+}
+
+func addMetadataDirAncestors(dirs map[string]bool, rel string) {
+	for {
+		rel = filepath.ToSlash(filepath.Dir(rel))
+		if rel == "" || rel == "." {
+			dirs["."] = true
+			return
+		}
+		dirs[rel] = true
+	}
+}
+
+func metadataDirSet(dir, extra string) map[string]bool {
+	dirs := map[string]bool{}
+	addMetadataDirAncestors(dirs, dir+"/x")
+	if extra != "" {
+		addMetadataDirAncestors(dirs, extra)
+	}
+	return dirs
+}
+
+func syncExistingRootDirs(root *os.Root, dirs map[string]bool) error {
+	existing := make(map[string]bool, len(dirs))
+	for dir := range dirs {
+		clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(dir)))
+		if clean == "" {
+			clean = "."
+		}
+		if clean != "." {
+			if err := txnSafe(root, clean, false); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				return err
+			}
+		}
+		info, err := root.Stat(clean)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.IsDir() {
+			return ErrUnsafeTarget
+		}
+		existing[clean] = true
+	}
+	return syncRootDirectories(root, existing)
+}
+
+// syncOfficialMetadataParents flushes every existing metadata directory after
+// a layout sync and before the installation record is published.
+func syncOfficialMetadataParents(root *os.Root) error {
+	dirs := map[string]bool{}
+	for _, rel := range officialMetadataRels() {
+		addMetadataDirAncestors(dirs, rel)
+	}
+	return syncExistingRootDirs(root, dirs)
 }
 
 // SyncOfficialMetadataForLayout is SyncOfficialMetadata with an explicit target

@@ -120,7 +120,10 @@ type TxnInput struct {
 	// BeforePublish runs after candidate files are placed, verified and durably
 	// synced, but before the ready install record is published. Returning an
 	// error rolls the transaction back so the previous install stays usable.
-	BeforePublish func(context.Context) error
+	// SnapshotOfficialMetadata persists an official metadata backup into the
+	// transaction journal before BeforePublish writes any metadata.
+	SnapshotOfficialMetadata bool
+	BeforePublish            func(context.Context) error
 	// Progress reports live candidate verification progress during Commit.
 	Progress func(TxnProgress)
 	// ExternalCopied 只上报已经校验并移入暂存区的独立副本。
@@ -162,10 +165,14 @@ type txnJournal struct {
 	Files          []txnEntry      `json:"files"`
 	RebuildCleanup []InstallTarget `json:"rebuildCleanup,omitempty"`
 	CreatedDirs    []string        `json:"createdDirs,omitempty"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	PublishedAt    time.Time       `json:"publishedAt,omitempty"`
-	RetainUntil    time.Time       `json:"retainUntil,omitempty"`
-	Retention      time.Duration   `json:"retention"`
+	// OfficialMetadataBackup records a durable snapshot under
+	// txn/<id>/metadata. Unpublished recovery restores it; published recovery
+	// keeps the new metadata regardless of caller return values.
+	OfficialMetadataBackup bool          `json:"officialMetadataBackup,omitempty"`
+	CreatedAt              time.Time     `json:"createdAt"`
+	PublishedAt            time.Time     `json:"publishedAt,omitempty"`
+	RetainUntil            time.Time     `json:"retainUntil,omitempty"`
+	Retention              time.Duration `json:"retention"`
 }
 type txnStop struct{ error }
 
@@ -190,6 +197,7 @@ func txnBaseMatches(j *txnJournal, r InstallRecord) bool {
 }
 func txnJournalName(j *txnJournal) string  { return j.InstallKey + "/txn/" + j.TxnID + ".json" }
 func txnDir(j *txnJournal) string          { return "txn/" + j.TxnID }
+func txnMetadataDir(j *txnJournal) string  { return txnDir(j) + "/metadata" }
 func txnStage(j *txnJournal, i int) string { return fmt.Sprintf("%s/staged/%d", txnDir(j), i) }
 func txnBackup(j *txnJournal, i int) string {
 	kind := "backup"
@@ -1033,8 +1041,26 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 	if err := syncInstallParents(r.install, j); err != nil {
 		return blocked, err
 	}
+	if in.SnapshotOfficialMetadata && !j.OfficialMetadataBackup {
+		backup, err := BackupOfficialMetadata(j.Root)
+		if err != nil {
+			return blocked, err
+		}
+		if err := backup.Persist(r.work, txnMetadataDir(j)); err != nil {
+			return blocked, err
+		}
+		j.OfficialMetadataBackup = true
+		if err := s.txnSave(j); err != nil {
+			return blocked, err
+		}
+	}
 	if in.BeforePublish != nil {
 		if err := in.BeforePublish(ctx); err != nil {
+			return blocked, err
+		}
+	}
+	if j.OfficialMetadataBackup {
+		if err := syncOfficialMetadataParents(r.install); err != nil {
 			return blocked, err
 		}
 	}

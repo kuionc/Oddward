@@ -124,7 +124,33 @@ func syncInstallParents(root *os.Root, j *txnJournal) error {
 		addSyncDirAncestors(dirs, created)
 		addSyncDirParent(dirs, created)
 	}
-	return syncRootDirectories(root, dirs)
+	// Rollback removes CreatedDirs before syncing, so compute the set from the
+	// directories that actually exist now. This keeps repeated recovery
+	// idempotent instead of failing on parents that the rollback itself removed.
+	existing := make(map[string]bool, len(dirs))
+	for dir := range dirs {
+		clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(dir)))
+		if clean == "" {
+			clean = "."
+		}
+		if clean != "." {
+			if err := txnSafe(root, clean, false); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				return err
+			}
+		}
+		info, err := root.Stat(clean)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.IsDir() {
+			return ErrUnsafeTarget
+		}
+		existing[clean] = true
+	}
+	return syncRootDirectories(root, existing)
 }
 
 // syncTxnBackupDirs flushes backup/pruned directory entries before new files
