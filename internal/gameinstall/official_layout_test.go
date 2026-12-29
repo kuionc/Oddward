@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -170,4 +171,48 @@ func TestSyncOfficialMetadataForLayoutRejectsMissingTargetPatcherConfig(t *testi
 	if err := SyncOfficialMetadataForLayout(ctx, root, "hd", cfg, resList, "PC_160_HD", gameres.ManifestXML{}, nil); err != nil {
 		t.Fatalf("sync with complete HD PatcherConfig: %v", err)
 	}
+}
+
+func TestOfficialMetadataBackupRestoresModifiedAndRemovedFiles(t *testing.T) {
+	root, manifest, oldSDKConfig := officialLayoutFixture(t, "fhd", "PC_160_FHD")
+	const topRel = "NTELauncher/ResFilesM/1289/PatcherConfig/PatcherConfig.json"
+	const templateRel = "NTELauncher/ResFilesM/1289/PatcherConfig/fhd/PatcherConfig.json"
+	adoptPut(t, root, topRel, []byte(`{"appId":"1289","branchName":"PC_160_FHD","updateBranchName":"old_Updata"}`))
+	adoptPut(t, root, templateRel, []byte(`{"appId":"1289","branchName":"PC_160_FHD","updateBranchName":"old_Updata"}`))
+	origTop := append([]byte(nil), mustReadFile(t, root, topRel)...)
+	origTemplate := append([]byte(nil), mustReadFile(t, root, templateRel)...)
+	_, _ = manifest, oldSDKConfig
+	backup, err := BackupOfficialMetadata(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(topRel)), []byte(`{"appId":"1289","branchName":"PC_160_HD"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, filepath.FromSlash(templateRel))); err != nil {
+		t.Fatal(err)
+	}
+	extra := "NTELauncher/UserData/Patcher/fhd/PatcherSDK/tmp/ResList.xml"
+	adoptPut(t, root, extra, []byte("new temporary file"))
+	if err := backup.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustReadFile(t, root, topRel); string(got) != string(origTop) {
+		t.Fatalf("restored top config = %s, want %s", got, origTop)
+	}
+	if got := mustReadFile(t, root, templateRel); string(got) != string(origTemplate) {
+		t.Fatalf("restored template = %s, want %s", got, origTemplate)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(extra))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("new metadata file survived restore: %v", err)
+	}
+}
+
+func mustReadFile(t *testing.T, root, rel string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

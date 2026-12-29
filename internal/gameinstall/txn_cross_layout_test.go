@@ -171,3 +171,65 @@ func TestTxnCrossLayoutPruneCommitPreservesSourceLayout(t *testing.T) {
 		})
 	}
 }
+
+func TestTxnCrossLayoutPruneRecoveryAtCheckpoints(t *testing.T) {
+	for _, pair := range [][2]string{{"fhd", "hd"}, {"hd", "fhd"}} {
+		for _, point := range []string{"after-prune-rename", "after-all-backups", "after-all-placements"} {
+			t.Run(pair[0]+"-to-"+pair[1]+"/"+point, func(t *testing.T) {
+				s, in, obsolete := txnCrossLayoutFixture(t, pair[0], pair[1])
+				crash := errors.New("synthetic abrupt stop")
+				in.Checkpoint = func(p string) error {
+					if p == point {
+						return crash
+					}
+					return nil
+				}
+				if _, err := s.Commit(context.Background(), in); !errors.Is(err, crash) {
+					t.Fatalf("Commit error = %v, want crash", err)
+				}
+				status, err := s.TransactionStatus(context.Background(), in.Root, in.WorkRoot)
+				if err != nil || !status.LaunchBlocked {
+					t.Fatalf("TransactionStatus = %+v %v", status, err)
+				}
+				status, err = s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard)
+				if err != nil || status.LaunchBlocked || status.Action != "rolled_back" {
+					t.Fatalf("Recover = %+v %v", status, err)
+				}
+				for _, check := range []struct{ path, want string }{
+					{crossLayoutTarget(pair[0], "main.pak", "").Path, "old-" + pair[0] + "-main"},
+					{crossLayoutTarget(pair[1], "main.pak", "").Path, "old-" + pair[1] + "-main"},
+					{obsolete.Path, "old-" + pair[1] + "-obsolete"},
+				} {
+					data, err := os.ReadFile(filepath.Join(in.Root, filepath.FromSlash(check.path)))
+					if err != nil || string(data) != check.want {
+						t.Fatalf("%s = %q %v, want %q", check.path, data, err, check.want)
+					}
+				}
+			})
+		}
+		t.Run(pair[0]+"-to-"+pair[1]+"/published", func(t *testing.T) {
+			s, in, obsolete := txnCrossLayoutFixture(t, pair[0], pair[1])
+			crash := errors.New("synthetic abrupt stop")
+			in.Checkpoint = func(p string) error {
+				if p == "after-install-rename" {
+					return crash
+				}
+				return nil
+			}
+			if _, err := s.Commit(context.Background(), in); !errors.Is(err, crash) {
+				t.Fatalf("Commit error = %v, want crash", err)
+			}
+			if _, err := s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard); err != nil {
+				t.Fatalf("Recover published cross-layout transaction: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(in.Root, filepath.FromSlash(obsolete.Path))); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("obsolete file survived published recovery: %v", err)
+			}
+			wantBranch := map[string]string{"fhd": "PC_160_FHD", "hd": "PC_160_HD"}[pair[1]]
+			record, err := s.ReadInstall(in.Root)
+			if err != nil || record.Branch != wantBranch || record.Version != "1.6.11" {
+				t.Fatalf("published record = %+v %v", record, err)
+			}
+		})
+	}
+}

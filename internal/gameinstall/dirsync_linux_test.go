@@ -233,6 +233,10 @@ func TestTxnRecoverRollbackSyncFailureKeepsJournalForRetry(t *testing.T) {
 	if readErr != nil || len(journals) != 1 {
 		t.Fatalf("journal not retained after rollback sync failure: len=%d err=%v", len(journals), readErr)
 	}
+	status, statusErr := s.TransactionStatus(context.Background(), in.Root, in.WorkRoot)
+	if statusErr != nil || !status.LaunchBlocked {
+		t.Fatalf("TransactionStatus after rollback sync failure = %+v %v", status, statusErr)
+	}
 	testSyncDirHook = nil
 	status, err = s.Recover(context.Background(), in.Root, in.WorkRoot, in.Guard)
 	if err != nil || status.LaunchBlocked || status.Action != "rolled_back" {

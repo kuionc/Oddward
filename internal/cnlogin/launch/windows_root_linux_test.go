@@ -136,6 +136,15 @@ func TestResolveWindowsRootUsesDosdevicesZMapping(t *testing.T) {
 			if _, err := ResolveWindowsRoot(outside, prefix, `Z:\outside\NTE`); !errors.Is(err, ErrWindowsRootMismatch) {
 				t.Fatalf("outside remapped Z explicit mapping = %v, want ErrWindowsRootMismatch", err)
 			}
+			if err := os.Remove(filepath.Join(dosdevices, "z:")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(base, "missing-target"), filepath.Join(dosdevices, "z:")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ResolveWindowsRoot(root, prefix, ""); !errors.Is(err, ErrWindowsRootMismatch) {
+				t.Fatalf("broken Z mapping = %v, want ErrWindowsRootMismatch", err)
+			}
 		})
 	}
 }
