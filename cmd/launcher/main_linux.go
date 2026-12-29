@@ -1185,9 +1185,7 @@ func main() {
 				go mygo.Shell.ShowItemInFolder(path)
 			}
 		}
-		mainShell.Minimize = w.Minimize
-		mainShell.CloseWindow = w.Close
-		mainShell.HideWindow = w.Hide
+		installLinuxWindowControls(w, mainShell)
 		mainShell.RequestFrame = w.Invalidate
 		// Source starts async reads only after RequestFrame is bound so results
 		// always wake the UI thread.
