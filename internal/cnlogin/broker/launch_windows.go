@@ -83,6 +83,10 @@ func acceptedParent(args []string) (process.Identity, error) {
 	}
 	return process.Identity{PID: uint32(pid), CreationTime: creation}, nil
 }
+func launchOwnedOptions(pipeName string, connectedClientPID func() uint32) launch.Options {
+	return launch.Options{PipeName: pipeName, ConnectedClientPID: connectedClientPID}
+}
+
 func launchOwned(ctx context.Context, root string) (*owned, error) {
 	if !validRoot(root) {
 		return nil, errProtocol
@@ -104,7 +108,7 @@ func launchOwned(ctx context.Context, root string) (*owned, error) {
 	// UE parses the first non-switch command-line token as the map. The game's
 	// required arguments already begin with the map path, so the command line
 	// must stay arguments-only (no argv[0] image prefix).
-	game, err := prepared.Start(ctx, launch.Options{PipeName: host.PipeName(), ConnectedClientPID: host.ConnectedClientPID})
+	game, err := prepared.Start(ctx, launchOwnedOptions(host.PipeName(), host.ConnectedClientPID))
 	if game == nil {
 		_ = host.Close()
 		if err == nil {
