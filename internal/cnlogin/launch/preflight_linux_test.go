@@ -169,11 +169,15 @@ func TestInspectLinuxHDLayoutAndBuildPlan(t *testing.T) {
 	patcherConfig := filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")
 	writeLinuxTestFile(t, filepath.Join(patcherConfig, "PatcherPath.json"), "{}")
 	writeLinuxTestFile(t, filepath.Join(patcherConfig, "hd", "PatcherConfig.json"), `{"appId":"1289"}`)
+	// Residual empty FHD tree must not override the working HD layout.
+	if err := os.MkdirAll(filepath.Join(root, "fhd", "Client", "WindowsNoEditor"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	info, err := InspectLocal(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.GameExecutable != game || info.InstalledVersion != "1.6.10" {
+	if info.GameExecutable != game || info.InstalledVersion != "1.6.10" || info.Layout != "hd" {
 		t.Fatalf("hd inspect = %+v", info)
 	}
 	wantPatcher := PatcherPaths{
@@ -186,7 +190,7 @@ func TestInspectLinuxHDLayoutAndBuildPlan(t *testing.T) {
 	if got, err := ResolveInstallRoot(filepath.Join(root, "hd", "Client")); err != nil || got != root {
 		t.Fatalf("resolve hd client = %q %v", got, err)
 	}
-	plan, err := BuildPlan(BuildOptions{Root: root, Bridge: bridge, PipeName: `\\.\pipe\test`, LogDirectory: filepath.Join(t.TempDir(), "logs"), Patcher: info.Patcher})
+	plan, err := BuildPlan(BuildOptions{Root: root, Bridge: bridge, PipeName: `\\.\pipe\test`, LogDirectory: filepath.Join(t.TempDir(), "logs"), Layout: info.Layout, Patcher: info.Patcher})
 	if err != nil {
 		t.Fatal(err)
 	}

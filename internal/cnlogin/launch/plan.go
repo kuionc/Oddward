@@ -22,6 +22,7 @@ type PatcherPaths struct{ Res, SDK, Config, UserData, Log string }
 // Building a plan does not authorize starting a process; Prepare enforces the gate.
 type BuildOptions struct {
 	Root, Bridge, PipeName, LogDirectory, AdditionalArguments string
+	Layout                                                    string
 	ParentEnvironment                                         []string
 	Patcher                                                   PatcherPaths
 }
@@ -93,7 +94,7 @@ func BuildPlan(o BuildOptions) (LaunchPlan, error) {
 	for _, k := range keys {
 		entries = append(entries, env[k])
 	}
-	image, clientDir, savedDirSuffix, _ := gamePathsForRoot(root)
+	image, clientDir, savedDirSuffix, _ := gamePathsForRoot(root, o.Layout)
 	args := RequiredArguments
 	if savedDirSuffix != "" {
 		args += " --saveddirsuffix=" + savedDirSuffix

@@ -120,7 +120,7 @@ func (p *Prepared) Start(ctx context.Context, o Options) (*Game, error) {
 	if env == nil {
 		env = os.Environ()
 	}
-	build := BuildOptions{Root: info.Root, Bridge: info.Bridge, PipeName: o.PipeName, LogDirectory: filepath.Join(p.logParent, "pending"), AdditionalArguments: o.AdditionalArguments, ParentEnvironment: env, Patcher: info.Patcher}
+	build := BuildOptions{Root: info.Root, Bridge: info.Bridge, PipeName: o.PipeName, LogDirectory: filepath.Join(p.logParent, "pending"), AdditionalArguments: o.AdditionalArguments, Layout: info.Layout, ParentEnvironment: env, Patcher: info.Patcher}
 	if _, err := BuildPlan(build); err != nil {
 		return nil, err
 	}

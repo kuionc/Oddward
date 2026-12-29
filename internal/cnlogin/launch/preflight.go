@@ -39,6 +39,7 @@ type Info struct {
 	Root, GameExecutable, LauncherDirectory, LauncherExecutable, ConfigFile, Bridge string
 	Profile                                                                         cnproto.Profile
 	InstalledVersion                                                                string
+	Layout                                                                          string
 	Patcher                                                                         PatcherPaths
 }
 
@@ -57,13 +58,14 @@ func inspect(ctx context.Context, root string, resolve profileResolver) (Info, e
 		return Info{}, ErrFilesMissing
 	}
 	root = filepath.Clean(root)
-	gameExecutable, _, ok := findGameExecutable(root)
+	resolved, ok := resolveGameLayout(root)
 	if !ok {
 		return Info{}, ErrFilesMissing
 	}
 	info := Info{
 		Root:               root,
-		GameExecutable:     gameExecutable,
+		GameExecutable:     resolved.executable,
+		Layout:             resolved.layout,
 		LauncherDirectory:  filepath.Join(root, "NTELauncher"),
 		LauncherExecutable: filepath.Join(root, "NTELauncher", "NTEGame.exe"),
 		ConfigFile:         filepath.Join(root, "NTELauncher", "Config", "Config.ini"),
@@ -102,8 +104,8 @@ func inspect(ctx context.Context, root string, resolve profileResolver) (Info, e
 	if err := ctx.Err(); err != nil {
 		return Info{}, err
 	}
-	info.Patcher = readPatcher(root)
-	info.InstalledVersion = readInstalledVersion(root)
+	info.Patcher = readPatcherForLayout(root, resolved.layout)
+	info.InstalledVersion = readInstalledVersionForLayout(root, resolved.layout)
 	return info, nil
 }
 
@@ -118,54 +120,72 @@ var installLayouts = []struct {
 	{gamelayout.Flat, "Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe", "Client", ""},
 }
 
-// findGameLayout returns the existing game executable, its working directory
-// and the official -saveddirsuffix value for root. The caller distinguishes a
-// missing layout from a layout that cannot yet be statted (BuildPlan tests use
-// synthetic Windows roots).
-func findGameLayout(root string) (string, string, string, bool) {
-	order := make([]string, 0, 3)
-	if detected := gamelayout.Detect(root, ""); detected != gamelayout.Flat {
-		order = append(order, detected)
+type gameLayout struct {
+	layout, executable, directory, savedDirSuffix string
+}
+
+// resolveGameLayout selects one concrete layout for the whole preflight. The
+// executable must exist as a regular file; residual empty quality directories
+// never override a working layout. A top-level official branch hint is tried
+// first, then FHD, HD and Flat.
+func resolveGameLayout(root string) (gameLayout, bool) {
+	order := make([]string, 0, 4)
+	if preferred := gamelayout.EditionDir(gamelayout.TopBranch(root)); preferred != gamelayout.Flat {
+		order = append(order, preferred)
 	}
-	for _, layout := range []string{gamelayout.FHD, gamelayout.HD, gamelayout.Flat} {
-		found := false
-		for _, seen := range order {
-			if seen == layout {
-				found = true
+	for _, key := range []string{gamelayout.FHD, gamelayout.HD, gamelayout.Flat} {
+		seen := false
+		for _, existing := range order {
+			if existing == key {
+				seen = true
 				break
 			}
 		}
-		if !found {
-			order = append(order, layout)
+		if !seen {
+			order = append(order, key)
 		}
 	}
 	for _, key := range order {
-		for _, layout := range installLayouts {
-			if layout.layout != key {
+		for _, spec := range installLayouts {
+			if spec.layout != key {
 				continue
 			}
-			exe := filepath.Join(root, filepath.FromSlash(layout.game))
+			exe := filepath.Join(root, filepath.FromSlash(spec.game))
 			if s, err := os.Stat(exe); err == nil && s.Mode().IsRegular() {
-				return exe, filepath.Join(root, filepath.FromSlash(layout.directory)), layout.savedDirSuffix, true
+				return gameLayout{
+					layout: key, executable: exe,
+					directory:      filepath.Join(root, filepath.FromSlash(spec.directory)),
+					savedDirSuffix: spec.savedDirSuffix,
+				}, true
 			}
 		}
 	}
-	return "", "", "", false
+	return gameLayout{}, false
 }
 
 func findGameExecutable(root string) (string, string, bool) {
-	exe, directory, _, ok := findGameLayout(root)
-	return exe, directory, ok
+	resolved, ok := resolveGameLayout(root)
+	if !ok {
+		return "", "", false
+	}
+	return resolved.executable, resolved.directory, true
 }
 
-func gamePathsForRoot(root string) (string, string, string, bool) {
-	if exe, directory, suffix, ok := findGameLayout(root); ok {
-		return exe, directory, suffix, true
+func gamePathsForRoot(root, layout string) (string, string, string, bool) {
+	if layout != "" {
+		for _, spec := range installLayouts {
+			if spec.layout == layout {
+				return filepath.Join(root, filepath.FromSlash(spec.game)), filepath.Join(root, filepath.FromSlash(spec.directory)), spec.savedDirSuffix, true
+			}
+		}
+	}
+	if resolved, ok := resolveGameLayout(root); ok {
+		return resolved.executable, resolved.directory, resolved.savedDirSuffix, true
 	}
 	// Preserve the historical default when the path cannot be inspected (for
 	// example a pure BuildPlan test with a synthetic Windows root).
-	layout := installLayouts[len(installLayouts)-1]
-	return filepath.Join(root, filepath.FromSlash(layout.game)), filepath.Join(root, filepath.FromSlash(layout.directory)), layout.savedDirSuffix, false
+	spec := installLayouts[len(installLayouts)-1]
+	return filepath.Join(root, filepath.FromSlash(spec.game)), filepath.Join(root, filepath.FromSlash(spec.directory)), spec.savedDirSuffix, false
 }
 
 func isWindowsDrivePath(s string) bool {
@@ -289,15 +309,18 @@ var (
 // Missing or malformed metadata is not fatal: callers fall back to the launcher
 // version.
 func readInstalledVersion(root string) string {
-	versionPaths := []string{}
-	if layout := gamelayout.Detect(root, ""); layout != gamelayout.Flat {
-		versionPaths = append(versionPaths, gamelayout.PatcherSDKRel(layout)+"/config.xml")
+	layout := gamelayout.Flat
+	if resolved, ok := resolveGameLayout(root); ok {
+		layout = resolved.layout
 	}
-	versionPaths = append(versionPaths,
-		gamelayout.PatcherSDKRel(gamelayout.FHD)+"/config.xml",
-		gamelayout.PatcherSDKRel(gamelayout.HD)+"/config.xml",
-		gamelayout.PatcherSDKRel(gamelayout.Flat)+"/config.xml",
-	)
+	return readInstalledVersionForLayout(root, layout)
+}
+
+func readInstalledVersionForLayout(root, layout string) string {
+	if !gamelayout.ValidDir(layout) {
+		layout = gamelayout.Flat
+	}
+	versionPaths := []string{gamelayout.PatcherSDKRel(layout) + "/config.xml"}
 	for _, rel := range versionPaths {
 		file := struct {
 			path    string
@@ -428,6 +451,17 @@ func hashFile(ctx context.Context, path string) (string, error) {
 	return strings.ToUpper(hex.EncodeToString(h.Sum(nil))), nil
 }
 func readPatcher(root string) PatcherPaths {
+	layout := gamelayout.Flat
+	if resolved, ok := resolveGameLayout(root); ok {
+		layout = resolved.layout
+	}
+	return readPatcherForLayout(root, layout)
+}
+
+func readPatcherForLayout(root, layout string) PatcherPaths {
+	if !gamelayout.ValidDir(layout) {
+		return PatcherPaths{}
+	}
 	dir := filepath.Join(root, "NTELauncher", "ResFilesM", "1289", "PatcherConfig")
 	user := filepath.Join(root, "NTELauncher", "UserData")
 	s, err := os.Stat(user)
@@ -436,12 +470,6 @@ func readPatcher(root string) PatcherPaths {
 	}
 	if _, err := readBounded(filepath.Join(dir, "PatcherPath.json"), 1<<20); err != nil {
 		return PatcherPaths{}
-	}
-	layout := gamelayout.Detect(root, "")
-	if layout != gamelayout.Flat {
-		if s, err := os.Stat(filepath.Join(root, filepath.FromSlash(gamelayout.ExecutableRel(layout)))); err != nil || !s.Mode().IsRegular() {
-			layout = gamelayout.Flat
-		}
 	}
 	configDir := dir
 	configFile := filepath.Join(dir, "PatcherConfig.json")
