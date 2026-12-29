@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -47,8 +46,9 @@ var (
 // Plan is a prepared native CN login on Linux. The site inspection is
 // read-only until Start launches the Windows helper inside the Proton prefix.
 type Plan struct {
-	cfg  Config
-	info launch.Info
+	cfg         Config
+	info        launch.Info
+	windowsRoot string
 
 	mu      sync.Mutex
 	started bool
@@ -72,7 +72,11 @@ func Prepare(ctx context.Context, cfg Config) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Plan{cfg: cfg, info: info}, nil
+	windowsRoot, err := launch.ResolveWindowsRoot(info.Root, cfg.Proton.CompatData, cfg.Proton.WindowsRoot)
+	if err != nil {
+		return nil, err
+	}
+	return &Plan{cfg: cfg, info: info, windowsRoot: windowsRoot}, nil
 }
 
 // Summary describes the plan for the launcher's compatibility line.
@@ -129,9 +133,9 @@ func (p *Plan) Start(ctx context.Context) (*Session, error) {
 		cleanup()
 		return nil, err
 	}
-	root := strings.TrimSpace(pc.WindowsRoot)
+	root := strings.TrimSpace(p.windowsRoot)
 	if root == "" {
-		root, err = windowsRootForLocal(p.cfg.Root)
+		root, err = launch.ResolveWindowsRoot(p.info.Root, pc.CompatData, pc.WindowsRoot)
 		if err != nil {
 			_ = conn.Close()
 			cleanup()
@@ -172,23 +176,6 @@ func (p *Plan) Close() error {
 	}
 	p.closed = true
 	return nil
-}
-
-func windowsRootForLocal(root string) (string, error) {
-	clean := filepath.Clean(root)
-	for _, marker := range []string{string(filepath.Separator) + "drive_c" + string(filepath.Separator), string(filepath.Separator) + "dosdevices" + string(filepath.Separator) + "c" + string(filepath.Separator)} {
-		if i := strings.Index(clean, marker); i >= 0 {
-			rest := clean[i+len(marker):]
-			if rest == "" {
-				break
-			}
-			return `C:\` + strings.ReplaceAll(rest, "/", `\`), nil
-		}
-	}
-	if windowsPath, err := runner.ToWindowsPath(clean); err == nil {
-		return windowsPath, nil
-	}
-	return "", errors.New("cnlogin/session: cannot derive Windows game root; configure WindowsRoot")
 }
 
 // deps binds the Linux broker-backed host and the isolated login window to the

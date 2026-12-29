@@ -1,0 +1,95 @@
+//go:build linux
+
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package launch
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func windowsRootFixture(t *testing.T) (prefixA, prefixB, root string) {
+	t.Helper()
+	base := t.TempDir()
+	prefixA = filepath.Join(base, "prefixA")
+	prefixB = filepath.Join(base, "prefixB")
+	if err := os.MkdirAll(filepath.Join(prefixA, "drive_c"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(prefixB, "drive_c"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root = filepath.Join(prefixA, "drive_c", "Neverness To Everness")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return prefixA, prefixB, root
+}
+
+func TestResolveWindowsRootAutoMappingUsesSelectedPrefixOnly(t *testing.T) {
+	prefixA, prefixB, root := windowsRootFixture(t)
+	if got, err := ResolveWindowsRoot(root, prefixA, ""); err != nil || got != `C:\Neverness To Everness` {
+		t.Fatalf("prefix A mapping = %q, %v", got, err)
+	}
+	got, err := ResolveWindowsRoot(root, prefixB, "")
+	if err != nil || !strings.HasPrefix(got, `Z:\`) || !strings.HasSuffix(got, "Neverness To Everness") {
+		t.Fatalf("prefix B mapping = %q, %v; want Z: fallback", got, err)
+	}
+	if _, err := ResolveWindowsRoot(root, prefixB, `C:\Neverness To Everness`); !errors.Is(err, ErrWindowsRootMismatch) {
+		t.Fatalf("mismatched explicit C root = %v, want ErrWindowsRootMismatch", err)
+	}
+	if _, err := ResolveWindowsRoot(root, prefixA, `C:\Neverness To Everness`); err != nil {
+		t.Fatalf("matching explicit C root failed: %v", err)
+	}
+}
+
+func TestResolveWindowsRootStandardPFXAndExplicitZ(t *testing.T) {
+	base := t.TempDir()
+	prefix := filepath.Join(base, "steam-prefix")
+	root := filepath.Join(prefix, "pfx", "drive_c", "Games", "NTE")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ResolveWindowsRoot(root, prefix, ""); err != nil || got != `C:\Games\NTE` {
+		t.Fatalf("pfx mapping = %q, %v", got, err)
+	}
+	zpath := `Z:` + strings.ReplaceAll(root, "/", `\`)
+	if got, err := ResolveWindowsRoot(root, prefix, zpath); err != nil || got != zpath {
+		t.Fatalf("explicit Z mapping = %q, %v; want %q", got, err, zpath)
+	}
+	if _, err := ResolveWindowsRoot(root, prefix, `Z:\different\path`); !errors.Is(err, ErrWindowsRootMismatch) {
+		t.Fatalf("mismatched Z root = %v, want ErrWindowsRootMismatch", err)
+	}
+	if _, err := ResolveWindowsRoot(root, prefix, "relative\\game"); !errors.Is(err, ErrWindowsRootMismatch) {
+		t.Fatalf("relative explicit root = %v, want ErrWindowsRootMismatch", err)
+	}
+}
+
+func TestResolveWindowsRootValidatesDosdevicesDrive(t *testing.T) {
+	base := t.TempDir()
+	prefix := filepath.Join(base, "prefix")
+	if err := os.MkdirAll(filepath.Join(prefix, "drive_c"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(base, "other")
+	root := filepath.Join(other, "NTE")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(prefix, "dosdevices"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, filepath.Join(prefix, "dosdevices", "d:")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ResolveWindowsRoot(root, prefix, `D:\NTE`); err != nil || got != `D:\NTE` {
+		t.Fatalf("dosdevices D mapping = %q, %v", got, err)
+	}
+	if got, err := ResolveWindowsRoot(root, prefix, ""); err != nil || !strings.HasPrefix(got, `Z:\`) {
+		t.Fatalf("outside prefix auto mapping = %q, %v; want Z:", got, err)
+	}
+}

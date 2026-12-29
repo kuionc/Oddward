@@ -165,7 +165,7 @@ func (b *linuxManagedBackend) Prepare(ctx context.Context, root string, progress
 	}
 	launchCfg, err := b.proton.launchConfig(root)
 	if err != nil {
-		return nil, err
+		return nil, linuxPrepareError(err)
 	}
 	if strings.TrimSpace(launchCfg.helper) == "" {
 		return nil, errors.New("缺少 cnhelper.exe 路径（使用 --helper 或在 Proton 设置中指定）")
@@ -291,6 +291,8 @@ func linuxPrepareError(err error) error {
 	switch {
 	case errors.Is(err, broker.ErrUnobserved):
 		return launcher.ErrGameUnobserved
+	case errors.Is(err, launch.ErrWindowsRootMismatch):
+		return errors.New("游戏目录与当前 Proton 前缀或 Windows 路径设置不一致，请检查前缀和 Windows 游戏路径")
 	case errors.Is(err, launch.ErrFilesMissing):
 		return errors.New("游戏文件不完整，请先确认选择的是含 fhd 与 NTELauncher 的游戏根目录")
 	case errors.Is(err, launch.ErrUnsupportedSDK):

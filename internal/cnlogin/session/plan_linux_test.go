@@ -19,6 +19,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/accounts"
 	"github.com/nerv-base/Oddward/internal/cnlogin/broker"
 	"github.com/nerv-base/Oddward/internal/cnlogin/helperipc"
+	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 	"github.com/nerv-base/Oddward/internal/cnlogin/runner"
 )
@@ -48,32 +49,6 @@ func linuxSessionFixture(t *testing.T) (prefix, root, helper string) {
 	helper = filepath.Join(t.TempDir(), "cnhelper.exe")
 	writeLinuxSessionFile(t, helper, "fake helper", 0o600)
 	return prefix, root, helper
-}
-
-func TestWindowsRootForLocal(t *testing.T) {
-	cases := []struct {
-		root string
-		want string
-		ok   bool
-	}{
-		{"/data/pfx/drive_c/Neverness To Everness", `C:\Neverness To Everness`, true},
-		{"/data/dosdevices/c/Neverness To Everness/", `C:\Neverness To Everness`, true},
-		{"/data/pfx/drive_c/", `Z:\data\pfx\drive_c`, true},
-		{"/tmp/game", `Z:\tmp\game`, true},
-		{"relative/game", "", false},
-	}
-	for _, tc := range cases {
-		got, err := windowsRootForLocal(tc.root)
-		if tc.ok {
-			if err != nil || got != tc.want {
-				t.Errorf("windowsRootForLocal(%q) = %q, %v; want %q", tc.root, got, err, tc.want)
-			}
-			continue
-		}
-		if err == nil {
-			t.Errorf("windowsRootForLocal(%q) = %q, want error", tc.root, got)
-		}
-	}
 }
 
 func TestPrepareLinuxValidationAndSummary(t *testing.T) {
@@ -335,5 +310,30 @@ func TestPlanStartUnobservedBrokerErrorKeepsHelperAlive(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPrepareWindowsRootMatchesSelectedPrefix(t *testing.T) {
+	_, root, helper := linuxSessionFixture(t)
+	otherPrefix := filepath.Join(t.TempDir(), "other-prefix")
+	if err := os.MkdirAll(filepath.Join(otherPrefix, "drive_c"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Prepare(context.Background(), Config{
+		Root: root, Accounts: accounts.NewMemoryStore(),
+		Proton: &ProtonConfig{Path: "/tmp/proton", CompatData: otherPrefix, HelperPath: helper},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(plan.windowsRoot, `Z:\`) {
+		t.Fatalf("other prefix windows root = %q, want Z: mapping", plan.windowsRoot)
+	}
+	_ = plan.Close()
+	if _, err := Prepare(context.Background(), Config{
+		Root: root, Accounts: accounts.NewMemoryStore(),
+		Proton: &ProtonConfig{Path: "/tmp/proton", CompatData: otherPrefix, HelperPath: helper, WindowsRoot: `C:\Neverness To Everness`},
+	}); !errors.Is(err, launch.ErrWindowsRootMismatch) {
+		t.Fatalf("mismatched explicit root Prepare error = %v", err)
 	}
 }
