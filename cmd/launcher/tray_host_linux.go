@@ -106,10 +106,42 @@ func (p *trayHostProbe) Notify(available bool) {
 	p.checked = p.now()
 }
 
+// dialTrayBus establishes an authenticated connection to the session bus. The
+// context bounds only dialing and the Auth/Hello handshake; it deliberately does
+// not become the connection's lifetime context because callers cancel it as
+// soon as dialing succeeds. Callers own the returned connection and close it.
 func dialTrayBus(ctx context.Context) (*dbus.Conn, error) {
-	conn, err := dbus.SessionBusPrivateNoAutoStartup(dbus.WithContext(ctx))
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	type dialResult struct {
+		conn *dbus.Conn
+		err  error
+	}
+	// Some transports ignore contexts while connecting. Use an unbuffered
+	// handoff so a late connection that arrives after ctx cancellation is
+	// closed instead of leaking.
+	dialed := make(chan dialResult)
+	go func() {
+		conn, err := dbus.SessionBusPrivateNoAutoStartup()
+		res := dialResult{conn: conn, err: err}
+		select {
+		case dialed <- res:
+		case <-ctx.Done():
+			if conn != nil {
+				_ = conn.Close()
+			}
+		}
+	}()
+	var conn *dbus.Conn
+	select {
+	case res := <-dialed:
+		if res.err != nil {
+			return nil, res.err
+		}
+		conn = res.conn
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	handshake := make(chan error, 1)
 	go func() {

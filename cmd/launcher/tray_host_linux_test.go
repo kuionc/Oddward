@@ -5,15 +5,164 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/godbus/dbus/v5"
 )
+
+// startTestTrayBus launches a private dbus-daemon so tray host tests exercise
+// real D-Bus handshakes without touching the user's session bus or data.
+func startTestTrayBus(t *testing.T) string {
+	t.Helper()
+	daemon, err := exec.LookPath("dbus-daemon")
+	if err != nil {
+		t.Skip("dbus-daemon not installed")
+	}
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "bus")
+	config := filepath.Join(dir, "bus.conf")
+	conf := fmt.Sprintf(`<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:path=%s</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+`, socket)
+	if err := os.WriteFile(config, []byte(conf), 0o600); err != nil {
+		t.Fatalf("write dbus config: %v", err)
+	}
+	cmd := exec.Command(daemon,
+		"--nofork",
+		"--nopidfile",
+		"--nosyslog",
+		"--print-address=1",
+		"--config-file="+config,
+	)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("dbus stdout pipe: %v", err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start dbus-daemon: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	type readResult struct {
+		line string
+		err  error
+	}
+	read := make(chan readResult, 1)
+	go func() {
+		line, err := bufio.NewReader(stdout).ReadString('\n')
+		read <- readResult{line: line, err: err}
+	}()
+	var address string
+	select {
+	case r := <-read:
+		if r.err != nil {
+			t.Fatalf("read dbus address: %v (stderr: %s)", r.err, stderr.String())
+		}
+		address = strings.TrimSpace(r.line)
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for dbus-daemon address (stderr: %s)", stderr.String())
+	}
+	if address == "" {
+		t.Fatalf("dbus-daemon returned an empty address (stderr: %s)", stderr.String())
+	}
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
+	return address
+}
+
+func TestTrayDialBusConnectionSurvivesDialContextCancel(t *testing.T) {
+	startTestTrayBus(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	conn, err := dialTrayBus(ctx)
+	if err != nil {
+		t.Fatalf("dialTrayBus: %v", err)
+	}
+	defer conn.Close()
+	// The caller cancels the short dial/handshake context right after dialing.
+	cancel()
+	time.Sleep(50 * time.Millisecond)
+	if !conn.Connected() {
+		t.Fatal("connection was closed when the dial context was canceled")
+	}
+	callCtx, cancelCall := context.WithTimeout(context.Background(), time.Second)
+	defer cancelCall()
+	var owned bool
+	call := conn.BusObject().CallWithContext(callCtx, "org.freedesktop.DBus.NameHasOwner", 0, statusNotifierWatcherName)
+	if call.Err != nil {
+		t.Fatalf("D-Bus call after dial context cancellation: %v", call.Err)
+	}
+	if err := call.Store(&owned); err != nil {
+		t.Fatalf("store NameHasOwner result: %v", err)
+	}
+	if owned {
+		t.Fatal("private test bus unexpectedly owns the watcher name")
+	}
+}
+
+func TestTrayHostWatchConnectionStaysConnectedAfterHandshake(t *testing.T) {
+	startTestTrayBus(t)
+	p := newTrayHostProbe(probeTrayHost)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- p.watchConnection(ctx) }()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		p.mu.Lock()
+		known, available := p.known, p.available
+		p.mu.Unlock()
+		if known && !available {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("watchConnection returned before the watcher was ready: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for watchConnection initial query")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("watchConnection exited while its context was live: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("watchConnection returned %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("watchConnection did not stop after context cancellation")
+	}
+}
 
 func TestTrayHostAvailableDoesNotBlockOnHangingBus(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "bus")
