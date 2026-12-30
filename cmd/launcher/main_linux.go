@@ -382,6 +382,11 @@ func passwordPromptFor(executable string) accounts.PasswordPrompt {
 }
 
 func main() {
+	if portableGTK != "" {
+		if err := preparePortableGTK(); err != nil {
+			log.Fatalf("cannot load portable GTK: %v", err)
+		}
+	}
 	if handled, code := passwordui.Run(os.Args[1:]); handled {
 		os.Exit(code)
 	}

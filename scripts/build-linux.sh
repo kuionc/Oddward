@@ -27,7 +27,7 @@ mkdir -p "$prefix/bin" "$prefix/lib/oddward" "$work/publish"
 # 一次构建主程序与助手。保留相对目录，挂载路径和解包位置都可以变化。
 flags=(-mod=readonly -trimpath -tags mygo_noinspector)
 ldflags="-s -w -X github.com/nerv-base/Oddward/internal/buildinfo.Version=$version"
-go build "${flags[@]}" -ldflags "$ldflags -r \$ORIGIN/../lib/oddward/gtk" -o "$prefix/bin/oddward" ./cmd/launcher
+go build "${flags[@]}" -ldflags "$ldflags -X main.portableGTK=../lib/oddward/gtk/libgtk-4.so.1" -o "$prefix/bin/oddward" ./cmd/launcher
 GOOS=windows go build "${flags[@]}" -ldflags '-s -w -H=windowsgui' -o "$prefix/lib/oddward/cnhelper.exe" ./cmd/cnhelper
 pwsh -NoProfile -File scripts/copy-licenses.ps1 -Destination "$licenses/oddward"
 install -Dm644 "packaging/linux/$id.desktop" "$prefix/share/applications/$id.desktop"

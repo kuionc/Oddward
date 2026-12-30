@@ -145,25 +145,31 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             patchelf squashfs-tools desktop-file-utils fuse3 xvfb xauth xdotool dbus-daemon \
             libvulkan1 libwayland-egl1 libxinerama1 libxkbcommon0 libfontconfig1 \
-            libxcursor1 libxdamage1 libxi6 libxrandr2 fonts-dejavu-core
+            libxcursor1 libxdamage1 libxi6 libxrandr2 fonts-dejavu-core libgtk-4-1 \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
       - name: Build Linux launcher, Windows helper and portable packages
         run: |
           version="0.0.0-ci.g${GITHUB_SHA::12}"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           bash scripts/build-linux.sh "$version"
-      - name: Verify packages without host GTK, libselinux or network access
+      - name: Verify system GTK, cached video playback and portable fallbacks offline
         run: |
           # Ubuntu 的 tar、Xvfb 和 D-Bus 也依赖 libselinux，仅给测试工具保留一份。
           tools=$(mktemp -d)
           trap 'rm -rf -- "$tools"' EXIT
           cp -L /usr/lib/x86_64-linux-gnu/libselinux.so.1 "$tools/"
           sudo unshare --mount --net --propagation private bash -euc '
-            gtk=/usr/lib/x86_64-linux-gnu/libgtk-4.so.1
-            if [[ -e $gtk ]]; then mount --bind /dev/null "$gtk"; fi
+            uid=$1 gid=$2 tools=$3 version=$4
+            verify() {
+              setpriv --reuid="$uid" --regid="$gid" --init-groups env XDG_CACHE_HOME="$tools/cache" LD_LIBRARY_PATH="$tools" \
+                xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash scripts/verify-linux.sh "$version" "$1"
+            }
             ip link set lo up
+            verify system
+            mount --bind /dev/null /usr/lib/x86_64-linux-gnu/libgtk-4.so.1
+            verify mixed
             mount --bind /dev/null /usr/lib/x86_64-linux-gnu/libselinux.so.1
-            exec setpriv --reuid="$1" --regid="$2" --init-groups env LD_LIBRARY_PATH="$3" \
-              xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash scripts/verify-linux.sh "$4"
+            verify bundled
           ' _ "$(id -u)" "$(id -g)" "$tools" "$VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

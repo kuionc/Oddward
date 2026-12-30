@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 version=${1:?missing version}
+mode=${2:-auto}
 out="$PWD/artifacts/linux/$version"
 image="$out/Oddward-$version-x86_64.AppImage"
 work=$(mktemp -d)
@@ -38,8 +39,23 @@ while read -r lib; do
     fi
 done < "$work/needed"
 
-bash scripts/test-linux-package.sh "$archive/bin/oddward"
-bash scripts/test-linux-package.sh "$image" --appimage-extract-and-run
+video=
+case "$mode" in
+    system|mixed)
+        # 缓存视频在 GTK 初始化后才打开，能覆盖系统 GStreamer 与已加载 GLib 的兼容性。
+        video="$work/bg.mp4"
+        gst-launch-1.0 -q videotestsrc num-buffers=60 ! video/x-raw,width=160,height=96,framerate=15/1 \
+            ! avenc_mpeg4 ! mp4mux ! filesink location="$video"
+        ;;
+    bundled|auto) ;;
+    *) echo "Unknown GTK test mode: $mode" >&2; exit 2 ;;
+esac
+
+test_window() {
+    bash scripts/test-linux-package.sh "$mode" "$video" "$@"
+}
+test_window "$archive/bin/oddward"
+test_window "$image" --appimage-extract-and-run
 if [[ -r /dev/fuse && -w /dev/fuse ]] && command -v fusermount3 >/dev/null; then
-    bash scripts/test-linux-package.sh "$image"
+    test_window "$image"
 fi

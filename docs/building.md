@@ -50,7 +50,11 @@ chmod +x "Oddward-$version-x86_64.AppImage"
 
 Linux CI 使用 `0.0.0-ci.g<检出提交前 12 位>`，将两个包及 `SHA256SUMS.txt` 作为 Actions 构件保留 14 天。普通用户可直接运行 AppImage。没有可用的 FUSE 时，添加 `--appimage-extract-and-run`，或用 `tar -xzf "oddward-$version-linux-amd64.tar.gz"` 解压后运行 `"./oddward-$version/bin/oddward"`。
 
-两种格式都内置 GTK 4、GLib、Pango 和 Cairo。主机仍需 glibc ≥ 2.38、X11 和 Wayland 客户端库、Fontconfig、Vulkan 加载器及可用的图形会话。视频播放另需系统 GStreamer。包内库由 ELF 相对搜索路径加载，无需设置 `LD_LIBRARY_PATH`。AppImage 挂载点内的 `usr/` 与 tar 包的 `oddward-<版本>/` 共用以下布局，AppImage 另带运行时许可。
+两种格式都内置 GTK 4、GLib、Pango 和 Cairo。启动器优先使用系统 GTK 4.14 及以上版本。仅缺 GTK 时，优先让包内 GTK 和系统 GStreamer 共用兼容的系统 GLib。组合不可用时回退到包内运行库，无需设置 `LD_LIBRARY_PATH`。主机仍需 glibc ≥ 2.38、X11 和 Wayland 客户端库、Fontconfig、Vulkan 加载器及可用的图形会话。
+
+动态背景使用系统 GStreamer。播放 MP4 需要 `qtdemux` 解封装插件和对应的视频解码器。可用 `gst-inspect-1.0 qtdemux` 检查插件。Ubuntu 由 `gstreamer1.0-plugins-good` 提供，Arch / CachyOS 由 `gst-plugins-good` 提供。
+
+AppImage 挂载点内的 `usr/` 与 tar 包的 `oddward-<版本>/` 共用以下布局，AppImage 另带运行时许可。
 
 ```text
 bin/oddward
@@ -61,7 +65,9 @@ share/icons/
 share/licenses/
 ```
 
-在仓库根目录以普通用户执行 `xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash scripts/verify-linux.sh "$version"` 可校验文件与实际窗口。需要 patchelf、Xvfb、xauth、xdotool、dbus-daemon、file 和 desktop-file-utils。CI 在独立挂载和网络命名空间屏蔽宿主 GTK 4、`libselinux.so.1` 和外网。Ubuntu 测试工具单独使用一份 libselinux，启动 Oddward 前清除 `LD_LIBRARY_PATH`。测试检查 ELF 依赖，使用临时用户目录和内存账号后端，依次验证 tar 包、AppImage 解包运行及可用时的 FUSE 挂载运行，并核对进程实际加载的库路径。游戏启动和登录另需实机验证。
+在仓库根目录以普通用户执行 `xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash scripts/verify-linux.sh "$version"` 可校验文件与实际窗口。需要 patchelf、Xvfb、xauth、xdotool、dbus-daemon、file 和 desktop-file-utils。脚本使用临时目录和内存账号后端，检查 ELF 依赖及进程实际加载的库，依次验证 tar 包、AppImage 解包运行及可用时的 FUSE 挂载运行。
+
+CI 在独立挂载和网络命名空间内离线测试三种环境。第二个参数 `system` 检查系统 GTK 与 GLib，`mixed` 检查屏蔽 GTK 后的包内 GTK 与系统 GLib，`bundled` 检查同时屏蔽 GTK 和 `libselinux.so.1` 后的包内运行库。前两组还用 GStreamer 合成 MP4，经经典主题缓存加载并核实解码帧，需要 `gstreamer1.0-tools`、`gstreamer1.0-plugins-base`、`gstreamer1.0-plugins-good` 和 `gstreamer1.0-libav`。Ubuntu 测试工具单独使用一份 libselinux，启动 Oddward 前清除 `LD_LIBRARY_PATH`。游戏启动和登录另需实机验证。
 
 ### 开发构建
 
