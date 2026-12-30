@@ -18,7 +18,7 @@ fi
 env -u LD_LIBRARY_PATH -u LD_PRELOAD -u GST_REGISTRY_FORK -u GST_REGISTRY -u GST_REGISTRY_1_0 \
     HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" \
     XDG_CACHE_HOME="$sandbox/cache" XDG_RUNTIME_DIR="$sandbox/run" TMPDIR="$sandbox/tmp" \
-    GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none GST_DEBUG=appsink:5 GST_DEBUG_NO_COLOR=1 \
+    GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none GST_DEBUG=2,appsink:5 GST_DEBUG_NO_COLOR=1 \
     "$@" --account-backend memory >"$sandbox/launcher.log" 2>&1 &
 pid=$!
 ui=$pid
@@ -95,6 +95,10 @@ for _ in {1..150}; do
             fi
             check_lib libgstreamer-1.0.so.0 system
             echo 'GStreamer delivered a decoded frame from the cached MP4'
+        fi
+        # 可选插件加载失败时主视频仍可能解码成功，冷启动日志也必须通过检查。
+        if grep -E 'undefined symbol|g_sort_array|g_ip_tos_message_get_type' "$sandbox/launcher.log" >&2; then
+            exit 1
         fi
         echo "Oddward passed $mode GTK verification from $prefix"
         exit 0

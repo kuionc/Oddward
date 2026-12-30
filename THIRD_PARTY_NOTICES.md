@@ -14,10 +14,11 @@ directory. Paths in the tables below are relative to that license directory.
 
 ## Portable Linux packages
 
-The launcher and helper notices are in `share/licenses/oddward/`. GTK 4 and
-its bundled shared libraries come from the [Ubuntu archive snapshot](https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/).
-GLib 2.86.0, libmount and libblkid come from Questing. The other packages come
-from Noble, including libselinux, PCRE2, libffi, liblzma, Zstandard, zlib and
+The launcher and helper notices are in `share/licenses/oddward/`. GLib, GObject,
+GModule and GIO come from [Debian glib2.0 2.88.3-2](https://snapshot.debian.org/package/glib2.0/2.88.3-2/)
+(LGPL-2.1-or-later). The other libraries come from the [Ubuntu archive snapshot](https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/).
+Questing supplies libmount and libblkid. Noble supplies GTK 4 and the remaining
+dependencies, including libselinux, PCRE2, libffi, liblzma, Zstandard, zlib and
 libatomic. The matching gcc-14-base package supplies libatomic's GPL-3.0-or-later
 notice and GCC Runtime Library Exception 3.1.
 `share/licenses/gtk.lock` records the SHA-256, download path and

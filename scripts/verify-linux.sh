@@ -39,8 +39,9 @@ while read -r lib; do
     fi
 done < "$work/needed"
 
-# 新版系统 GStreamer 会在 GTK 初始化后解析这个符号，旧发行版的播放测试覆盖不到。
+# 系统 GStreamer 和 libnice 在 GTK 初始化后解析这些符号，旧发行版的播放测试覆盖不到。
 nm -D --defined-only "$gtk/libglib-2.0.so.0" | grep ' T g_sort_array$'
+nm -D --defined-only "$gtk/libgio-2.0.so.0" | grep ' T g_ip_tos_message_get_type$'
 # 更新包内运行库时，校验整组 ELF 仍符合最低 glibc 版本要求。
 glibc=$(readelf --version-info "$archive/bin/oddward" "$gtk"/*.so.* | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
 if ! printf '%s\n' "$glibc" GLIBC_2.38 | sort -VC; then

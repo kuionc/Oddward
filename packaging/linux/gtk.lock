@@ -1,5 +1,5 @@
 2361861e33d34a26f3d6c4906935fd9e6241eb44ff30564cb493b5671111a24f pool/main/g/gtk4/libgtk-4-1_4.14.5+ds-0ubuntu0.10_amd64.deb libgtk-4.so.1
-41b45b74785ad6562f18dfa7f31774bee1aae017886d45d81dbca1428e815f48 pool/main/g/glib2.0/libglib2.0-0t64_2.86.0-2ubuntu0.3_amd64.deb libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libgmodule-2.0.so.0
+69652da8e008596188e326785b878a2a12b2e2572146fed2288dd4ea2a2a95bf https://snapshot.debian.org/archive/debian/20260802T202614Z/pool/main/g/glib2.0/libglib2.0-0t64_2.88.3-2_amd64.deb libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libgmodule-2.0.so.0
 321fb3847214e0995bd59b833993bc6295cf9c9019eaeb09d31b540e12c7c69a pool/main/g/gcc-14/gcc-14-base_14.2.0-4ubuntu2~24.04.2_amd64.deb
 a03c174318368723a3fe1d0425af58f823e87faf8a34570f098c18314317adf3 pool/main/g/gcc-14/libatomic1_14.2.0-4ubuntu2~24.04.2_amd64.deb libatomic.so.1
 2c2bb5167f4e2de939eaaf01e6461e832e492ffb8cf4907d4a18cd09a018a569 pool/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.42.10+dfsg-3ubuntu3.4_amd64.deb libgdk_pixbuf-2.0.so.0

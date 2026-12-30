@@ -53,7 +53,13 @@ mkdir -p "$gtk"
 while read -r digest path libraries; do
     deb=${path##*/}
     package=${deb%%_*}
-    fetch "$snapshot/$path" "$work/$deb" "$digest" || fetch "https://archive.ubuntu.com/ubuntu/$path" "$work/$deb" "$digest"
+    if [[ $path == https://snapshot.debian.org/* ]]; then
+        # Debian 的这版 GIO 提供 libnice 所需的符号，且仍兼容 glibc 2.38。
+        mirror="https://snapshot-cloudflare.debian.org/${path#https://snapshot.debian.org/}"
+        fetch "$path" "$work/$deb" "$digest" || fetch "$mirror" "$work/$deb" "$digest"
+    else
+        fetch "$snapshot/$path" "$work/$deb" "$digest" || fetch "https://archive.ubuntu.com/ubuntu/$path" "$work/$deb" "$digest"
+    fi
     # libatomic1 的版权文件链接到同版本的 gcc-14-base，按锁文件顺序解到同一目录。
     dpkg-deb -x "$work/$deb" "$work/packages"
     install -Dm644 "$work/packages/usr/share/doc/$package/copyright" "$licenses/$package/copyright"

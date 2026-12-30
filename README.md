@@ -40,7 +40,7 @@ Linux 版本提供启动器主界面、Proton 启动与原生登录窗口、本�
 
 Linux 使用 XDG 目录：设置、`radio.json` 与 `proton.json` 位于 `$XDG_CONFIG_HOME/oddward`，数据库、账号、下载状态、默认 Prefix（`prefix/nte`）与相册自定义背景位于 `$XDG_DATA_HOME/oddward`，主题/公告/抽卡图标/相册缩略图缓存位于 `$XDG_CACHE_HOME/oddward/cache`；游戏默认安装到 `~/Games/NevernessToEverness`。仅当存在有效 home 且上述数据、配置、缓存目录均通过私有目录安全检查时才启用磁盘持久化；否则使用内存会话。
 
-**下载试用**　从 GitHub Actions 的 Linux CI 下载 `oddward-linux-amd64-*`，解压后执行 `sha256sum -c SHA256SUMS.txt`。两个包都自带 GTK 4、GLib 2.86、`libselinux` 等运行库和 Windows 登录助手 `cnhelper.exe`，无需安装系统 GTK 或启用 SELinux。启动器优先使用系统 GTK 4.14 及以上版本，缺失或过旧时自动使用包内 GTK。动态背景使用系统 GStreamer 和相应的视频解码插件。缺少系统 GIO 时，启动器使用包内 GIO 扫描插件。支持 x86_64 Linux，构建基线为 Ubuntu 24.04，要求 glibc 2.38 或更新版本及桌面图形库。启动游戏另需本机已有的 Proton。
+**下载试用**　从 GitHub Actions 的 Linux CI 下载 `oddward-linux-amd64-*`，解压后执行 `sha256sum -c SHA256SUMS.txt`。两个包都自带 GTK 4、GLib 2.88、`libselinux` 等运行库和 Windows 登录助手 `cnhelper.exe`，无需安装系统 GTK 或启用 SELinux。启动器优先使用系统 GTK 4.14 及以上版本，缺失或过旧时自动使用包内 GTK。动态背景使用系统 GStreamer 和相应的视频解码插件。缺少系统 GIO 时，启动器使用包内 GIO 扫描插件。支持 x86_64 Linux，构建基线为 Ubuntu 24.04，要求 glibc 2.38 或更新版本及桌面图形库。启动游戏另需本机已有的 Proton。
 
 ```bash
 chmod +x Oddward-*.AppImage
