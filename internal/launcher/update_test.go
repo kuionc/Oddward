@@ -93,6 +93,32 @@ func updatableShell(t *testing.T, f *fakeUpdates, w, h int) (*Shell, *ui.Tester)
 	return s, tt
 }
 
+func TestUpdateExternalOpensVerifiedRelease(t *testing.T) {
+	f := &fakeUpdates{offer: UpdateOffer{Version: "0.2.0", Notes: "修复启动问题", Size: 8 << 20, Newer: true}}
+	m := settled(state.Ready)
+	m.Update = state.UpdateState{Phase: state.SelfUpdateIdle, Current: "0.1.0", External: true}
+	s := NewShell(m)
+	t.Cleanup(s.Dispose)
+	s.UpdateBackend = f
+	var opened string
+	s.OpenURL = func(url string) { opened = url }
+	tt := ui.NewTester(s.View, 1120, 680)
+	tt.Frame()
+	waitFor(t, tt, "update check", func() bool { return s.Model.Update.Phase == state.SelfUpdateAvailable })
+	if err := tt.Click("Oddward 新版本 v0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText("更新体积") || tt.HasText("立即更新") || !tt.HasText("修复启动问题") {
+		t.Fatal("expected the notes without a Windows download")
+	}
+	if err := tt.Click("下载 Linux 发行包"); err != nil {
+		t.Fatal(err)
+	}
+	if opened != "https://github.com/nerv-base/Oddward/releases/tag/v0.2.0" || f.count(&f.stages) != 0 {
+		t.Fatalf("opened %q, staged %d", opened, f.count(&f.stages))
+	}
+}
+
 func TestUpdatePillWalksTheReleaseToARestart(t *testing.T) {
 	f := &fakeUpdates{offer: UpdateOffer{Version: "0.2.0", Notes: "修复了若干问题", Size: 8 << 20, Newer: true}, restartOK: true}
 	s, tt := updatableShell(t, f, 1280, 720)
@@ -388,6 +414,15 @@ func solidCoverPNG(t *testing.T, w, h int, c color.RGBA) []byte {
 }
 
 func TestUpdateOfferRendersDualPaneMarkdownAndFramedCover(t *testing.T) {
+	checkUpdateOfferWithCover(t, false)
+}
+
+func TestUpdateExternalCompactCoverAndDownloadButton(t *testing.T) {
+	checkUpdateOfferWithCover(t, true)
+}
+
+func checkUpdateOfferWithCover(t *testing.T, external bool) {
+	t.Helper()
 	coverURL := "https://raw.githubusercontent.com/nerv-base/Oddward/v0.4.1/docs/screenshots/oddward-v0.4.1-cover.png"
 	coverShade := color.RGBA{R: 35, G: 215, B: 115, A: 255}
 	notesBackend := &fakeUpdateNotes{
@@ -409,6 +444,7 @@ func TestUpdateOfferRendersDualPaneMarkdownAndFramedCover(t *testing.T) {
 		restartOK: true,
 	}
 	s, tt := updatableShell(t, f, 1280, 720)
+	s.Model.Update.External = external
 	s.UpdateNotesBackend = notesBackend
 	var openedURL string
 	s.OpenURL = func(raw string) { openedURL = raw }
@@ -450,7 +486,23 @@ func TestUpdateOfferRendersDualPaneMarkdownAndFramedCover(t *testing.T) {
 		t.Fatal("expected cover illustration pixels inside update dialog")
 	}
 
-	if err := tt.Click("在 GitHub 查看 Release"); err != nil {
+	link := "在 GitHub 查看 Release"
+	if external {
+		link = "下载 Linux 发行包"
+		cover, ok := tt.AccessByRole(ui.RoleImage, "测试插画")
+		if !ok || !near(cover.Bounds.H, updatePosterCompactHeight, 2) {
+			t.Fatalf("compact cover: found=%v bounds=%+v", ok, cover.Bounds)
+		}
+		button, ok := tt.AccessByRole(ui.RoleButton, link)
+		b, d := button.Bounds, dialog.Bounds
+		if !ok || b.X < d.X || b.X+b.W > d.X+d.W || b.Y < cover.Bounds.Y+cover.Bounds.H || b.Y+b.H > d.Y+d.H {
+			t.Fatalf("download button: found=%v bounds=%+v dialog=%+v", ok, b, d)
+		}
+		if !tt.HasText("请选择原安装格式，AUR 用户请用包管理器升级。") {
+			t.Fatal("missing Linux upgrade instructions")
+		}
+	}
+	if err := tt.Click(link); err != nil {
 		t.Fatal(err)
 	}
 	if openedURL != "https://github.com/nerv-base/Oddward/releases/tag/v0.4.1" {

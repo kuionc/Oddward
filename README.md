@@ -40,7 +40,11 @@ Linux 版本提供启动器主界面、Proton 启动与原生登录窗口、本�
 
 Linux 使用 XDG 目录：设置、`radio.json` 与 `proton.json` 位于 `$XDG_CONFIG_HOME/oddward`，数据库、账号、下载状态、默认 Prefix（`prefix/nte`）与相册自定义背景位于 `$XDG_DATA_HOME/oddward`，主题/公告/抽卡图标/相册缩略图缓存位于 `$XDG_CACHE_HOME/oddward/cache`；游戏默认安装到 `~/Games/NevernessToEverness`。仅当存在有效 home 且上述数据、配置、缓存目录均通过私有目录安全检查时才启用磁盘持久化；否则使用内存会话。
 
-**下载试用**　从 [Linux CI](https://github.com/nerv-base/Oddward/actions/workflows/linux.yml) 下载 x86_64 构件，解压后在构件目录执行 `sha256sum -c SHA256SUMS.txt`。所有包都包含 Windows 登录助手 `cnhelper.exe`，启动游戏另需已有的 Proton。动态背景使用系统 GStreamer 和相应的视频解码插件。
+**下载与升级**　Windows 和 Linux x86_64 共用版本号和[发行页](https://github.com/nerv-base/Oddward/releases)。选择含 Linux 附件的版本，推荐下载 `Oddward-<版本>-x86_64.AppImage`。同时下载 `SHA256SUMS.txt`，在同一目录运行 `sha256sum --check --ignore-missing SHA256SUMS.txt`，确认所选文件显示 `OK`。所有 Linux 包都包含 Windows 登录助手 `cnhelper.exe`，启动游戏另需已有的 Proton。动态背景使用系统 GStreamer 和相应的视频解码插件。
+
+Linux 发行版支持启动时检查更新、忽略版本和「关于 → 更新日志」。点击「下载 Linux 发行包」打开对应版本的发行页。AppImage 和 tar.gz 用户退出后替换文件或整个程序目录，DEB 和 RPM 用户安装对应的新包，AUR 用户通过原包管理工具升级。
+
+**开发快照**　[Linux CI](https://github.com/nerv-base/Oddward/actions/workflows/linux.yml) 提供两组测试构件，解压后在构件目录执行 `sha256sum -c SHA256SUMS.txt`。
 
 - `oddward-linux-amd64-*` 提供 AppImage、tar.gz、DEB 和 RPM。Ubuntu / Debian 可用 `sudo apt install ./oddward_*_amd64.deb`，Fedora 可用 `sudo dnf install ./oddward-*-1.x86_64.rpm`。原生包要求系统 GTK ≥ 4.14。
 - `oddward-arch-x86_64-*` 提供 Arch 的 `oddward-bin` 二进制包和 `oddward` 源码构建包，附两套 PKGBUILD、.SRCINFO 和构建归档。任选一种安装，详见[原生包说明](docs/building.md#linux-原生包)。
@@ -76,7 +80,7 @@ chmod +x Oddward-*.AppImage
 - 胶囊上方是游戏时长与账号条：左侧提供离线**游戏时长**胶囊（平时显示累计时长，游戏运行时显示实时本次计时），点击可展开紧凑概览与近 7 天趋势卡，并打开完整统计面板查看今日/本周/本月/累计时长、启动次数、单次最长、近 7/30 天折线图、按小时统计的游玩时段唱盘和年度热力图。电台主题另有「月度日历」和「游玩记录」两个独立页签（删除后 10 秒内可撤销，支持 JSON/CSV 导出；仅统计通过 Oddward 启动的会话）；右侧显示已关联角色的体力胶囊与下次登录会使用的已保存账号，可切换、重命名或删除，添加账号仍然通过启动游戏后的登录窗口完成。
 - 点击启动区上方的账号名可切换下次登录使用的账号。电台首页在没有保存账号时显示「游戏账号」和添加说明。点击顶栏铃铛使用 NotificationCenter 覆盖层从右侧打开通知列表，关闭时保留当前页面。电台游戏数据页的角色头像使用独立的 256 像素解码缓存，与抽卡页共用原始文件。启动区齿轮打开居中的游戏管理弹窗，可查看安装目录和版本、切换画质包或重新校验。「管理语音包」进入二级页面，「统计占用」单独弹窗显示游戏存储明细。迁移、清理缓存和删除游玩记录均需在弹窗中确认。顶栏「下载与网络」直达传输策略。左下角齿轮打开启动器设置。
 - 关闭窗口默认最小化到托盘，可在「常规」里改为直接询问是否退出；托盘图标可以重新打开主界面或退出 Oddward。「常规」同时提供按当前已关联账号单独保存的「塔吉多会话」选项（登录失效时自动恢复、后台低频保持塔吉多登录，均默认关闭）。
-- 检测到启动器新版本时，顶栏会出现更新入口，点击可在双栏更新弹窗里浏览 Markdown 更新公告与头图插画、下载并验签更新；更新重启后首次启动默认弹出本次更新内容（跨版本会自动合并期间版本的说明），也可在「关于 → 更新日志」随时翻看，或在「常规」设置中开关自动提示。
+- 启动器验签更新清单并发现新版本后，顶栏会出现更新入口，点击可浏览 Markdown 公告与头图插画。Windows 安装版可在弹窗中下载更新，启动器逐文件校验后切换版本。Linux 发行版可打开对应发行页下载原格式的包，AUR 用户通过包管理器升级。升级后首次启动默认显示本次更新内容，跨版本时会合并期间各版说明。可在「关于 → 更新日志」随时翻看，或在「常规」设置中开关自动提示。
 
 ## 游戏下载与更新
 
