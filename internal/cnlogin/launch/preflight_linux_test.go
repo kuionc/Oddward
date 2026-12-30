@@ -422,3 +422,42 @@ func TestResolveInstallRootRejectsUnsupportedSelections(t *testing.T) {
 		t.Fatalf("stray executable error = %v, want ErrFilesMissing", err)
 	}
 }
+
+func TestExplicitPrefixPreflightDoesNotFallBackToInferredPrefix(t *testing.T) {
+	f := newLinuxInstall(t)
+	prefixB := filepath.Join(t.TempDir(), "prefixB")
+	writeLinuxTestFile(t, filepath.Join(prefixB, "drive_c", "placeholder"), "not the game")
+	if _, err := InspectLocalWithPrefix(context.Background(), f.root, prefixB); !errors.Is(err, ErrFilesMissing) {
+		t.Fatalf("InspectLocalWithPrefix with explicit empty prefix B error = %v, want ErrFilesMissing", err)
+	}
+	if err := ValidateLayoutLaunchWithPrefix(f.root, "fhd", prefixB); !errors.Is(err, ErrFilesMissing) {
+		t.Fatalf("ValidateLayoutLaunchWithPrefix with explicit empty prefix B error = %v, want ErrFilesMissing", err)
+	}
+	if _, err := InspectLocalWithPrefix(context.Background(), f.root, ""); err != nil {
+		t.Fatalf("unspecified prefix should still infer the enclosing prefix: %v", err)
+	}
+}
+
+func TestBrokenDosdevicesMappingIsWindowsRootMismatch(t *testing.T) {
+	f := newLinuxInstall(t)
+	if err := os.MkdirAll(filepath.Join(f.prefix, "dosdevices"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing-target"), filepath.Join(f.prefix, "dosdevices", "c:")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectLocalWithPrefix(context.Background(), f.root, f.prefix); !errors.Is(err, ErrWindowsRootMismatch) || errors.Is(err, ErrFilesMissing) {
+		t.Fatalf("InspectLocalWithPrefix broken dosdevices error = %v, want ErrWindowsRootMismatch only", err)
+	}
+	if err := ValidateLayoutLaunchWithPrefix(f.root, "fhd", f.prefix); !errors.Is(err, ErrWindowsRootMismatch) || errors.Is(err, ErrFilesMissing) {
+		t.Fatalf("ValidateLayoutLaunchWithPrefix broken dosdevices error = %v, want ErrWindowsRootMismatch only", err)
+	}
+	// An ordinary missing bridge/pointer remains ErrFilesMissing.
+	f2 := newLinuxInstall(t)
+	if err := os.Remove(f2.bridge); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectLocalWithPrefix(context.Background(), f2.root, f2.prefix); !errors.Is(err, ErrFilesMissing) || errors.Is(err, ErrWindowsRootMismatch) {
+		t.Fatalf("InspectLocalWithPrefix missing bridge error = %v, want ErrFilesMissing", err)
+	}
+}

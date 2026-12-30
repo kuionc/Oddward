@@ -138,6 +138,17 @@ func TestNativeQuitConfirmation(t *testing.T) {
 		t.Fatal("confirm close failed")
 	}
 }
+func TestNativeCloseButtonUsesPlatformRequestClose(t *testing.T) {
+	s := NewShell(settled(state.Ready))
+	t.Cleanup(s.Dispose)
+	calls := 0
+	s.RequestClose = func() { calls++ }
+	tt := ui.NewTester(s.View, 1280, 720)
+	if clickFailed(tt, "关闭窗口") || calls != 1 || s.Model.Closed {
+		t.Fatalf("platform close hook calls=%d closed=%v", calls, s.Model.Closed)
+	}
+}
+
 func TestNativeSystemReducedMotionIsProjected(t *testing.T) {
 	s := NewShell(send(settled(state.Ready), state.MediaReady))
 	t.Cleanup(s.Dispose)

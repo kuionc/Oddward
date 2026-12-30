@@ -212,6 +212,8 @@ type Shell struct {
 	Minimize        func()
 	Maximize        func()
 	CloseWindow     func()
+	// RequestClose handles the in-window close button; nil dispatches RequestQuit.
+	RequestClose func()
 	// HideWindow keeps Oddward running in the tray; OpenFolder reveals a
 	// folder in Explorer. Both are nil in tests and headless builds.
 	HideWindow func()

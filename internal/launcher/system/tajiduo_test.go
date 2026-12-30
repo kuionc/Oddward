@@ -329,3 +329,58 @@ func TestTajiduoStatusOffersRelinkForCorruptAttachment(t *testing.T) {
 		t.Fatalf("relinked attachment not readable: %+v %v", status, err)
 	}
 }
+
+type tajiduoKindProtector struct {
+	tajiduoTestProtector
+	protection string
+	storage    string
+}
+
+func (p tajiduoKindProtector) ProtectionKind() string { return p.protection }
+func (p tajiduoKindProtector) StorageKind() string    { return p.storage }
+
+func TestTajiduoLoginSavedProtectionMismatchIsAccountUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	db := dbtest.OpenAt(t, dir)
+	oldStore, err := accounts.Open(db, filepath.Join(dir, "accounts"), tajiduoKindProtector{
+		protection: "SecretService-AES256GCM-v1", storage: "secret-service",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := oldStore.Save(accounts.Account{Label: "138****0000"}, accounts.Secret{
+		DeviceID: strings.Repeat("a", 32), ChannelUID: "42", ChannelToken: "fake-game-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newStore, err := accounts.Open(db, filepath.Join(dir, "accounts"), tajiduoKindProtector{
+		protection: "Bitwarden-AES256GCM-v1", storage: "bitwarden",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := tajiduo.NewClient(tajiduo.Config{HTTPClient: http.DefaultClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := NewTajiduoBackend(db, newStore, client, nil, nil)
+	t.Cleanup(backend.Close)
+	err = backend.LoginSaved(t.Context(), account.ID)
+	var failure launcher.WishLinkError
+	if !errors.As(err, &failure) || failure.Kind != state.WishLinkAccountUnreadable {
+		t.Fatalf("LoginSaved error = %v, want WishLinkAccountUnreadable", err)
+	}
+}
+
+func TestTajiduoAccountReadErrorsMapToAccountUnreadable(t *testing.T) {
+	for _, err := range []error{accounts.ErrKeyUnavailable, accounts.ErrUnlock, accounts.ErrCorrupt, accounts.ErrNotFound} {
+		var failure launcher.WishLinkError
+		if got := tajiduoFailure(err); !errors.As(got, &failure) || failure.Kind != state.WishLinkAccountUnreadable {
+			t.Errorf("tajiduoFailure(%v) = %v, want WishLinkAccountUnreadable", err, got)
+		}
+	}
+	if failure := tajiduoFailure(errors.New("disk full")); failure.(launcher.WishLinkError).Kind != state.WishLinkStorage {
+		t.Errorf("generic storage error mapped to %v", failure)
+	}
+}

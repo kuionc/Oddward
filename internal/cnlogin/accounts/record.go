@@ -195,7 +195,7 @@ func parseRecordBytes(raw []byte) (record, error) {
 		return bad("secret")
 	}
 	return record{
-		Account:     Account{ID: f.ID, Label: f.Label, SavedAt: savedAt.UTC()},
+		Account:     Account{ID: f.ID, Label: f.Label, SavedAt: savedAt.UTC(), Protection: f.Protection},
 		kind:        f.Protection,
 		identityKey: f.IdentityKey,
 		wrapped:     blob[:n:n],

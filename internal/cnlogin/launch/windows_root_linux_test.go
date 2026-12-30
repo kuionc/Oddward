@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nerv-base/Oddward/internal/cnlogin/winepath"
 )
 
 func windowsRootFixture(t *testing.T) (prefixA, prefixB, root string) {
@@ -181,5 +183,65 @@ func TestResolveWindowsRootAllowsUninitializedDefaultPrefix(t *testing.T) {
 	writeLinuxTestFile(t, filepath.Join(patcherConfig, "fhd", "PatcherConfig.json"), `{"appId":"1289"}`)
 	if info, err := InspectLocalWithPrefix(context.Background(), f.root, prefix); err != nil || info.Bridge != f.bridge {
 		t.Fatalf("first launch preflight with uninitialized prefix = %+v, %v", info, err)
+	}
+}
+
+func TestResolveWindowsRootAutoMappingUsesRemappedDRive(t *testing.T) {
+	base := t.TempDir()
+	prefix := filepath.Join(base, "prefix")
+	if err := os.MkdirAll(filepath.Join(prefix, "drive_c"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(prefix, "dosdevices"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	zTarget := filepath.Join(base, "z-target")
+	if err := os.MkdirAll(zTarget, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(zTarget, filepath.Join(prefix, "dosdevices", "z:")); err != nil {
+		t.Fatal(err)
+	}
+	installParent := filepath.Join(base, "d-drive")
+	root := filepath.Join(installParent, "Games", "NTE")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(installParent, filepath.Join(prefix, "dosdevices", "d:")); err != nil {
+		t.Fatal(err)
+	}
+	want := `D:\Games\NTE`
+	if got, err := ResolveWindowsRoot(root, prefix, ""); err != nil || got != want {
+		t.Fatalf("auto D: mapping = %q, %v; want %q", got, err, want)
+	}
+	if got, err := ResolveWindowsRoot(root, prefix, want); err != nil || got != want {
+		t.Fatalf("explicit D: mapping = %q, %v; want %q", got, err, want)
+	}
+	if got, err := winepath.HostToWindows(prefix, root); err != nil || got != want {
+		t.Fatalf("shared host mapping = %q, %v; want %q", got, err, want)
+	}
+}
+
+func TestResolveWindowsRootAutoMappingStillRejectsBrokenMapping(t *testing.T) {
+	base := t.TempDir()
+	prefix := filepath.Join(base, "prefix")
+	if err := os.MkdirAll(filepath.Join(prefix, "drive_c"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(prefix, "dosdevices"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "missing"), filepath.Join(prefix, "dosdevices", "z:")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(prefix, "dosdevices", "d:"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "Games", "NTE")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveWindowsRoot(root, prefix, ""); !errors.Is(err, ErrWindowsRootMismatch) {
+		t.Fatalf("broken Z mapping auto error = %v, want ErrWindowsRootMismatch", err)
 	}
 }

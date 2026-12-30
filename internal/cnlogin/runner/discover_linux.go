@@ -22,15 +22,24 @@ var steamRoots = []string{
 	".var/app/com.valvesoftware.Steam/data/Steam",
 }
 
+// systemCompatibilityTools are the system-wide compatibility tool directories
+// used by distro-packaged Steam. User-local directories still take precedence
+// when candidates have the same priority.
+var systemCompatibilityTools = []string{
+	"/usr/share/steam/compatibilitytools.d",
+	"/usr/local/share/steam/compatibilitytools.d",
+}
+
 // DiscoverProton scans common Steam locations under the current user's home
-// for a Proton entry point. DW-Proton builds are preferred when present;
-// manual configuration remains possible and takes precedence when supplied.
+// and system-wide compatibility tool directories for a Proton entry point.
+// DW-Proton builds are preferred when present; manual configuration remains
+// possible and takes precedence when supplied.
 func DiscoverProton() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return "", fmt.Errorf("%w: home directory unavailable", ErrProton)
+	candidates, err := DiscoverProtons()
+	if err != nil {
+		return "", err
 	}
-	return findProtonIn(home)
+	return candidates[0], nil
 }
 
 // DiscoverProtons returns every executable Proton entry point found in the
@@ -43,7 +52,7 @@ func DiscoverProtons() ([]string, error) {
 	if !filepath.IsAbs(home) {
 		return nil, fmt.Errorf("%w: home directory must be absolute", ErrProton)
 	}
-	out := findProtonsIn(home)
+	out := findProtonsIn(home, systemCompatibilityTools...)
 	if len(out) == 0 {
 		return nil, fmt.Errorf("%w: no Proton installation found", ErrProton)
 	}
@@ -61,36 +70,53 @@ func findProtonIn(home string) (string, error) {
 	return candidates[0], nil
 }
 
-func findProtonsIn(home string) []string {
-	var candidates []string
+type protonCandidate struct {
+	path string
+	user bool
+}
+
+func findProtonsIn(home string, systemTools ...string) []string {
+	var candidates []protonCandidate
+	add := func(path string, user bool) {
+		candidates = append(candidates, protonCandidate{path: path, user: user})
+	}
 	for _, rel := range steamRoots {
 		root := filepath.Join(home, rel)
 		common := filepath.Join(root, "steamapps", "common")
 		for _, dir := range protonDirs(common, true) {
-			candidates = append(candidates, filepath.Join(common, dir, "proton"))
+			add(filepath.Join(common, dir, "proton"), true)
 		}
 		tools := filepath.Join(root, "compatibilitytools.d")
 		for _, dir := range protonDirs(tools, false) {
-			candidates = append(candidates, filepath.Join(tools, dir, "proton"))
+			add(filepath.Join(tools, dir, "proton"), true)
+		}
+	}
+	for _, tools := range systemTools {
+		for _, dir := range protonDirs(tools, false) {
+			add(filepath.Join(tools, dir, "proton"), false)
 		}
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		pi, pj := protonPriority(candidates[i]), protonPriority(candidates[j])
+		pi, pj := protonPriority(candidates[i].path), protonPriority(candidates[j].path)
 		if pi != pj {
 			return pi < pj
 		}
-		return candidates[i] < candidates[j]
+		if candidates[i].user != candidates[j].user {
+			return candidates[i].user
+		}
+		return candidates[i].path < candidates[j].path
 	})
 	seen := map[string]bool{}
-	out := candidates[:0]
+	out := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
-		if seen[candidate] {
+		canonical, err := filepath.EvalSymlinks(candidate.path)
+		if err != nil || seen[canonical] {
 			continue
 		}
-		seen[candidate] = true
-		info, err := os.Stat(candidate)
+		seen[canonical] = true
+		info, err := os.Stat(candidate.path)
 		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-			out = append(out, candidate)
+			out = append(out, candidate.path)
 		}
 	}
 	return out
@@ -116,7 +142,7 @@ func protonDirs(dir string, requireProtonPrefix bool) []string {
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
 			continue
 		}
 		if requireProtonPrefix && !strings.HasPrefix(entry.Name(), "Proton") {

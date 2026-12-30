@@ -2,9 +2,11 @@
 package launcher
 
 import (
+	"testing"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
-	"testing"
 )
 
 func TestWishLinkNoticeConsentAndEscape(t *testing.T) {
@@ -55,4 +57,43 @@ func TestWishLinkRoleListNeverBindsDuringRender(t *testing.T) {
 			t.Fatal("render bound a role")
 		}
 	}
+}
+
+func TestWishLinkAccountFailureShowsShortHintAndOpensStorage(t *testing.T) {
+	m := settled(state.Ready)
+	m.Page = state.WishAnalysis
+	m.Wish.Link = state.WishLinkState{
+		AccountID:   "synthetic-account",
+		Phase:       state.WishLinking,
+		ReturnPhase: state.WishLinkNone,
+		Step:        state.WishLinkNotice,
+		Failure:     state.WishLinkAccountUnreadable,
+	}
+	s := NewShell(m)
+	defer s.Dispose()
+	tt := ui.NewTester(func() { c := ui.Current(); c.SetTheme(s.theme); s.wishLinkOverlayMount() }, 1280, 720)
+	if !tt.HasText("无法读取已保存的游戏账号") {
+		t.Fatal("short account failure hint missing")
+	}
+	if tt.HasText("无法保存塔吉多关联，请重试") || tt.HasText("无法保存塔吉多关联，请重新关联") {
+		t.Fatal("saved-account unlock failure showed save-failure copy")
+	}
+	scrollButtonIntoView(t, tt, "账号存储设置")
+	if err := tt.Click("账号存储设置"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Model.Page != state.LauncherSettings || s.Model.SettingsSection != state.SettingsProton || s.Model.Overlay != state.NoOverlay {
+		t.Fatalf("after storage action page=%v section=%v overlay=%v", s.Model.Page, s.Model.SettingsSection, s.Model.Overlay)
+	}
+}
+
+func scrollButtonIntoView(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	box, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("missing %q", label)
+	}
+	tt.Scroll(ui.Point{X: 640, Y: 360}, 0, box.Y-360)
+	tt.Advance(time.Second)
+	tt.Frame()
 }

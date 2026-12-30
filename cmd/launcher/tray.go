@@ -47,15 +47,16 @@ func installTray(w *mygo.Window, s *launcher.Shell) {
 	tray.OnClick(show)
 }
 
-// launchFromTray asks the shell to run its primary action. If the action
-// needs user input (confirmation, missing path, an open overlay, or a busy
-// game session), show the launcher so the user can resolve it there.
+// launchFromTray asks the shell to start the game through its dedicated
+// launch-only action. Busy downloads, recovery, or any step that needs user
+// input (confirmation, missing path, an open overlay, a busy game session)
+// leave state untouched; show the launcher so the user can resolve it there
+// without accidentally pausing or changing a download.
 func launchFromTray(s *launcher.Shell, show func()) {
 	before := s.Model
-	s.Dispatch(state.Event{Kind: state.Primary})
+	s.Dispatch(state.Event{Kind: state.TrayLaunch})
 	next := s.Model
-	if next.Page != state.Home || next.Overlay != state.NoOverlay ||
-		(next.Managed.Phase == before.Managed.Phase && next.Download.Phase == before.Download.Phase) {
+	if next.Managed.Phase == before.Managed.Phase && next.Managed.Request == before.Managed.Request {
 		show()
 	}
 }

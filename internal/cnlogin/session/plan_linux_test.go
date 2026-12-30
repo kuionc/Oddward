@@ -276,6 +276,42 @@ func (p *fakeLinuxProcess) Terminate(time.Duration) error {
 	return nil
 }
 
+type contextLinuxHelperServer struct {
+	fakeLinuxHelperServer
+	accepted chan context.Context
+}
+
+func (s *contextLinuxHelperServer) Accept(ctx context.Context) (io.ReadWriteCloser, error) {
+	s.accepted <- ctx
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+type exitedLinuxHelperProcess struct {
+	done chan struct{}
+	err  error
+}
+
+func (p *exitedLinuxHelperProcess) Done() <-chan struct{} { return p.done }
+func (p *exitedLinuxHelperProcess) Wait() error           { return p.err }
+func (p *exitedLinuxHelperProcess) Terminate(time.Duration) error {
+	return nil
+}
+
+func TestAcceptLinuxHelperFailsFastWhenRunnerExitsNonzero(t *testing.T) {
+	done := make(chan struct{})
+	close(done)
+	srv := &contextLinuxHelperServer{accepted: make(chan context.Context, 1)}
+	proc := &exitedLinuxHelperProcess{done: done, err: errors.New("exit status 1")}
+	start := time.Now()
+	if _, err := acceptLinuxHelper(context.Background(), srv, proc); !errors.Is(err, runner.ErrProton) {
+		t.Fatalf("acceptLinuxHelper error = %v, want ErrProton", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("helper exit was not reported promptly")
+	}
+}
+
 func TestPlanStartUnobservedBrokerErrorKeepsHelperAlive(t *testing.T) {
 	prefix, root, helper := linuxSessionFixture(t)
 	oldListen, oldStart, oldBroker := listenLinuxHelper, startLinuxHelper, startLinuxBroker
@@ -332,6 +368,10 @@ func TestPlanStartUnobservedBrokerErrorKeepsHelperAlive(t *testing.T) {
 
 func TestPrepareWindowsRootMatchesSelectedPrefix(t *testing.T) {
 	_, root, helper := linuxSessionFixture(t)
+	// Use a Z: pointer so the install is launchable under the explicitly selected
+	// prefix as well; a C: pointer must not fall back to the original prefix.
+	writeLinuxSessionFile(t, filepath.Join(root, "fhd/Client/WindowsNoEditor/HT/Binaries/Win64/GameLauncher.config"),
+		"Z:"+strings.ReplaceAll(root, "/", `\`)+`\NTELauncher\WPGameClientSDK_64.dll`+"\n", 0o644)
 	otherPrefix := filepath.Join(t.TempDir(), "other-prefix")
 	if err := os.MkdirAll(filepath.Join(otherPrefix, "drive_c"), 0o750); err != nil {
 		t.Fatal(err)

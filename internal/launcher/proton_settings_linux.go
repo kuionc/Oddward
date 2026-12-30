@@ -6,6 +6,8 @@ package launcher
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -340,8 +342,23 @@ func accountStorageKindLabel(kind string) string {
 		return Localize("Bitwarden")
 	case "memory":
 		return Localize("内存会话（不持久化）")
+	case "dpapi":
+		return "DPAPI"
 	default:
 		return kind
+	}
+}
+
+func accountKeyLocation(kind string) string {
+	switch kind {
+	case "secret-service":
+		return Localize("系统密钥环（Secret Service）")
+	case "bitwarden":
+		return Localize("Bitwarden 安全笔记：") + "Oddward Accounts Master Key"
+	case "memory":
+		return Localize("未保存（内存会话）")
+	default:
+		return "—"
 	}
 }
 
@@ -359,9 +376,51 @@ func (s *Shell) accountBackendSection(sig *shellSignals) {
 			if a.Status.Override != "" {
 				ui.Text(Localize("已被")+a.Status.Override+Localize("覆盖，设置页保存的选择下次不带覆盖参数时生效。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
 			}
-			ui.Text(Localize("当前会话存储：")+accountStorageKindLabel(a.Status.ActiveStorageKind)).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
-			if a.Status.ActiveStorageKind == "memory" {
+			active := a.Status.ActiveStorageKind
+			ui.Text(Localize("当前会话存储：")+accountStorageKindLabel(active)).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
+			if active == "memory" {
 				ui.Text(Localize("当前为内存会话：账号不会持久化，塔吉多关联与抽卡同步不可用。")).Style(style.FontSize(12), style.TextColor(warning), style.LineHeight(1.45))
+			}
+			ui.Text(Localize("主密钥位置：")+accountKeyLocation(active)).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
+			if s.LocalDataDir != "" {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(10)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+						ui.Text(Localize("加密账号数据：")+filepath.Join(s.LocalDataDir, "oddward.db")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
+						ui.Text(Localize("账号镜像目录：")+filepath.Join(s.LocalDataDir, "accounts")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
+					})
+					s.quietButton("account-storage-open-folder", Localize("打开文件夹"), s.OpenFolder == nil).
+						Style(style.Height(32), style.Radius(16), style.Padding(0, 12)).
+						OnClick(func() {
+							if s.OpenFolder != nil {
+								s.OpenFolder(s.LocalDataDir)
+							}
+						})
+				})
+			}
+			if s.Model.HomeAccounts.Count > 0 {
+				ui.Text(Localize("已保存账号加密方式：")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.45))
+				mismatch := false
+				for i := 0; i < int(s.Model.HomeAccounts.Count); i++ {
+					account := s.Model.HomeAccounts.Accounts[i]
+					label := account.Label
+					if s.Model.Station.Privacy || label == "" {
+						label = fmt.Sprintf(Localize("账号 %d"), i+1)
+					}
+					backendLabel := accountStorageKindLabel(account.Protection)
+					if backendLabel == "" {
+						backendLabel = "—"
+					}
+					other := account.Protection != "" && active != "" && active != "memory" && account.Protection != active
+					color := muted
+					if other {
+						mismatch = true
+						color = warning
+					}
+					ui.Text(label+" — "+backendLabel).Style(style.FontSize(12), style.TextColor(color), style.LineHeight(1.45))
+				}
+				if mismatch {
+					ui.Text(Localize("有已保存账号由其他后端加密，当前无法读取。")).Style(style.FontSize(12), style.TextColor(warning), style.LineHeight(1.45))
+				}
 			}
 			ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Wrap(true)).Children(func() {
 				for _, option := range []string{"auto", "secret-service", "bitwarden"} {

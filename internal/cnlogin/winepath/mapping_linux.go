@@ -131,13 +131,16 @@ func existingDriveC(resolved string) string {
 	return ""
 }
 
-// HostToWindows maps an absolute host path to the Windows path seen inside
-// prefix. It prefers the prefix C drive, then Z, then any other mapped drive.
-// A remapped Z that no longer covers the host path fails closed.
-func HostToWindows(prefix, hostPath string) (string, error) {
+// MatchDrive finds the first mapped Windows drive that contains hostPath,
+// using the same preference order as HostToWindows: C, Z, then A-Y. It returns
+// the drive letter and the path relative to that drive's host base. Callers
+// that need a Windows path (HostToWindows, game-root resolution) share this
+// selection so they cannot disagree when Z: is remapped or only another drive
+// covers the installation.
+func MatchDrive(prefix, hostPath string) (byte, string, error) {
 	hostPath = strings.TrimSpace(hostPath)
 	if hostPath == "" || !filepath.IsAbs(hostPath) || strings.ContainsAny(hostPath, "\x00\r\n") {
-		return "", ErrInvalidPath
+		return 0, "", ErrInvalidPath
 	}
 	clean := filepath.Clean(hostPath)
 	// Compare canonical paths when the target exists, otherwise keep the clean
@@ -154,7 +157,7 @@ func HostToWindows(prefix, hostPath string) (string, error) {
 	for _, drive := range order {
 		base, ok, err := DriveBase(prefix, drive)
 		if err != nil {
-			return "", err
+			return 0, "", err
 		}
 		if !ok {
 			continue
@@ -163,12 +166,23 @@ func HostToWindows(prefix, hostPath string) (string, error) {
 		if rerr != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
-		if rel == "." {
-			return string(drive) + `:\`, nil
-		}
-		return string(drive) + `:\` + strings.ReplaceAll(rel, string(filepath.Separator), `\`), nil
+		return drive, rel, nil
 	}
-	return "", ErrInvalidPath
+	return 0, "", ErrInvalidPath
+}
+
+// HostToWindows maps an absolute host path to the Windows path seen inside
+// prefix. It prefers the prefix C drive, then Z, then any other mapped drive.
+// A remapped Z that no longer covers the host path fails closed.
+func HostToWindows(prefix, hostPath string) (string, error) {
+	drive, rel, err := MatchDrive(prefix, hostPath)
+	if err != nil {
+		return "", err
+	}
+	if rel == "." {
+		return string(drive) + `:\`, nil
+	}
+	return string(drive) + `:\` + strings.ReplaceAll(rel, string(filepath.Separator), `\`), nil
 }
 
 // WindowsToHost maps an absolute Windows drive path to its host path using the

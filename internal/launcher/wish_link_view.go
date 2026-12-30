@@ -88,6 +88,7 @@ func (s *Shell) wishLinkDialogMount() {
 								ui.Text(Localize("使用已保存的游戏账号可以直接关联塔吉多，无需短信；这会顶掉手机上已登录的塔吉多。也可以改用短信登录，手机号尚未注册时平台会自动创建账号。")).Style(style.FontSize(13), style.LineHeight(1.65))
 								ui.Text(Localize("Oddward 是非官方工具。仅保存加密的续期凭据，不保存短信验证码；使用前请在官方客户端阅读《用户协议》和《隐私政策》。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.6))
 								ui.Text(Localize("记录仅在你点击更新时获取；解除关联后，本地档案仍会保留。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.6))
+								ui.Text(Localize("关联凭据将加密保存到本机账号库。")).Style(style.FontSize(12), style.TextColor(muted), style.LineHeight(1.6))
 								ui.Row().Style(style.Width(style.Fill), style.Padding(10, 14), style.Radius(14), style.Background(style.RGBA(255, 255, 255, .05)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .09)), style.Gap(12), style.Align(style.Center)).Children(func() {
 									caption := ui.Text(Localize("我已阅读并同意")).Style(style.FontSize(14), style.FontWeight(500), style.Grow(1))
 									s.preferenceSwitch("wish-link-agree", caption, l.Agreed, false, state.WishLinkAgree)
@@ -206,7 +207,15 @@ func (s *Shell) wishLinkDialogMount() {
 						ui.Text(Localize("正在处理…")).Style(style.FontSize(13), style.TextColor(muted))
 					}
 					if l.Failure != state.WishLinkFailureNone {
-						ui.Text(wishLinkFailureText(l.Failure)).Style(style.FontSize(13), style.TextColor(warning), style.LineHeight(1.5))
+						ui.Column().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+							ui.Text(wishLinkFailureText(l.Failure)).Style(style.FontSize(13), style.TextColor(warning), style.LineHeight(1.5))
+							if l.Failure == state.WishLinkAccountUnreadable || l.Failure == state.WishLinkStorage {
+								s.quietButton("wish-link-account-storage", Localize("账号存储设置"), false).
+									Style(style.AlignSelf(style.Start), style.Height(32), style.Radius(16), style.Padding(0, 12)).
+									Role(ui.RoleButton).
+									OnClick(func() { s.openAccountStorageSettings() })
+							}
+						})
 					}
 				})
 			})
@@ -215,4 +224,12 @@ func (s *Shell) wishLinkDialogMount() {
 			s.Dispatch(state.Event{Kind: state.WishLinkCancel})
 		})
 	})
+}
+
+// openAccountStorageSettings closes the link dialog and jumps to the Linux
+// account storage card so a local unlock failure has one direct follow-up.
+func (s *Shell) openAccountStorageSettings() {
+	s.Dispatch(state.Event{Kind: state.WishLinkCancel})
+	s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+	s.selectSettingsSection(state.SettingsProton)
 }

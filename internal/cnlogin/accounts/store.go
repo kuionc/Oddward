@@ -96,6 +96,24 @@ type Account struct {
 	// decrypts under this user, and "needs-relink" when one exists but cannot
 	// be used.
 	TajiduoState string
+	// Protection names the protector that wrapped this record's data key.
+	// ProtectionBackend maps it to the desktop backend name shown in settings.
+	Protection string
+}
+
+// ProtectionBackend returns the desktop backend that holds this record's
+// master key: "secret-service", "bitwarden", "dpapi", or "" when unknown.
+func (a Account) ProtectionBackend() string {
+	switch a.Protection {
+	case protectionKindSecretService:
+		return "secret-service"
+	case protectionKindBitwarden:
+		return "bitwarden"
+	case protectionKind:
+		return "dpapi"
+	default:
+		return ""
+	}
 }
 
 // Store keeps the encrypted accounts in the database and mirrors them into dir

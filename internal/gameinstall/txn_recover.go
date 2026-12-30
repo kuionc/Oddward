@@ -200,14 +200,19 @@ func (s *Store) txnReadAt(root, work, folder string) ([]*txnJournal, error) {
 }
 func txnValidateJournal(j *txnJournal, root, work string) error {
 	key, err := InstallKey(root)
-	if err != nil || j.Schema != 2 || j.InstallKey != key || !txnIDValid(j.TxnID) || !strings.EqualFold(filepath.Clean(j.Root), filepath.Clean(root)) || !strings.EqualFold(filepath.Clean(j.WorkRoot), filepath.Clean(work)) || j.CreatedAt.IsZero() || j.Retention < 0 || j.Retention > 168*time.Hour {
+	if err != nil || (j.Schema != 2 && j.Schema != txnJournalSchema) || j.InstallKey != key || !txnIDValid(j.TxnID) || !strings.EqualFold(filepath.Clean(j.Root), filepath.Clean(root)) || !strings.EqualFold(filepath.Clean(j.WorkRoot), filepath.Clean(work)) || j.CreatedAt.IsZero() || j.Retention < 0 || j.Retention > 168*time.Hour {
 		return ErrInvalidState
 	}
 	if j.Kind != "update" && j.Kind != "install" {
 		return ErrInvalidState
 	}
+	if j.Schema >= txnJournalSchema {
+		if j.OfficialMetadata != nil || j.OfficialMetadataPlan != (j.OfficialMetadataDigest != "") {
+			return ErrInvalidState
+		}
+	}
 	switch j.Phase {
-	case "preparing", "staged", "committing", "committed", "rolling_back", "cleanup_pending":
+	case "preparing", "staged", "committing", "committed", "rolling_back", "rolled_back", "cleanup_pending":
 	default:
 		return ErrInvalidState
 	}
@@ -372,6 +377,9 @@ func (s *Store) txnRecoverOne(ctx context.Context, r *txnRoots, j *txnJournal, g
 		return RecoveryStatus{State: record.State, TxnID: j.TxnID, Action: "discarded"}, nil
 	}
 	if j.Phase == "staged" {
+		if j.Kind == "update" && (j.Schema < txnJournalSchema || txnStagedUpdateMetadataPlanInvalid(r.work, j)) {
+			return s.txnRollback(ctx, r, j, record, guard)
+		}
 		if err := txnValidateBeforeCommit(ctx, r, j, nil); err != nil {
 			return txnRequired(err)
 		}
@@ -380,12 +388,28 @@ func (s *Store) txnRecoverOne(ctx context.Context, r *txnRoots, j *txnJournal, g
 	if j.Phase == "committed" {
 		return txnRequired(errors.New("committed journal without matching publication"))
 	}
+	if j.Phase == "rolled_back" {
+		// The filesystem, created directories and official metadata are already
+		// restored and synced. Only idempotent removal of leftover transaction
+		// evidence remains; metadata backups may be missing by design.
+		if err := guard(ctx); err != nil {
+			return txnRequired(err)
+		}
+		if err := s.txnClear(ctx, r, j, TxnInput{}, false, nil); err != nil {
+			return txnRequired(err)
+		}
+		return RecoveryStatus{State: record.State, TxnID: j.TxnID, Action: "rolled_back"}, nil
+	}
+	return s.txnRollback(ctx, r, j, record, guard)
+}
+func (s *Store) txnRollback(ctx context.Context, r *txnRoots, j *txnJournal, record InstallRecord, guard func(context.Context) error) (RecoveryStatus, error) {
 	// Validate every old and candidate hash before the first rollback mutation.
 	// Missing or conflicting backup evidence keeps the entire journal in place.
 	if err := txnValidateRollback(ctx, r, j); err != nil {
 		return txnRequired(err)
 	}
 	var metadataBackup *OfficialMetadataBackup
+	var err error
 	if j.OfficialMetadataBackup {
 		metadataBackup, err = LoadOfficialMetadataBackup(j.Root, r.work, txnMetadataDir(j))
 		if err != nil {
@@ -459,6 +483,13 @@ func (s *Store) txnRecoverOne(ctx context.Context, r *txnRoots, j *txnJournal, g
 		}
 	}
 	if err := syncInstallParents(r.install, j); err != nil {
+		return txnRequired(err)
+	}
+	// Persist completion before deleting backups/metadata so a later cleanup
+	// failure can resume as an idempotent purge instead of re-validating
+	// rollback evidence that is intentionally gone.
+	j.Phase = "rolled_back"
+	if err := s.txnSave(j); err != nil {
 		return txnRequired(err)
 	}
 	if err := s.txnClear(ctx, r, j, TxnInput{}, false, nil); err != nil {
@@ -810,6 +841,14 @@ func (s *Store) txnClear(ctx context.Context, r *txnRoots, j *txnJournal, in Txn
 	if published {
 		if err := txnCleanupRebuild(ctx, r, j, ledger); err != nil {
 			return err
+		}
+	}
+	for _, name := range []string{txnMetadataPlanTemp(j), txnMetadataPlanName(j)} {
+		if err := txnSafe(r.work, name, true); err != nil {
+			return err
+		}
+		if err := r.work.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return txnCleanupIO{err}
 		}
 	}
 	for _, dir := range []string{"staged", "backup", "pruned", "rebuild", "metadata", ""} {

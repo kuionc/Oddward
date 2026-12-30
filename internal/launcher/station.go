@@ -59,7 +59,7 @@ type stationTasks struct {
 func (s *Shell) stationWindow(previous state.Model) {
 	p := s.Model.Managed
 	// 仅认领本次成功启动后由我们收起的窗口。观察丢失不代表游戏已退出。
-	if previous.Managed.Phase == state.ManagedStarting && p.Phase == state.ManagedRunning && s.Model.Station.HideOnLaunch && s.HideWindow != nil && s.ShowWindow != nil {
+	if previous.Managed.Phase == state.ManagedStarting && p.Phase == state.ManagedRunning && s.Model.Station.HideOnLaunch && s.TrayUsable() && s.HideWindow != nil && s.ShowWindow != nil {
 		if s.WindowVisible == nil || s.WindowVisible() {
 			s.station.hidden = true
 			s.station.hiddenRequest = p.Request

@@ -66,6 +66,32 @@ func TestLinuxWindowCloseHidesToTrayAndFallsBackToQuitWithoutTrayHost(t *testing
 	}
 }
 
+func TestLinuxCloseButtonHidesToTrayOrQuits(t *testing.T) {
+	shell := launcher.NewShell(state.InitialNormal())
+	t.Cleanup(shell.Dispose)
+	shell.Model.Managed.Phase = state.ManagedReady
+	shell.Model.CloseToTray = true
+	shell.TrayAvailable = func() bool { return true }
+	w := &fakeCloseWindow{fakeLinuxLauncherWindow: fakeLinuxLauncherWindow{visible: true}}
+	installLinuxWindowClose(w, shell, nil)
+	if shell.RequestClose == nil {
+		t.Fatal("close button handler was not installed")
+	}
+
+	shell.RequestClose()
+	if !w.hidden || w.visible || w.closed || shell.Model.Closed {
+		t.Fatalf("close button with tray did not hide window: hidden=%v visible=%v closed=%v modelClosed=%v",
+			w.hidden, w.visible, w.closed, shell.Model.Closed)
+	}
+
+	shell.Model.CloseToTray = false
+	w.visible = true
+	shell.RequestClose()
+	if !shell.Model.Closed || shell.Model.Overlay == state.ConfirmQuit {
+		t.Fatalf("close button without close-to-tray did not request quit: closed=%v overlay=%v", shell.Model.Closed, shell.Model.Overlay)
+	}
+}
+
 func TestLaunchFromTrayShowsWindowWhenPrimaryNeedsUI(t *testing.T) {
 	shell := launcher.NewShell(state.InitialNormal())
 	t.Cleanup(shell.Dispose)

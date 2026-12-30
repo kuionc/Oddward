@@ -29,27 +29,21 @@ func observeDownloadProcessesAt(ctx context.Context, procRoot string) (downloadP
 			continue
 		}
 		dir := filepath.Join(procRoot, entry.Name())
-		names := make([]string, 0, 6)
-		if comm, err := os.ReadFile(filepath.Join(dir, "comm")); err == nil {
-			names = append(names, strings.TrimSpace(string(comm)))
+		comm, _ := os.ReadFile(filepath.Join(dir, "comm"))
+		cmdline, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
+		game, official := classifyDownloadProcess(strings.TrimSpace(string(comm)), string(cmdline))
+		if !game && !official {
+			continue
 		}
-		if cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {
-			for _, arg := range strings.Split(string(cmdline), "\x00") {
-				if arg == "" {
-					continue
-				}
-				arg = strings.ReplaceAll(arg, `\`, "/")
-				names = append(names, pathBase(arg))
+		// A zombie still has a comm but no longer owns open files.
+		if stat, err := os.ReadFile(filepath.Join(dir, "stat")); err == nil {
+			text := string(stat)
+			if i := strings.LastIndexByte(text, ')'); i >= 0 && i+2 < len(text) && (text[i+2] == 'Z' || text[i+2] == 'X') {
+				continue
 			}
 		}
-		for _, name := range names {
-			switch strings.ToLower(name) {
-			case "htgame.exe":
-				result.game = true
-			case "ntegame.exe", "ntebrowser.exe", "nteupdate.exe", "ntelauncher.exe":
-				result.official = true
-			}
-		}
+		result.game = result.game || game
+		result.official = result.official || official
 	}
 	return result, nil
 }
@@ -68,4 +62,47 @@ func isNumericName(name string) bool {
 
 func pathBase(name string) string {
 	return filepath.Base(strings.TrimRight(name, "/"))
+}
+
+// classifyDownloadProcess marks only the executable slot of known Wine/Proton
+// invocations. File arguments to tools such as cp or sha256sum are data, not
+// running game executables.
+func classifyDownloadProcess(comm, cmdline string) (game, official bool) {
+	name := func(s string) string {
+		return strings.ToLower(pathBase(strings.ReplaceAll(s, `\`, "/")))
+	}
+	mark := func(s string) {
+		switch name(s) {
+		case "htgame.exe":
+			game = true
+		case "ntegame.exe", "ntebrowser.exe", "nteupdate.exe", "ntelauncher.exe":
+			official = true
+		}
+	}
+	mark(comm)
+	exe, rest, _ := strings.Cut(cmdline, "\x00")
+	mark(exe)
+	next := func() string {
+		var s string
+		s, rest, _ = strings.Cut(rest, "\x00")
+		return s
+	}
+	tool := name(exe)
+	if strings.HasPrefix(tool, "python") {
+		tool = name(next())
+	}
+	switch tool {
+	case "proton":
+		switch next() {
+		case "run", "waitforexitandrun", "runinprefix":
+			mark(next())
+		}
+	case "wine-preloader", "wine64-preloader", "wine", "wine64", "wine-staging", "wine64-staging":
+		arg := next()
+		if name(arg) == "wine64" || name(arg) == "wine" {
+			arg = next()
+		}
+		mark(arg)
+	}
+	return game, official
 }

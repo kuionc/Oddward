@@ -7,6 +7,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -94,6 +95,41 @@ func (p *Plan) Summary() string {
 		"，NTEGame.exe " + shortHash(info.Profile.LauncherSHA256) + "…）"
 }
 
+// acceptLinuxHelper reports a helper that exits nonzero before the IPC
+// handshake as a startup failure instead of waiting for the full timeout. A
+// zero exit is left alone because a wrapper may detach the real helper.
+func acceptLinuxHelper(ctx context.Context, server linuxHelperServer, proc linuxHelperProcess) (io.ReadWriteCloser, error) {
+	observed, ok := proc.(interface {
+		Done() <-chan struct{}
+		Wait() error
+	})
+	if !ok {
+		return server.Accept(ctx)
+	}
+	handshake, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		select {
+		case <-handshake.Done():
+		case <-observed.Done():
+			if err := observed.Wait(); err != nil {
+				cancel(fmt.Errorf("%w: runner exited before helper handshake: %w", runner.ErrProton, err))
+			}
+		}
+	}()
+	conn, err := server.Accept(handshake)
+	cancel(nil)
+	<-finished
+	if err != nil && errors.Is(err, context.Canceled) {
+		if cause := context.Cause(handshake); cause != nil {
+			return nil, cause
+		}
+	}
+	return conn, err
+}
+
 // Start launches cnhelper.exe through Proton, completes the helper IPC
 // handshake and asks the helper to start the game inside the prefix.
 func (p *Plan) Start(ctx context.Context) (*Session, error) {
@@ -134,7 +170,7 @@ func (p *Plan) Start(ctx context.Context) (*Session, error) {
 		_ = server.Close()
 		_ = proc.Terminate(2 * time.Second)
 	}
-	conn, err := server.Accept(ctx)
+	conn, err := acceptLinuxHelper(ctx, server, proc)
 	if err != nil {
 		cleanup()
 		return nil, err

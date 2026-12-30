@@ -233,3 +233,45 @@ func TestProtonSettingsShowsLinuxAccountBackendCardAndSaves(t *testing.T) {
 		t.Fatal("missing Bitwarden available summary")
 	}
 }
+
+func TestAccountBackendCardShowsStorageLocationsAndAccountBackends(t *testing.T) {
+	m := protonSettingsFixture()
+	m.Station.Privacy = false
+	m.HomeAccounts.Count = 1
+	m.HomeAccounts.Accounts[0] = state.SavedAccount{ID: "saved-1", Label: "测试账号", Protection: "secret-service"}
+	m.Proton.Account = state.AccountBackendState{
+		Loaded: true,
+		Status: state.AccountBackendStatus{
+			Stored: "bitwarden", Effective: "bitwarden", ActiveStorageKind: "bitwarden",
+			BitwardenAvailable: true, BitwardenSummary: "已解锁",
+		},
+	}
+	s := NewShell(m)
+	t.Cleanup(s.Dispose)
+	s.LocalDataDir = "/tmp/oddward-data"
+	opened := ""
+	s.OpenFolder = func(path string) { opened = path }
+	tt := ui.NewTester(s.View, 1280, 2400)
+	s.Dispatch(state.Event{Kind: state.Navigate, Page: state.LauncherSettings})
+	s.selectSettingsSection(state.SettingsProton)
+	tt.Frame()
+	for _, want := range []string{
+		"主密钥位置：Bitwarden 安全笔记：Oddward Accounts Master Key",
+		"加密账号数据：/tmp/oddward-data/oddward.db",
+		"账号镜像目录：/tmp/oddward-data/accounts",
+		"已保存账号加密方式：",
+		"测试账号 — Secret Service",
+		"有已保存账号由其他后端加密，当前无法读取。",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("missing account storage text %q", want)
+		}
+	}
+	scrollProtonTo(t, tt, "打开文件夹")
+	if err := tt.Click("打开文件夹"); err != nil {
+		t.Fatal(err)
+	}
+	if opened != "/tmp/oddward-data" {
+		t.Fatalf("opened folder = %q, want account data directory", opened)
+	}
+}

@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 
@@ -19,13 +20,30 @@ import (
 // the managed game login session. It starts with the process-lifetime memory
 // fallback so the window can open immediately, then atomically upgrades to the
 // persistent store once the key backend has been initialized in the background.
+//
+// A save staged against the memory store may cross the upgrade before it is
+// committed. Pending saves therefore keep the plain request/credential until
+// they settle and rebind themselves to the active store; accounts already
+// committed to the memory store are migrated before the swap.
 type linuxAccountSession struct {
 	mu    sync.RWMutex
 	store linuxAccountStore
+	// saveMu serializes save preparation/commit/rollback with upgrade so an
+	// account cannot land in a store while it is being replaced.
+	saveMu sync.Mutex
+	memory map[string]accounts.Secret
+	// aliases maps account IDs created by the memory fallback to the persistent
+	// IDs that replaced them during upgrade, so cached old references keep
+	// working for unlock/select/rename/remove.
+	aliases map[string]string
+	// resolveHook lets tests pause a resolved account operation while it holds
+	// the store read lock, proving upgrades cannot slip in between resolution and
+	// the underlying store call.
+	resolveHook func(string)
 }
 
 func newLinuxAccountSession(store linuxAccountStore) *linuxAccountSession {
-	return &linuxAccountSession{store: store}
+	return &linuxAccountSession{store: store, memory: make(map[string]accounts.Secret)}
 }
 
 func (s *linuxAccountSession) current() linuxAccountStore {
@@ -34,54 +52,265 @@ func (s *linuxAccountSession) current() linuxAccountStore {
 	return s.store
 }
 
-func (s *linuxAccountSession) upgrade(store linuxAccountStore) {
+func (s *linuxAccountSession) rememberMemory(account accounts.Account, secret accounts.Secret) {
+	if s.memory == nil {
+		s.memory = make(map[string]accounts.Secret)
+	}
+	s.memory[account.ID] = secret
+}
+
+// upgrade activates the persistent store once initialization completes. Any
+// account saved during the memory fallback is migrated in one database
+// transaction first, preserving the remembered selection; pending saves rebase
+// themselves at Commit. If migration fails the memory store stays active so a
+// successful login is never reported as saved against an invisible store.
+func (s *linuxAccountSession) upgrade(store linuxAccountStore) error {
+	if store == nil {
+		return errors.New("accounts: persistent store unavailable")
+	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.store == store {
+		return nil
+	}
+	memoryStore, isMemory := s.store.(*accounts.MemoryStore)
+	if isMemory {
+		list, _, err := memoryStore.List()
+		if err != nil {
+			return err
+		}
+		memoryLast, err := memoryStore.Last()
+		if err != nil {
+			return err
+		}
+		entries := make([]accounts.MigrationAccount, 0, len(list))
+		for _, current := range list {
+			secret, ok := s.memory[current.ID]
+			if !ok {
+				return errors.New("accounts: memory account has no staged secret to migrate")
+			}
+			entries = append(entries, accounts.MigrationAccount{
+				SourceID: current.ID,
+				Account:  accounts.Account{Label: current.Label},
+				Secret:   secret,
+			})
+		}
+		migrator, ok := store.(interface {
+			MigrateAccounts([]accounts.MigrationAccount, string) (map[string]string, error)
+		})
+		if !ok {
+			return fmt.Errorf("accounts: persistent store does not support atomic migration")
+		}
+		migrated, err := migrator.MigrateAccounts(entries, memoryLast)
+		if err != nil {
+			return err
+		}
+		if len(migrated) > 0 {
+			if s.aliases == nil {
+				s.aliases = make(map[string]string, len(migrated))
+			}
+			for oldID, newID := range migrated {
+				if oldID != newID {
+					s.aliases[oldID] = newID
+				}
+			}
+		}
+		for id, secret := range s.memory {
+			secret.Wipe()
+			delete(s.memory, id)
+		}
+	}
 	s.store = store
-	s.mu.Unlock()
+	return nil
+}
+
+// resolveAccountIDLocked returns the mapped ID for the currently active store.
+// The caller must hold s.mu (read or write).
+func (s *linuxAccountSession) resolveAccountIDLocked(id string) string {
+	mapped := id
+	for i := 0; i < 8; i++ {
+		next, ok := s.aliases[mapped]
+		if !ok || next == mapped {
+			break
+		}
+		mapped = next
+	}
+	return mapped
+}
+
+// withResolvedID runs call against the active store while holding s.mu.RLock,
+// so an upgrade cannot replace the store between ID resolution and the call.
+func (s *linuxAccountSession) withResolvedID(id string, call func(linuxAccountStore, string) error) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	mapped := s.resolveAccountIDLocked(id)
+	if s.resolveHook != nil {
+		s.resolveHook(mapped)
+	}
+	return call(s.store, mapped)
+}
+
+// linuxPreparedSave keeps the whole save transaction coherent across a backend
+// upgrade: Commit either reaches the store that staged it or is re-prepared and
+// committed against the active store, and Account reflects the final identity.
+type linuxPreparedSave struct {
+	session *linuxAccountSession
+	source  linuxAccountStore
+	request accounts.Account
+	secret  accounts.Secret
+
+	mu        sync.Mutex
+	pending   accounts.Pending
+	account   accounts.Account
+	committed bool
+	done      bool
+}
+
+func (p *linuxPreparedSave) Account() accounts.Account {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.account
+}
+
+func (p *linuxPreparedSave) Commit() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.committed {
+		return nil
+	}
+	if p.done {
+		return errors.New("accounts: save was rolled back")
+	}
+	p.session.saveMu.Lock()
+	defer p.session.saveMu.Unlock()
+	current := p.session.current()
+	if current != p.source {
+		_ = p.pending.Rollback()
+		replacement, err := current.Prepare(p.request, p.secret)
+		if err != nil {
+			p.secret.Wipe()
+			p.done = true
+			return err
+		}
+		if err := replacement.Commit(); err != nil {
+			_ = replacement.Rollback()
+			p.secret.Wipe()
+			p.done = true
+			return err
+		}
+		p.pending = replacement
+		p.source = current
+		p.account = replacement.Account()
+	} else {
+		if err := p.pending.Commit(); err != nil {
+			return err
+		}
+		p.account = p.pending.Account()
+		if _, ok := p.source.(*accounts.MemoryStore); ok {
+			p.session.rememberMemory(p.account, p.secret)
+		}
+	}
+	p.secret.Wipe()
+	p.committed, p.done = true, true
+	return nil
+}
+
+func (p *linuxPreparedSave) Rollback() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.done {
+		return nil
+	}
+	p.session.saveMu.Lock()
+	defer p.session.saveMu.Unlock()
+	err := p.pending.Rollback()
+	p.secret.Wipe()
+	p.done = true
+	return err
 }
 
 func (s *linuxAccountSession) StorageKind() string {
-	return s.current().StorageKind()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.store.StorageKind()
 }
 
 func (s *linuxAccountSession) ListBasic(ctx context.Context) ([]accounts.Account, string, error) {
-	return s.current().ListBasic(ctx)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.store.ListBasic(ctx)
 }
 
 func (s *linuxAccountSession) List() ([]accounts.Account, int, error) {
-	return s.current().List()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.store.List()
 }
 
 func (s *linuxAccountSession) Unlock(id string) (accounts.Secret, error) {
-	return s.current().Unlock(id)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	mapped := s.resolveAccountIDLocked(id)
+	if s.resolveHook != nil {
+		s.resolveHook(mapped)
+	}
+	return s.store.Unlock(mapped)
 }
 
 func (s *linuxAccountSession) Last() (string, error) {
-	return s.current().Last()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.store.Last()
 }
 
 func (s *linuxAccountSession) SetLast(id string) error {
-	return s.current().SetLast(id)
+	return s.withResolvedID(id, func(store linuxAccountStore, mapped string) error {
+		return store.SetLast(mapped)
+	})
 }
 
 func (s *linuxAccountSession) Rename(id, label string) error {
-	return s.current().Rename(id, label)
+	return s.withResolvedID(id, func(store linuxAccountStore, mapped string) error {
+		return store.Rename(mapped, label)
+	})
 }
 
 func (s *linuxAccountSession) Remove(id string) error {
-	return s.current().Remove(id)
+	return s.withResolvedID(id, func(store linuxAccountStore, mapped string) error {
+		return store.Remove(mapped)
+	})
 }
 
 func (s *linuxAccountSession) Prepare(a accounts.Account, sec accounts.Secret) (accounts.Pending, error) {
-	return s.current().Prepare(a, sec)
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+	source := s.current()
+	pending, err := source.Prepare(a, sec)
+	if err != nil {
+		return nil, err
+	}
+	return &linuxPreparedSave{
+		session: s,
+		source:  source,
+		request: a,
+		secret:  sec,
+		pending: pending,
+		account: pending.Account(),
+	}, nil
 }
 
 func (s *linuxAccountSession) NoticeAcknowledged(revision int) (bool, error) {
-	return s.current().NoticeAcknowledged(revision)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.store.NoticeAcknowledged(revision)
 }
 
 func (s *linuxAccountSession) AcceptNotice(revision int) error {
-	return s.current().AcceptNotice(revision)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.store.AcceptNotice(revision)
 }
 
 var (

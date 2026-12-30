@@ -225,7 +225,7 @@ func TestBuildLinuxProtonEnv(t *testing.T) {
 	s.UseFSync, s.UseESync = false, false
 	s.UsePrimeOffload, s.DLSSUpgrade, s.DLSSIndicator, s.UseVKReflex, s.UseCanonicalHole = true, true, true, true, true
 	s.CustomEnvVars = "DXVK_HUD=fps\nMANGOHUD_CONFIG=gpu_temp"
-	caps := state.ProtonCapabilities{HasNTSync: true}
+	caps := state.ProtonCapabilities{HasNTSync: true, HasWaylandSession: true}
 	env, err := buildLinuxProtonEnv(s, caps, []string{"DXVK_HUD=cli"})
 	if err != nil {
 		t.Fatal(err)
@@ -250,6 +250,33 @@ func TestBuildLinuxProtonEnv(t *testing.T) {
 	}
 	if strings.Join(order, ",") != "DXVK_ASYNC,PROTON_ENABLE_WAYLAND,PROTON_NO_FSYNC,PROTON_NO_ESYNC,PROTON_ENABLE_NTSYNC,PROTON_PREFER_SDL,DRI_PRIME,__NV_PRIME_RENDER_OFFLOAD,__VK_LAYER_NV_optimus,__GLX_VENDOR_LIBRARY_NAME,PROTON_DLSS_UPGRADE,PROTON_DLSS_INDICATOR,DXVK_NVAPI_VKREFLEX,WINE_CANONICAL_HOLE,DXVK_HUD,MANGOHUD_CONFIG,DXVK_HUD" {
 		t.Fatalf("environment order = %v", order)
+	}
+}
+
+func TestBuildLinuxProtonEnvSkipsWaylandOutsideWaylandSession(t *testing.T) {
+	s := state.DefaultProtonSettings()
+	s.UseWayland = true
+	env, err := buildLinuxProtonEnv(s, state.ProtonCapabilities{HasWaylandSession: false}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "PROTON_ENABLE_WAYLAND=") {
+			t.Fatalf("X11 session received %q", entry)
+		}
+	}
+	env, err = buildLinuxProtonEnv(s, state.ProtonCapabilities{HasWaylandSession: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range env {
+		if entry == "PROTON_ENABLE_WAYLAND=1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Wayland session missing PROTON_ENABLE_WAYLAND: %v", env)
 	}
 }
 

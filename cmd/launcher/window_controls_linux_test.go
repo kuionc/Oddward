@@ -51,3 +51,30 @@ func TestLinuxWindowControlsSupportHideRestoreAndVisibility(t *testing.T) {
 		t.Fatal("minimized window reported visible")
 	}
 }
+
+func TestLinuxMinimizeHidesToTrayAndRestores(t *testing.T) {
+	w := &fakeLinuxLauncherWindow{visible: true}
+	shell := &launcher.Shell{TrayAvailable: func() bool { return true }}
+	installLinuxWindowControls(w, shell)
+	shell.Minimize()
+	if !w.hidden || w.visible || w.minimizedCalls != 0 || w.closed {
+		t.Fatalf("minimize with tray did not hide window: %+v", w)
+	}
+	if shell.WindowVisible() {
+		t.Fatal("hidden-to-tray window reported visible")
+	}
+	shell.ShowWindow()
+	if w.hidden || !w.visible || !w.focused {
+		t.Fatalf("restore from tray did not show and focus window: %+v", w)
+	}
+}
+
+func TestLinuxMinimizeFallsBackWithoutTrayHost(t *testing.T) {
+	w := &fakeLinuxLauncherWindow{visible: true}
+	shell := &launcher.Shell{TrayAvailable: func() bool { return false }}
+	installLinuxWindowControls(w, shell)
+	shell.Minimize()
+	if !w.minimized || w.minimizedCalls != 1 || w.hidden || w.closed {
+		t.Fatalf("minimize without tray did not use native minimize: %+v", w)
+	}
+}

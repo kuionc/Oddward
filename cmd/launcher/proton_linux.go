@@ -527,7 +527,7 @@ func buildLinuxProtonEnv(s state.ProtonSettings, caps state.ProtonCapabilities, 
 	if s.UseDXVKAsync {
 		add("DXVK_ASYNC", "1")
 	}
-	if s.UseWayland {
+	if s.UseWayland && caps.HasWaylandSession {
 		add("PROTON_ENABLE_WAYLAND", "1")
 	}
 	if !s.UseFSync {

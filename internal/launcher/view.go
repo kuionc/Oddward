@@ -631,7 +631,13 @@ func (s *Shell) topbarMount() {
 				}{
 					{"minimize", Localize("最小化"), "\uE921", s.Minimize},
 					{"maximize", Localize("最大化或还原"), "\uE922", s.Maximize},
-					{"close", Localize("关闭窗口"), "\uE8BB", func() { s.Dispatch(state.Event{Kind: state.RequestQuit}) }},
+					{"close", Localize("关闭窗口"), "\uE8BB", func() {
+						if s.RequestClose != nil {
+							s.RequestClose()
+							return
+						}
+						s.Dispatch(state.Event{Kind: state.RequestQuit})
+					}},
 				} {
 					item := item
 					if item.key == "maximize" && s.FixedWindow {

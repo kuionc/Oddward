@@ -4,22 +4,244 @@
 
 package main
 
-import "github.com/godbus/dbus/v5"
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
 
-const statusNotifierWatcherName = "org.kde.StatusNotifierWatcher"
+	"github.com/godbus/dbus/v5"
+)
 
-// trayHostAvailable reports whether a StatusNotifierWatcher currently owns
-// the session bus name. A panel can start or restart later; MyGo registers
-// the item when the watcher appears, so this is checked when hiding matters.
-func trayHostAvailable() bool {
-	conn, err := dbus.ConnectSessionBus()
+const (
+	statusNotifierWatcherName = "org.kde.StatusNotifierWatcher"
+	trayHostProbeTimeout      = 500 * time.Millisecond
+	trayHostProbeRefresh      = 10 * time.Second
+	trayHostWatchRetry        = time.Second
+)
+
+// trayHostProbe caches an off-thread D-Bus probe. UI callbacks only read the
+// last known result so a stalled session bus can never block window close,
+// minimize, or auto-hide. Until the first probe completes (or after an error),
+// the host is reported unavailable and callers take the safe exit/visible path.
+type trayHostProbe struct {
+	mu         sync.Mutex
+	known      bool
+	available  bool
+	checked    time.Time
+	probing    bool
+	generation uint64
+	probe      func(context.Context) bool
+	timeout    time.Duration
+	refresh    time.Duration
+	now        func() time.Time
+}
+
+func newTrayHostProbe(probe func(context.Context) bool) *trayHostProbe {
+	return &trayHostProbe{probe: probe, timeout: trayHostProbeTimeout, refresh: trayHostProbeRefresh, now: time.Now}
+}
+
+func (p *trayHostProbe) Available() bool {
+	p.mu.Lock()
+	now := p.now()
+	fresh := p.known && now.Sub(p.checked) < p.refresh
+	if !fresh && !p.probing {
+		p.startProbeLocked()
+	}
+	// An expired cached value is never trusted: while refreshing (or timed out)
+	// callers get the conservative false path.
+	available := fresh && p.available
+	p.mu.Unlock()
+	return available
+}
+
+// startProbeLocked launches a probe guarded by an outer timer. Some D-Bus
+// connection phases ignore ctx, so the timer (not the inner probe) owns
+// clearing probing and publishing the timeout result.
+func (p *trayHostProbe) startProbeLocked() {
+	p.probing = true
+	p.generation++
+	gen := p.generation
+	timeout := p.timeout
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		result := make(chan bool, 1)
+		go func() {
+			result <- p.probe(ctx)
+		}()
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case ok := <-result:
+			p.finishProbe(gen, ok)
+		case <-timer.C:
+			p.finishProbe(gen, false)
+		}
+	}()
+}
+
+func (p *trayHostProbe) finishProbe(gen uint64, ok bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if gen != p.generation || !p.probing {
+		return
+	}
+	p.known = true
+	p.available = ok
+	p.checked = p.now()
+	p.probing = false
+}
+
+// Notify publishes a watcher appearance/disappearance observed on D-Bus. It
+// immediately replaces the cached value and invalidates any probe already in
+// flight, so a slower stale result cannot overwrite the signal.
+func (p *trayHostProbe) Notify(available bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.generation++
+	p.probing = false
+	p.known = true
+	p.available = available
+	p.checked = p.now()
+}
+
+func dialTrayBus(ctx context.Context) (*dbus.Conn, error) {
+	conn, err := dbus.SessionBusPrivateNoAutoStartup(dbus.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	handshake := make(chan error, 1)
+	go func() {
+		if err := conn.Auth(nil); err != nil {
+			handshake <- err
+			return
+		}
+		handshake <- conn.Hello()
+	}()
+	select {
+	case err := <-handshake:
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return conn, nil
+	case <-ctx.Done():
+		_ = conn.Close()
+		return nil, ctx.Err()
+	}
+}
+
+// probeTrayHost reports whether a StatusNotifierWatcher currently owns the
+// session bus name. Every connection step and the name query share one bounded
+// context; a bus that accepts a socket but never replies times out as false.
+func probeTrayHost(ctx context.Context) bool {
+	conn, err := dialTrayBus(ctx)
 	if err != nil {
 		return false
 	}
 	defer conn.Close()
 	var owned bool
-	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, statusNotifierWatcherName).Store(&owned); err != nil {
+	call := conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, statusNotifierWatcherName)
+	if call.Err != nil {
+		return false
+	}
+	if err := call.Store(&owned); err != nil {
 		return false
 	}
 	return owned
+}
+
+func trayWatcherNameOwnerChanged(sig *dbus.Signal) (available, relevant bool) {
+	if sig == nil || sig.Name != "org.freedesktop.DBus.NameOwnerChanged" || len(sig.Body) != 3 {
+		return false, false
+	}
+	name, okName := sig.Body[0].(string)
+	_, okOld := sig.Body[1].(string)
+	newOwner, okNew := sig.Body[2].(string)
+	if !okName || !okOld || !okNew || name != statusNotifierWatcherName {
+		return false, false
+	}
+	return newOwner != "", true
+}
+
+// watch follows NameOwnerChanged for the watcher name and pushes changes into
+// the probe cache immediately. It reconnects with a bounded delay; callers run
+// it off the UI thread and cancel it when the launcher exits.
+func (p *trayHostProbe) watch(ctx context.Context) {
+	for ctx.Err() == nil {
+		if err := p.watchConnection(ctx); err != nil && ctx.Err() == nil {
+			p.Notify(false)
+		}
+		timer := time.NewTimer(trayHostWatchRetry)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (p *trayHostProbe) watchConnection(ctx context.Context) error {
+	dialCtx, cancelDial := context.WithTimeout(ctx, trayHostProbeTimeout)
+	conn, err := dialTrayBus(dialCtx)
+	cancelDial()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	opts := []dbus.MatchOption{
+		dbus.WithMatchInterface("org.freedesktop.DBus"),
+		dbus.WithMatchMember("NameOwnerChanged"),
+		dbus.WithMatchObjectPath("/org/freedesktop/DBus"),
+		dbus.WithMatchArg(0, statusNotifierWatcherName),
+	}
+	matchCtx, cancelMatch := context.WithTimeout(ctx, trayHostProbeTimeout)
+	err = conn.AddMatchSignalContext(matchCtx, opts...)
+	cancelMatch()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		removeCtx, cancelRemove := context.WithTimeout(context.Background(), trayHostProbeTimeout)
+		defer cancelRemove()
+		_ = conn.RemoveMatchSignalContext(removeCtx, opts...)
+	}()
+	signals := make(chan *dbus.Signal, 16)
+	conn.Signal(signals)
+	defer conn.RemoveSignal(signals)
+
+	queryCtx, cancelQuery := context.WithTimeout(ctx, trayHostProbeTimeout)
+	var owned bool
+	call := conn.BusObject().CallWithContext(queryCtx, "org.freedesktop.DBus.NameHasOwner", 0, statusNotifierWatcherName)
+	cancelQuery()
+	if call.Err != nil {
+		return call.Err
+	}
+	if err := call.Store(&owned); err != nil {
+		return err
+	}
+	p.Notify(owned)
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case sig, ok := <-signals:
+			if !ok {
+				return errors.New("tray host signal channel closed")
+			}
+			if available, relevant := trayWatcherNameOwnerChanged(sig); relevant {
+				p.Notify(available)
+			}
+		}
+	}
+}
+
+var trayHostProbeState = newTrayHostProbe(probeTrayHost)
+
+// trayHostAvailable reports the cached availability of a tray host. Probes are
+// refreshed in the background and never run synchronously on the UI thread.
+func trayHostAvailable() bool {
+	return trayHostProbeState.Available()
 }

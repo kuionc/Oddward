@@ -19,6 +19,20 @@ type linuxWindowLifecycle interface {
 }
 
 func installLinuxWindowClose(w linuxWindowLifecycle, s *launcher.Shell, onClosed func()) {
+	hideToTray := func() bool {
+		if !s.Model.CloseToTray || !s.TrayUsable() {
+			return false
+		}
+		s.WindowOperated()
+		w.Hide()
+		return true
+	}
+	s.RequestClose = func() {
+		if hideToTray() {
+			return
+		}
+		s.Dispatch(state.Event{Kind: state.RequestQuit})
+	}
 	if onClosed != nil {
 		w.OnClosed(onClosed)
 	}
@@ -26,10 +40,8 @@ func installLinuxWindowClose(w linuxWindowLifecycle, s *launcher.Shell, onClosed
 		if s.Model.Closed {
 			return
 		}
-		if s.Model.CloseToTray && s.TrayUsable() {
+		if hideToTray() {
 			e.PreventDefault()
-			s.WindowOperated()
-			w.Hide()
 			return
 		}
 		previous := s.CloseWindow

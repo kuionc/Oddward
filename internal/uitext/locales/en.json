@@ -930,7 +930,6 @@
   "无法使用已保存的游戏账号关联，请改用短信登录": "Cannot link with the saved game account. Use SMS login instead.",
   "无法保存「后台低频保持塔吉多登录」，已恢复原状态。": "Couldn't save \"Keep Tajiduo signed in in the background\". The previous state was restored.",
   "无法保存「登录失效时自动恢复」，已恢复原状态。": "Couldn't save \"Auto-recover when sign-in expires\". The previous state was restored.",
-  "无法保存塔吉多关联，请重新关联": "Couldn't save the Tajiduo link. Please link again.",
   "无法保存此账号。": "Can’t save this account.",
   "无法保存确认，请重试。": "Could not save your choice. Try again.",
   "无法切换账号": "Cannot switch account",
@@ -1959,5 +1958,18 @@
   "选择 Proton 可执行文件": "Choose Proton executable",
   "选择 cnhelper.exe": "Choose cnhelper.exe",
   "选择已发现版本": "Choose detected version",
-  "重新检测": "Detect again"
+  "重新检测": "Detect again",
+  "无法读取已保存的游戏账号": "Couldn't read the saved game account.",
+  "无法保存塔吉多关联，请重试": "Couldn't save the Tajiduo link. Please try again.",
+  "账号存储设置": "Account storage settings",
+  "关联凭据将加密保存到本机账号库。": "The link credential is encrypted and saved in the local account store.",
+  "主密钥位置：": "Master key location: ",
+  "系统密钥环（Secret Service）": "System keyring (Secret Service)",
+  "Bitwarden 安全笔记：": "Bitwarden secure note: ",
+  "未保存（内存会话）": "Not saved (memory session)",
+  "加密账号数据：": "Encrypted account data: ",
+  "账号镜像目录：": "Account mirror directory: ",
+  "已保存账号加密方式：": "Saved account encryption:",
+  "账号 %d": "Account %d",
+  "有已保存账号由其他后端加密，当前无法读取。": "Some saved accounts are encrypted by another backend and can't be read now."
 }

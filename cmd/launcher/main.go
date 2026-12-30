@@ -342,7 +342,7 @@ func main() {
 			}
 			out := make([]state.SavedAccount, 0, len(list))
 			for _, account := range list {
-				out = append(out, state.SavedAccount{ID: account.ID, Label: account.Label})
+				out = append(out, state.SavedAccount{ID: account.ID, Label: account.Label, Protection: account.ProtectionBackend()})
 			}
 			return out, last, nil
 		}

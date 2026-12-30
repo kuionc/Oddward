@@ -225,22 +225,15 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		return nil
 	}
 	if snapshotMetadata {
-		input.BeforePublish = func(ctx context.Context) error {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err := gameinstall.SyncOfficialMetadataForLayout(ctx, p.root, p.layout, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags); err != nil {
-				return err
-			}
-			if strictSwitch {
-				if err := gameinstall.VerifyOfficialLayoutForSwitch(p.root, p.layout, p.delivery.Branch, p.delivery.Config.UpdateBranch); err != nil {
-					return err
-				}
-				if err := launch.ValidateLayoutLaunchWithPrefix(p.root, p.layout, b.prefixForRoot(p.root)); err != nil {
-					return err
-				}
-			}
-			return nil
+		input.OfficialMetadata = &gameinstall.OfficialMetadataUpdate{
+			Layout:       p.layout,
+			Branch:       p.delivery.Branch,
+			Config:       p.delivery.Config,
+			Manifest:     p.delivery.Manifest,
+			XML:          p.delivery.XML,
+			SyncedTags:   append([]gameres.TagGroup(nil), p.syncedTags...),
+			StrictSwitch: strictSwitch,
+			LaunchPrefix: b.prefixForRoot(p.root),
 		}
 	}
 	meter := newThroughputMeter()

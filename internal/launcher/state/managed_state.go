@@ -50,6 +50,9 @@ const (
 	ManagedResume
 	ManagedPickerCancelled
 	ManagedSaveFailed
+	// TrayLaunch is the dedicated tray "启动游戏" action. It must never reuse
+	// Primary, whose action depends on the current download state.
+	TrayLaunch
 )
 
 const (
@@ -103,6 +106,21 @@ func reduceManaged(m Model, e Event) (Model, []Effect, bool) {
 		// (when its switch is on). It is one more effect: the launch path never
 		// waits on it and a failed launch does not cancel it.
 		return m, []Effect{{Kind: PrepareManagedLogin, Token: p.Request}, {Kind: TajiduoCheckInLaunch}}, true
+	}
+	if e.Kind == TrayLaunch {
+		// Tray launch is launch-only. Busy downloads, recovery, or any step
+		// that needs user interaction leave state untouched so the tray handler
+		// simply shows the main window instead of dispatching a download action.
+		if m.Page != Home || m.Overlay != NoOverlay || activeHost || ManagedBusy(p.Phase) || downloadBusy(m.Download) || downloadLaunchBlocked(m) || pendingGameInstall(m.Download) {
+			return m, nil, true
+		}
+		if _, _, ok := homeDownloadPrimary(m); ok {
+			return m, nil, true
+		}
+		if p.Root == "" || !p.RiskAccepted {
+			return m, nil, true
+		}
+		return prepare()
 	}
 	if e.Kind == Primary {
 		if m.Page != Home || m.Overlay != NoOverlay || activeHost || ManagedBusy(p.Phase) {

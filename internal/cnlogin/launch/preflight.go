@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -37,6 +38,9 @@ var (
 	// ErrPatcherRuntime reports that writable Patcher runtime directories could
 	// not be prepared safely before launch.
 	ErrPatcherRuntime = errors.New("launch: cannot prepare patcher runtime directories")
+	// ErrWindowsRootMismatch reports that a Windows game root or bridge mapping
+	// does not match the inspected installation and selected prefix.
+	ErrWindowsRootMismatch = errors.New("cnlogin/launch: Windows game root does not match installation")
 )
 
 // Info is a copy of the read-only compatibility inspection. Mutating it cannot
@@ -322,15 +326,7 @@ func resolveBridgePath(root, prefix, raw string) (string, error) {
 		return candidate, nil
 	}
 	if errors.Is(err, winepath.ErrInvalidMapping) {
-		return "", ErrFilesMissing
-	}
-	// A C: pointer in an install moved away from the originally inferred
-	// prefix still names the bridge inside root. Try the prefix enclosing root
-	// as long as the selected prefix has no broken mapping.
-	if inferred := winepath.InferPrefix(root); inferred != "" && inferred != prefix {
-		if fallback, ferr := try(inferred); ferr == nil {
-			return fallback, nil
-		}
+		return "", fmt.Errorf("%w: %w", ErrWindowsRootMismatch, err)
 	}
 	return "", ErrFilesMissing
 }

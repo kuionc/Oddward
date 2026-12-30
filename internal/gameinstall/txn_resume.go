@@ -50,6 +50,17 @@ func (s *Store) ResumeCommit(ctx context.Context, root, workRoot string, guard f
 	} else if j.Phase != "staged" {
 		return txnRequired(errors.New("only staged replacements may resume"))
 	}
+	if j.Kind == "update" && (j.Schema < txnJournalSchema || txnStagedUpdateMetadataPlanInvalid(roots.work, j)) {
+		// Journals from before schema 3 lost the BeforePublish callback and may
+		// carry inline metadata plans without a replayable external plan. Schema
+		// 3 staged updates can also lose a corrupt or mismatched plan. Never
+		// publish them; restore the complete base installation instead.
+		recovered, rerr := s.txnRollback(context.WithoutCancel(ctx), roots, j, record, guard)
+		if rerr != nil {
+			return recovered, errors.Join(ErrRecoveryRequired, rerr)
+		}
+		return recovered, nil
+	}
 	status, err := s.txnCommit(ctx, roots, j, TxnInput{Root: root, WorkRoot: workRoot, Guard: guard, FreeBytes: free, RequiredFreeBytes: required}, nil)
 	if err != nil {
 		var stop txnStop

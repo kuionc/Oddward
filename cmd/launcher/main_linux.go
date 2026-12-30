@@ -394,6 +394,10 @@ func main() {
 		os.Exit(code)
 	}
 	log.SetFlags(log.Ltime | log.Lmicroseconds)
+	// Warm the off-thread tray host probe early so the first window close does
+	// not see an unknown host and skip auto-hide. This never blocks startup.
+	go trayHostAvailable()
+	go trayHostProbeState.watch(context.Background())
 
 	var cfg linuxLaunchConfig
 	var protonFlag, prefixFlag, windowsRootFlag, helperFlag, wrapperFlag string
@@ -745,7 +749,7 @@ func main() {
 		}
 		out := make([]state.SavedAccount, 0, len(list))
 		for _, account := range list {
-			out = append(out, state.SavedAccount{ID: account.ID, Label: account.Label})
+			out = append(out, state.SavedAccount{ID: account.ID, Label: account.Label, Protection: account.ProtectionBackend()})
 		}
 		return out, last, nil
 	}
@@ -921,6 +925,7 @@ func main() {
 	}
 	mainShell.StorageBackend = &system.StorageSystem{
 		DataRoot:           dataDir,
+		CacheRoot:          cacheRoot,
 		SettingsDir:        configRoot,
 		DB:                 db,
 		ClearGalleryThumbs: clearGalleryThumbs,
@@ -1210,7 +1215,13 @@ func main() {
 						}
 						return
 					}
-					accountStore.upgrade(store)
+					if err := accountStore.upgrade(store); err != nil {
+						log.Printf("account store upgrade failed, keeping memory session: %v", err)
+						if tajiduoBackend != nil {
+							tajiduoBackend.Close()
+						}
+						return
+					}
 					accountBackendRuntime.setActiveKind(store.StorageKind())
 					if tajiduoBackend != nil {
 						mainShell.CloseTajiduo = tajiduoBackend.Close

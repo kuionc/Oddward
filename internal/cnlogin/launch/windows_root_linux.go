@@ -14,10 +14,6 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/winepath"
 )
 
-// ErrWindowsRootMismatch reports that an explicit Windows game root does not
-// map to the inspected Linux installation under the selected Proton prefix.
-var ErrWindowsRootMismatch = errors.New("cnlogin/launch: Windows game root does not match installation")
-
 // ResolveWindowsRoot returns the Windows path the helper must use for root.
 // An empty configured value is derived automatically from the selected prefix's
 // C drive or its dosdevices Z: mapping. An explicit configured value is
@@ -35,28 +31,20 @@ func ResolveWindowsRoot(root, prefix, configured string) (string, error) {
 	}
 	configured = strings.TrimSpace(configured)
 	if configured == "" {
-		if driveC, ok, err := driveBase(prefix, 'C'); err != nil {
-			return "", err
-		} else if ok && pathWithin(driveC, resolvedRoot) {
-			if rel, rerr := filepath.Rel(driveC, resolvedRoot); rerr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return `C:\` + strings.ReplaceAll(rel, string(filepath.Separator), `\`), nil
-			}
+		drive, rel, err := winepath.MatchDrive(prefix, resolvedRoot)
+		if errors.Is(err, winepath.ErrInvalidMapping) {
+			return "", fmt.Errorf("%w: %v", ErrWindowsRootMismatch, err)
 		}
-		zBase, ok, err := driveBase(prefix, 'Z')
 		if err != nil {
-			return "", err
-		}
-		if !ok {
-			return "", ErrWindowsRootMismatch
-		}
-		rel, rerr := filepath.Rel(zBase, resolvedRoot)
-		if rerr != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return "", ErrWindowsRootMismatch
 		}
 		if rel == "." {
+			if drive != 'Z' {
+				return "", ErrWindowsRootMismatch
+			}
 			return `Z:\`, nil
 		}
-		return `Z:\` + strings.ReplaceAll(rel, string(filepath.Separator), `\`), nil
+		return string(drive) + `:\` + strings.ReplaceAll(rel, string(filepath.Separator), `\`), nil
 	}
 	if strings.ContainsAny(configured, "\x00\r\n") {
 		return "", ErrWindowsRootMismatch

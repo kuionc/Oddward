@@ -65,7 +65,7 @@ func (s *Shell) applyWishLinkEffect(f state.Effect) bool {
 		defer cancel()
 		r := wishLinkResult{effect: f}
 		if backend == nil {
-			r.err = WishLinkError{Kind: state.WishLinkStorage}
+			r.err = WishLinkError{Kind: state.WishLinkAccountUnreadable}
 		} else {
 			switch f.Kind {
 			case state.TajiduoSendSMS:

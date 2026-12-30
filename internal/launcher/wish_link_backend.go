@@ -65,7 +65,9 @@ func wishLinkFailureText(kind state.WishLinkFailure) string {
 	case state.WishLinkMismatch:
 		return Localize("塔吉多登录的账号与已保存的游戏账号不一致")
 	case state.WishLinkStorage:
-		return Localize("无法保存塔吉多关联，请重新关联")
+		return Localize("无法保存塔吉多关联，请重试")
+	case state.WishLinkAccountUnreadable:
+		return Localize("无法读取已保存的游戏账号")
 	case state.WishLinkNoRole:
 		return Localize("塔吉多未绑定角色，请选择角色")
 	case state.WishLinkInvalid:

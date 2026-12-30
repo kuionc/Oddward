@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/nerv-base/Oddward/internal/database/dbtest"
@@ -185,6 +186,70 @@ func TestStorageSystemClearsLogsWithoutHook(t *testing.T) {
 	}
 }
 
+func TestStorageSystemSeparateCacheRootScansAndClears(t *testing.T) {
+	ctx := context.Background()
+	dataRoot, cacheRoot, settingsDir := t.TempDir(), t.TempDir(), t.TempDir()
+	protected := map[string]int{
+		filepath.Join(dataRoot, "accounts", "acct-1.json"):      40,
+		filepath.Join(dataRoot, "cache", "news", "feed.json"):   15,
+		filepath.Join(cacheRoot, "cache", "bwiki", "arcs.json"): 25,
+	}
+	for path, size := range protected {
+		writeSizedFile(t, path, size)
+	}
+	writeSizedFile(t, filepath.Join(dataRoot, "cache", "launcher-media", "legacy.mp4"), 70)
+	writeSizedFile(t, filepath.Join(cacheRoot, "cache", "launcher-media", "bg.mp4"), 100)
+	writeSizedFile(t, filepath.Join(cacheRoot, "cache", "gallery", "thumbnails", "ab", "deadbeef-384-v1.odgt"), 30)
+	writeSizedFile(t, filepath.Join(cacheRoot, "cache", "gamemedia", "icon.png"), 20)
+	writeSizedFile(t, filepath.Join(cacheRoot, "cache", "bwiki", "icons", "fork.img"), 50)
+	writeSizedFile(t, filepath.Join(cacheRoot, "cache", "news", "article-0"), 40)
+	writeSizedFile(t, filepath.Join(cacheRoot, "cache", "release-notes", "cover.png"), 10)
+	writeSizedFile(t, filepath.Join(settingsDir, "cache", "wish-thumbs", "x.odwi"), 5)
+
+	sys := &StorageSystem{DataRoot: dataRoot, CacheRoot: cacheRoot, SettingsDir: settingsDir}
+	usage, err := sys.Scan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage.CacheBytes[state.StorageCacheMedia] != 170 || usage.CacheFiles[state.StorageCacheMedia] != 2 {
+		t.Fatalf("media cache = %d (%d files), want 170 (2)", usage.CacheBytes[state.StorageCacheMedia], usage.CacheFiles[state.StorageCacheMedia])
+	}
+	if usage.CacheBytes[state.StorageCacheGallery] != 30 || usage.CacheBytes[state.StorageCacheIcons] != 75 || usage.CacheBytes[state.StorageCacheNews] != 50 {
+		t.Fatalf("separate-root cache usage = %+v", usage)
+	}
+	if usage.CoreBytes != 80 {
+		t.Fatalf("core bytes = %d, want 80", usage.CoreBytes)
+	}
+
+	freed, after, hasAfter, err := sys.Clear(ctx, state.StorageCacheMedia)
+	if err != nil || !hasAfter || freed != 170 || after.CacheBytes[state.StorageCacheMedia] != 0 || after.CacheBytes[state.StorageCacheIcons] != 75 {
+		t.Fatalf("media clear: freed=%d hasAfter=%v after=%+v err=%v", freed, hasAfter, after, err)
+	}
+	for _, removed := range []string{
+		filepath.Join(dataRoot, "cache", "launcher-media", "legacy.mp4"),
+		filepath.Join(cacheRoot, "cache", "launcher-media", "bg.mp4"),
+	} {
+		if _, err := os.Stat(removed); !os.IsNotExist(err) {
+			t.Fatalf("media file not removed: %s (%v)", removed, err)
+		}
+	}
+
+	_, afterAll, hasAfterAll, err := sys.Clear(ctx, state.StorageCacheAll)
+	if err != nil || !hasAfterAll || afterAll.TotalCacheBytes() != 0 {
+		t.Fatalf("all clear: hasAfter=%v after=%+v err=%v", hasAfterAll, afterAll, err)
+	}
+	for path, wantSize := range protected {
+		fi, err := os.Stat(path)
+		if err != nil || fi.Size() != int64(wantSize) {
+			t.Fatalf("protected file %s damaged: fi=%v err=%v", path, fi, err)
+		}
+	}
+
+	if _, _, _, err := (&StorageSystem{DataRoot: dataRoot, CacheRoot: "relative"}).Clear(ctx, state.StorageCacheMedia); err == nil {
+		t.Fatal("relative cache root accepted")
+	}
+}
+
 func TestStorageSystemSameRootDoesNotDoubleCount(t *testing.T) {
 	root := t.TempDir()
 	writeSizedFile(t, filepath.Join(root, "launcher-v1.json"), 256)
@@ -196,5 +261,125 @@ func TestStorageSystemSameRootDoesNotDoubleCount(t *testing.T) {
 	}
 	if usage.CoreBytes != 256 || usage.CacheBytes[state.StorageCacheIcons] != 512 || usage.TotalBytes() != 768 {
 		t.Fatalf("same-root usage double-counted or wrong: %+v", usage)
+	}
+}
+
+func TestStorageSystemRejectsNestedRootsAndPreservesCoreData(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) (*StorageSystem, string)
+	}{
+		{
+			name: "data root inside cache media subdir",
+			setup: func(t *testing.T) (*StorageSystem, string) {
+				cacheRoot := t.TempDir()
+				dataRoot := filepath.Join(cacheRoot, "cache", "launcher-media", "oddward")
+				core := filepath.Join(dataRoot, "accounts", "acct-1.json")
+				writeSizedFile(t, core, 300)
+				return &StorageSystem{CacheRoot: cacheRoot, DataRoot: dataRoot}, core
+			},
+		},
+		{
+			name: "settings dir inside cache root",
+			setup: func(t *testing.T) (*StorageSystem, string) {
+				cacheRoot := t.TempDir()
+				settingsDir := filepath.Join(cacheRoot, "settings")
+				core := filepath.Join(settingsDir, "launcher-v1.json")
+				writeSizedFile(t, core, 200)
+				return &StorageSystem{CacheRoot: cacheRoot, SettingsDir: settingsDir}, core
+			},
+		},
+		{
+			name: "cache root inside data root",
+			setup: func(t *testing.T) (*StorageSystem, string) {
+				dataRoot := t.TempDir()
+				cacheRoot := filepath.Join(dataRoot, "cache")
+				core := filepath.Join(dataRoot, "accounts", "acct-1.json")
+				writeSizedFile(t, core, 300)
+				writeSizedFile(t, filepath.Join(cacheRoot, "launcher-media", "bg.mp4"), 500)
+				return &StorageSystem{DataRoot: dataRoot, CacheRoot: cacheRoot}, core
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sys, core := tc.setup(t)
+			if _, err := sys.Scan(ctx); err == nil {
+				t.Fatal("nested storage roots accepted by Scan")
+			}
+			if _, _, _, err := sys.Clear(ctx, state.StorageCacheMedia); err == nil {
+				t.Fatal("nested storage roots accepted by Clear")
+			}
+			if _, _, _, err := sys.Clear(ctx, state.StorageCacheAll); err == nil {
+				t.Fatal("nested storage roots accepted by Clear(all)")
+			}
+			fi, err := os.Stat(core)
+			if err != nil {
+				t.Fatalf("core file %s was removed or damaged: %v", core, err)
+			}
+			if fi.Size() <= 0 {
+				t.Fatalf("core file %s was truncated", core)
+			}
+		})
+	}
+}
+
+func TestStorageSystemRejectsFilesystemRoot(t *testing.T) {
+	ctx := context.Background()
+	roots := []struct{ name, path string }{{"unix-root", "/"}}
+	if runtime.GOOS == "windows" {
+		roots = append(roots,
+			struct{ name, path string }{"drive-root", `C:\`},
+			struct{ name, path string }{"unc-root", `\\server\share\`},
+		)
+	}
+	for _, tc := range roots {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, sys := range []*StorageSystem{
+				{DataRoot: tc.path},
+				{CacheRoot: tc.path},
+				{SettingsDir: tc.path},
+			} {
+				if _, err := sys.Scan(ctx); err == nil {
+					t.Fatalf("Scan accepted filesystem root %q", tc.path)
+				}
+				for _, kind := range []state.StorageCacheKind{state.StorageCacheMedia, state.StorageCacheLogs, state.StorageCacheAll} {
+					if _, _, _, err := sys.Clear(ctx, kind); err == nil {
+						t.Fatalf("Clear(%v) accepted filesystem root %q", kind, tc.path)
+					}
+				}
+			}
+			target := filepath.Join(tc.path, "cache", "launcher-media")
+			if err := storageTargetAllowed(target, tc.path, []string{tc.path}); err == nil {
+				t.Fatal("storageTargetAllowed accepted filesystem root")
+			}
+		})
+	}
+}
+
+func TestStorageSystemRejectsNestedSymlinkAlias(t *testing.T) {
+	base := t.TempDir()
+	cacheRoot := filepath.Join(base, "real-cache")
+	if err := os.MkdirAll(cacheRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "cache-link")
+	if err := os.Symlink(cacheRoot, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	dataRoot := filepath.Join(cacheRoot, "cache", "launcher-media", "oddward")
+	core := filepath.Join(dataRoot, "accounts", "acct-1.json")
+	writeSizedFile(t, core, 300)
+	sys := &StorageSystem{CacheRoot: alias, DataRoot: dataRoot}
+	ctx := context.Background()
+	if _, err := sys.Scan(ctx); err == nil {
+		t.Fatal("symlink-aliased nested storage roots accepted by Scan")
+	}
+	if _, _, _, err := sys.Clear(ctx, state.StorageCacheMedia); err == nil {
+		t.Fatal("symlink-aliased nested storage roots accepted by Clear")
+	}
+	if fi, err := os.Stat(core); err != nil || fi.Size() != 300 {
+		t.Fatalf("core file damaged through symlink alias: fi=%v err=%v", fi, err)
 	}
 }

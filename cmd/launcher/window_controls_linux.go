@@ -19,7 +19,18 @@ type linuxLauncherWindow interface {
 }
 
 func installLinuxWindowControls(w linuxLauncherWindow, s *launcher.Shell) {
-	s.Minimize = w.Minimize
+	s.Minimize = func() {
+		// Wayland has no minimize request, so a native call is a no-op under
+		// compositors such as niri that also ship no taskbar. Keep the window
+		// reachable through the tray instead and use native minimize only when
+		// no tray host can restore it.
+		if s.TrayUsable() {
+			s.WindowOperated()
+			w.Hide()
+			return
+		}
+		w.Minimize()
+	}
 	s.CloseWindow = w.Close
 	s.HideWindow = w.Hide
 	s.ShowWindow = func() {

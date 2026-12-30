@@ -209,6 +209,7 @@ func (s *Store) prepare(a Account, sec Secret, replaceLabel bool) (*preparedSave
 		next = Account{ID: id, Label: label}
 	}
 	next.SavedAt = s.now().UTC().Round(0)
+	next.Protection = s.protection
 	// The record is sealed from the canonical values only: the AAD binds id,
 	// label, saved-at and identity key, so anything derived differently would
 	// not verify when it is read back.

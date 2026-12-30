@@ -30,6 +30,7 @@ const (
 	WishLinkChallenge
 	WishLinkMismatch
 	WishLinkStorage
+	WishLinkAccountUnreadable
 	WishLinkNoRole
 	WishLinkInvalid
 	WishLinkRoleMismatch
