@@ -143,7 +143,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            patchelf squashfs-tools desktop-file-utils fuse3 xvfb xauth xdotool dbus-daemon \
+            binutils patchelf squashfs-tools desktop-file-utils fuse3 xvfb xauth xdotool dbus-daemon \
             libvulkan1 libwayland-egl1 libxinerama1 libxkbcommon0 libfontconfig1 \
             libxcursor1 libxdamage1 libxi6 libxrandr2 fonts-dejavu-core libgtk-4-1 \
             gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
@@ -154,10 +154,10 @@ jobs:
           bash scripts/build-linux.sh "$version"
       - name: Verify system GTK, cached video playback and portable fallbacks offline
         run: |
-          # Ubuntu 的 tar、Xvfb 和 D-Bus 也依赖 libselinux，仅给测试工具保留一份。
+          # 仅给合成视频和开窗测试工具保留被屏蔽的库，启动 Oddward 前清除库路径。
           tools=$(mktemp -d)
           trap 'rm -rf -- "$tools"' EXIT
-          cp -L /usr/lib/x86_64-linux-gnu/libselinux.so.1 "$tools/"
+          cp -L /usr/lib/x86_64-linux-gnu/{libselinux.so.1,libgio-2.0.so.0} "$tools/"
           sudo unshare --mount --net --propagation private bash -euc '
             uid=$1 gid=$2 tools=$3 version=$4
             verify() {
@@ -168,6 +168,8 @@ jobs:
             verify system
             mount --bind /dev/null /usr/lib/x86_64-linux-gnu/libgtk-4.so.1
             verify mixed
+            mount --bind /dev/null /usr/lib/x86_64-linux-gnu/libgio-2.0.so.0
+            verify bundled-video
             mount --bind /dev/null /usr/lib/x86_64-linux-gnu/libselinux.so.1
             verify bundled
           ' _ "$(id -u)" "$(id -g)" "$tools" "$VERSION"

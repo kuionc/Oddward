@@ -54,13 +54,14 @@ while read -r digest path libraries; do
     deb=${path##*/}
     package=${deb%%_*}
     fetch "$snapshot/$path" "$work/$deb" "$digest" || fetch "https://archive.ubuntu.com/ubuntu/$path" "$work/$deb" "$digest"
-    dpkg-deb -x "$work/$deb" "$work/$package"
-    install -Dm644 "$work/$package/usr/share/doc/$package/copyright" "$licenses/$package/copyright"
+    # libatomic1 的版权文件链接到同版本的 gcc-14-base，按锁文件顺序解到同一目录。
+    dpkg-deb -x "$work/$deb" "$work/packages"
+    install -Dm644 "$work/packages/usr/share/doc/$package/copyright" "$licenses/$package/copyright"
     read -ra sonames <<< "$libraries"
     for soname in "${sonames[@]}"; do
         src=usr/lib/x86_64-linux-gnu/$soname
-        if [[ ! -f $work/$package/$src ]]; then src=lib/x86_64-linux-gnu/$soname; fi
-        install -m644 "$work/$package/$src" "$gtk/$soname"
+        if [[ ! -f $work/packages/$src ]]; then src=lib/x86_64-linux-gnu/$soname; fi
+        install -m644 "$work/packages/$src" "$gtk/$soname"
         patchelf --set-rpath '$ORIGIN' "$gtk/$soname"
     done
 done < packaging/linux/gtk.lock

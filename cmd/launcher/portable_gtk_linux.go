@@ -68,11 +68,33 @@ func preparePortableGTK() error {
 	}
 	// 只在本进程保持所选库的句柄，子进程继续使用宿主的库搜索路径。
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == useSystemGIO {
+	systemGIO := errors.As(err, &exit) && exit.ExitCode() == useSystemGIO
+	if systemGIO {
 		if _, err := purego.Dlopen("libgio-2.0.so.0", loadFlags); err != nil {
 			return err
 		}
 	}
-	_, err = purego.Dlopen(bundled, loadFlags)
-	return err
+	if _, err := purego.Dlopen(bundled, loadFlags); err != nil {
+		return err
+	}
+	if !systemGIO {
+		useBundledGIOForPlugins()
+	}
+	return nil
+}
+
+// 外部扫描器无法使用已加载的包内 GIO，会将依赖它的格式识别和解码插件标为不可用。
+// 在 MyGo 首次初始化 GStreamer 前改为进程内扫描。视频运行库可选，缺失时仍可开窗。
+func useBundledGIOForPlugins() {
+	gst, err := purego.Dlopen("libgstreamer-1.0.so.0", loadFlags)
+	if err != nil {
+		return
+	}
+	setter, err := purego.Dlsym(gst, "gst_registry_fork_set_enabled")
+	if err != nil {
+		return
+	}
+	var setForkEnabled func(int32)
+	purego.RegisterFunc(&setForkEnabled, setter)
+	setForkEnabled(0)
 }

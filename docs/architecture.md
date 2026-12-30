@@ -277,9 +277,11 @@ Windows 前台默认从一个重建任务开始。系统确认工作卷没有寻
 
 ## 依赖与许可
 
-Linux 便携包由 `scripts/build-linux.sh` 从同一份目录生成。`packaging/linux/gtk.lock` 固定 [Ubuntu 24.04 快照](https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/) 的 34 个二进制包、SHA-256 和 37 个库名。GTK 4.14.5（LGPL-2.1-or-later）及其依赖按各自条款分发，构建时只提取列出的动态库与版权声明。私有库的 RUNPATH 指向 `$ORIGIN`。
+Linux 便携包由 `scripts/build-linux.sh` 从同一份目录生成。`packaging/linux/gtk.lock` 固定 [Ubuntu 快照](https://snapshot.ubuntu.com/ubuntu/20261227T000000Z/) 的 36 个二进制包、SHA-256 和 38 个库名。GTK 4.14.5 来自 Noble。GLib 2.86.0（与 GTK 同为 LGPL-2.1-or-later）及 GIO 需要的 libmount、libblkid 2.41 来自 Questing，其余包来自 Noble。GLib 提供新版 GStreamer 所需的 `g_sort_array`，依赖的 libatomic 随包分发，许可声明与 GCC 运行库例外 3.1 来自同版本的 gcc-14-base。私有库的 RUNPATH 指向 `$ORIGIN`。
 
 便携包在链接时写入备用 GTK 相对路径。`cmd/launcher` 在进入主窗口、登录或密码窗口前通过独立子进程试加载 GTK，避免探测时加载的旧库占用同名符号。系统 GTK 4.14 及以上版本交由 MyGo 正常加载。系统 GTK 加载失败时先试系统 GIO 与包内 GTK 组合，立即解析动态符号，兼容时保留系统 GLib 供 GStreamer 使用。系统 GTK 过旧、组合不兼容或探测超时（5 秒）时整组回退到包内库。`AppRun` 清除镜像定位变量，Proton 和游戏沿用宿主库搜索环境。
+
+整组回退时，外部 GStreamer 插件扫描器无法使用启动器已加载的 GIO。启动器在 MyGo 初始化 GStreamer 前调用 `gst_registry_fork_set_enabled(0)`，让依赖 GIO 的格式识别与解码插件在本进程内扫描。系统 GStreamer 为可选依赖，两个使用系统 GLib 的路径沿用默认扫描方式。
 
 Ubuntu 的 GIO 和 libmount 都直接依赖 libselinux，便携包内置 libselinux（公有领域）、PCRE2（BSD-3-Clause，含二进制库例外）、libmount 和 libblkid（LGPL-2.1-or-later），以及 libffi、liblzma、Zstandard 和 zlib。各包许可详见 `share/licenses/<包名>/copyright`。验包脚本检查主程序和所有私有库的 ELF 依赖，宿主只提供基础 ABI、字体和图形栈。
 

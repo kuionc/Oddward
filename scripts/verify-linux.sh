@@ -39,13 +39,23 @@ while read -r lib; do
     fi
 done < "$work/needed"
 
+# 新版系统 GStreamer 会在 GTK 初始化后解析这个符号，旧发行版的播放测试覆盖不到。
+nm -D --defined-only "$gtk/libglib-2.0.so.0" | grep ' T g_sort_array$'
+# 更新包内运行库时，校验整组 ELF 仍符合最低 glibc 版本要求。
+glibc=$(readelf --version-info "$archive/bin/oddward" "$gtk"/*.so.* | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+if ! printf '%s\n' "$glibc" GLIBC_2.38 | sort -VC; then
+    echo "Portable libraries require $glibc, exceeding GLIBC_2.38" >&2
+    exit 1
+fi
+
 video=
 case "$mode" in
-    system|mixed)
+    system|mixed|bundled-video)
         # 缓存视频在 GTK 初始化后才打开，能覆盖系统 GStreamer 与已加载 GLib 的兼容性。
         video="$work/bg.mp4"
         gst-launch-1.0 -q videotestsrc num-buffers=60 ! video/x-raw,width=160,height=96,framerate=15/1 \
             ! avenc_mpeg4 ! mp4mux ! filesink location="$video"
+        if [[ $mode == bundled-video ]]; then mode=bundled; fi
         ;;
     bundled|auto) ;;
     *) echo "Unknown GTK test mode: $mode" >&2; exit 2 ;;

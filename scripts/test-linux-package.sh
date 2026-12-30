@@ -15,7 +15,8 @@ if [[ -n $video ]]; then
 fi
 
 # 启动器和 Proton 均不能依赖测试工具专用的库目录。
-env -u LD_LIBRARY_PATH -u LD_PRELOAD HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" \
+env -u LD_LIBRARY_PATH -u LD_PRELOAD -u GST_REGISTRY_FORK -u GST_REGISTRY -u GST_REGISTRY_1_0 \
+    HOME="$sandbox" XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" \
     XDG_CACHE_HOME="$sandbox/cache" XDG_RUNTIME_DIR="$sandbox/run" TMPDIR="$sandbox/tmp" \
     GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none GST_DEBUG=appsink:5 GST_DEBUG_NO_COLOR=1 \
     "$@" --account-backend memory >"$sandbox/launcher.log" 2>&1 &
@@ -78,7 +79,7 @@ for _ in {1..150}; do
             check_lib "$lib" "$glib"
         done
         if [[ $mode == bundled ]]; then
-            for lib in libpango-1.0.so.0 libcairo.so.2 libselinux.so.1 libpcre2-8.so.0 libmount.so.1 libblkid.so.1; do
+            for lib in libpango-1.0.so.0 libcairo.so.2 libselinux.so.1 libpcre2-8.so.0 libmount.so.1 libblkid.so.1 libatomic.so.1; do
                 check_lib "$lib" bundled
             done
         fi

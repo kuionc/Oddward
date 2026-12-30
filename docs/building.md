@@ -65,9 +65,16 @@ share/icons/
 share/licenses/
 ```
 
-在仓库根目录以普通用户执行 `xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash scripts/verify-linux.sh "$version"` 可校验文件与实际窗口。需要 patchelf、Xvfb、xauth、xdotool、dbus-daemon、file 和 desktop-file-utils。脚本使用临时目录和内存账号后端，检查 ELF 依赖及进程实际加载的库，依次验证 tar 包、AppImage 解包运行及可用时的 FUSE 挂载运行。
+在仓库根目录以普通用户执行 `xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash scripts/verify-linux.sh "$version"` 可校验文件与实际窗口。需要 binutils、patchelf、Xvfb、xauth、xdotool、dbus-daemon、file 和 desktop-file-utils。脚本使用临时目录和内存账号后端，检查 ELF 依赖、glibc 版本要求、GLib 导出符号及进程实际加载的库，依次验证 tar 包、AppImage 解包运行及可用时的 FUSE 挂载运行。
 
-CI 在独立挂载和网络命名空间内离线测试三种环境。第二个参数 `system` 检查系统 GTK 与 GLib，`mixed` 检查屏蔽 GTK 后的包内 GTK 与系统 GLib，`bundled` 检查同时屏蔽 GTK 和 `libselinux.so.1` 后的包内运行库。前两组还用 GStreamer 合成 MP4，经经典主题缓存加载并核实解码帧，需要 `gstreamer1.0-tools`、`gstreamer1.0-plugins-base`、`gstreamer1.0-plugins-good` 和 `gstreamer1.0-libav`。Ubuntu 测试工具单独使用一份 libselinux，启动 Oddward 前清除 `LD_LIBRARY_PATH`。游戏启动和登录另需实机验证。
+CI 在独立挂载和网络命名空间内离线测试四种场景。验包脚本的第二个参数指定预期环境。
+
+- `system` 使用系统 GTK 和 GLib。
+- `mixed` 屏蔽系统 GTK，检查包内 GTK 与系统 GLib 共用。
+- `bundled-video` 同时屏蔽系统 GTK 和 GIO，检查包内 GLib 与系统 GStreamer 配合播放。
+- `bundled` 进一步屏蔽 `libselinux.so.1`，检查无缓存视频时能否开窗。
+
+前三组用 GStreamer 合成 MP4，经经典主题缓存加载并核实解码帧，需要 `gstreamer1.0-tools`、`gstreamer1.0-plugins-base`、`gstreamer1.0-plugins-good` 和 `gstreamer1.0-libav`。Ubuntu 测试工具使用单独的 GIO 和 libselinux 副本，启动 Oddward 前清除 `LD_LIBRARY_PATH`。游戏启动和登录另需实机验证。
 
 ### 开发构建
 
