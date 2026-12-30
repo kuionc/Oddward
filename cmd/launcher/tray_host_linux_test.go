@@ -493,6 +493,173 @@ func TestTrayHostProbeNotifyDiscardsInFlightProbe(t *testing.T) {
 	}
 }
 
+func acquireTestTrayWatcher(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := dialTrayBus(ctx)
+	if err != nil {
+		t.Fatalf("dial test bus for watcher: %v", err)
+	}
+	reply, err := conn.RequestName(statusNotifierWatcherName, dbus.NameFlagDoNotQueue)
+	if err != nil {
+		_ = conn.Close()
+		t.Fatalf("request watcher name: %v", err)
+	}
+	if reply != dbus.RequestNameReplyPrimaryOwner {
+		_ = conn.Close()
+		t.Fatalf("request watcher name reply = %v, want primary owner", reply)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+}
+
+func newFakeClockProbe(start time.Time) (*trayHostProbe, func(time.Duration), <-chan struct{}) {
+	var nowMu sync.Mutex
+	now := start
+	called := make(chan struct{}, 8)
+	p := newTrayHostProbe(func(context.Context) bool {
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+		return false
+	})
+	p.now = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	p.timeout = time.Second
+	p.refresh = 10 * time.Second
+	advance := func(d time.Duration) {
+		nowMu.Lock()
+		now = now.Add(d)
+		nowMu.Unlock()
+	}
+	return p, advance, called
+}
+
+func assertNoTrayProbe(t *testing.T, called <-chan struct{}, context string) {
+	t.Helper()
+	select {
+	case <-called:
+		t.Fatalf("%s triggered an unnecessary probe", context)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func startTestTrayWatch(t *testing.T, p *trayHostProbe, wait func() bool) (context.CancelFunc, <-chan error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- p.watchConnection(ctx) }()
+	waitForTrayProbe(t, p, wait)
+	return cancel, done
+}
+
+func TestTrayHostWatchActiveTrueIgnoresTTLExpiry(t *testing.T) {
+	startTestTrayBus(t)
+	acquireTestTrayWatcher(t)
+	p, advance, called := newFakeClockProbe(time.Unix(400, 0))
+	cancel, done := startTestTrayWatch(t, p, func() bool { return p.known && p.available })
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("watchConnection returned %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Error("watchConnection did not stop")
+		}
+	}()
+	advance(11 * time.Second)
+	if !p.Available() {
+		t.Fatal("authoritative watcher true expired after refresh TTL")
+	}
+	assertNoTrayProbe(t, called, "active watcher true")
+}
+
+func TestTrayHostWatchActiveFalseIgnoresTTLExpiryAndSkipsProbe(t *testing.T) {
+	startTestTrayBus(t)
+	p, advance, called := newFakeClockProbe(time.Unix(500, 0))
+	cancel, done := startTestTrayWatch(t, p, func() bool { return p.known && !p.available })
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				t.Errorf("watchConnection returned %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Error("watchConnection did not stop")
+		}
+	}()
+	advance(11 * time.Second)
+	if p.Available() {
+		t.Fatal("active watcher false reported available")
+	}
+	assertNoTrayProbe(t, called, "active watcher false")
+}
+
+func TestTrayHostWatchDisconnectFallsBackToExpiringCache(t *testing.T) {
+	startTestTrayBus(t)
+	acquireTestTrayWatcher(t)
+	p, advance, called := newFakeClockProbe(time.Unix(600, 0))
+	cancel, done := startTestTrayWatch(t, p, func() bool { return p.known && p.available })
+	advance(11 * time.Second)
+	if !p.Available() {
+		cancel()
+		<-done
+		t.Fatal("authoritative watcher true expired before disconnect")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("watchConnection returned %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("watchConnection did not stop after disconnection")
+	}
+	// Disconnect publishes conservative false immediately; while fresh it must
+	// not start a background probe.
+	if p.Available() {
+		t.Fatal("disconnected watcher still reported available")
+	}
+	assertNoTrayProbe(t, called, "disconnected watcher fresh false")
+	// After the fallback cache expires, the original probe behavior resumes.
+	advance(11 * time.Second)
+	if p.Available() {
+		t.Fatal("expired fallback cache reported available")
+	}
+	select {
+	case <-called:
+	case <-time.After(time.Second):
+		t.Fatal("expired fallback cache did not trigger a probe")
+	}
+}
+
+func TestTrayHostWatchOldConnectionCannotClearNewActiveState(t *testing.T) {
+	p, advance, called := newFakeClockProbe(time.Unix(700, 0))
+	oldToken := p.startWatching(false)
+	newToken := p.startWatching(true)
+	// A reconnected watcher already became authoritative; the old connection's
+	// late exit or stale signal must not clear or overwrite it.
+	p.stopWatching(oldToken)
+	p.notifyWatching(oldToken, false)
+	advance(11 * time.Second)
+	if !p.Available() {
+		t.Fatal("old watcher exit cleared the new authoritative watcher")
+	}
+	assertNoTrayProbe(t, called, "new authoritative watcher after old exit")
+	p.stopWatching(newToken)
+	if p.Available() {
+		t.Fatal("stopping the current watcher did not publish conservative false")
+	}
+	assertNoTrayProbe(t, called, "current watcher stop fresh false")
+}
+
 func TestTrayWatcherNameOwnerChangedSignal(t *testing.T) {
 	signal := func(name string, body ...any) *dbus.Signal {
 		return &dbus.Signal{Name: name, Body: body}

@@ -31,6 +31,9 @@ type trayHostProbe struct {
 	checked    time.Time
 	probing    bool
 	generation uint64
+	watching   bool
+	watchToken uint64
+	watchSeq   uint64
 	probe      func(context.Context) bool
 	timeout    time.Duration
 	refresh    time.Duration
@@ -43,6 +46,13 @@ func newTrayHostProbe(probe func(context.Context) bool) *trayHostProbe {
 
 func (p *trayHostProbe) Available() bool {
 	p.mu.Lock()
+	// While the watcher connection is live after its initial query, the cache
+	// is authoritative and updated by signal; TTL expiry does not make it stale.
+	if p.watching {
+		available := p.known && p.available
+		p.mu.Unlock()
+		return available
+	}
 	now := p.now()
 	fresh := p.known && now.Sub(p.checked) < p.refresh
 	if !fresh && !p.probing {
@@ -93,17 +103,68 @@ func (p *trayHostProbe) finishProbe(gen uint64, ok bool) {
 	p.probing = false
 }
 
+func (p *trayHostProbe) publishLocked(available bool) {
+	p.generation++
+	p.probing = false
+	p.known = true
+	p.available = available
+	p.checked = p.now()
+}
+
 // Notify publishes a watcher appearance/disappearance observed on D-Bus. It
 // immediately replaces the cached value and invalidates any probe already in
 // flight, so a slower stale result cannot overwrite the signal.
 func (p *trayHostProbe) Notify(available bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.generation++
-	p.probing = false
-	p.known = true
-	p.available = available
-	p.checked = p.now()
+	p.publishLocked(available)
+}
+
+// startWatching marks a live watcher connection with a completed initial query
+// as authoritative. Each activation receives a token so an older connection
+// exiting late cannot clear or overwrite a newer one.
+func (p *trayHostProbe) startWatching(available bool) uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.watchSeq++
+	token := p.watchSeq
+	p.watching = true
+	p.watchToken = token
+	p.publishLocked(available)
+	return token
+}
+
+func (p *trayHostProbe) notifyWatching(token uint64, available bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.watching || p.watchToken != token {
+		return
+	}
+	p.publishLocked(available)
+}
+
+// stopWatching drops authoritative state for the matching connection and
+// publishes conservative false before falling back to probe/TTL behavior.
+func (p *trayHostProbe) stopWatching(token uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.watching || p.watchToken != token {
+		return
+	}
+	p.watching = false
+	p.watchToken = 0
+	p.publishLocked(false)
+}
+
+// connectionFailed publishes conservative false for a failed attempt unless a
+// different live watcher connection is already authoritative.
+func (p *trayHostProbe) connectionFailed() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.watching {
+		return
+	}
+	p.publishLocked(false)
 }
 
 // dialTrayBus establishes an authenticated connection to the session bus. The
@@ -203,7 +264,7 @@ func trayWatcherNameOwnerChanged(sig *dbus.Signal) (available, relevant bool) {
 func (p *trayHostProbe) watch(ctx context.Context) {
 	for ctx.Err() == nil {
 		if err := p.watchConnection(ctx); err != nil && ctx.Err() == nil {
-			p.Notify(false)
+			p.connectionFailed()
 		}
 		timer := time.NewTimer(trayHostWatchRetry)
 		select {
@@ -254,7 +315,8 @@ func (p *trayHostProbe) watchConnection(ctx context.Context) error {
 	if err := call.Store(&owned); err != nil {
 		return err
 	}
-	p.Notify(owned)
+	token := p.startWatching(owned)
+	defer p.stopWatching(token)
 	for {
 		select {
 		case <-ctx.Done():
@@ -264,7 +326,7 @@ func (p *trayHostProbe) watchConnection(ctx context.Context) error {
 				return errors.New("tray host signal channel closed")
 			}
 			if available, relevant := trayWatcherNameOwnerChanged(sig); relevant {
-				p.Notify(available)
+				p.notifyWatching(token, available)
 			}
 		}
 	}
