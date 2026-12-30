@@ -6,57 +6,13 @@ package session
 
 import (
 	"context"
-	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"sync"
 
-	"github.com/nerv-base/Oddward/internal/cnlogin/bootcfg"
 	"github.com/nerv-base/Oddward/internal/cnlogin/cnproto"
 	"github.com/nerv-base/Oddward/internal/cnlogin/laohu"
 	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/cnlogin/sdkhost"
 )
-
-const (
-	// bootConfigRelativePath is the Qt resource holding the CN login
-	// configuration. It is named after the application id (1289).
-	bootConfigRelativePath = "NTELauncher/ResData/1289.dat"
-	maxBootConfigSize      = 64 << 20
-)
-
-// loadBootConfig reads and decrypts the boot configuration of root with the
-// app-key tail the game sent during SDK registration.
-func loadBootConfig(ctx context.Context, root string, key [16]byte) (laohu.Config, error) {
-	if err := ctx.Err(); err != nil {
-		return laohu.Config{}, err
-	}
-	path := filepath.Join(root, filepath.FromSlash(bootConfigRelativePath))
-	file, err := os.Open(path)
-	if err != nil {
-		return laohu.Config{}, err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return laohu.Config{}, err
-	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxBootConfigSize {
-		return laohu.Config{}, fmt.Errorf("cnlogin/session: boot configuration has an unexpected size")
-	}
-	resource := make([]byte, info.Size())
-	if _, err := io.ReadFull(file, resource); err != nil {
-		return laohu.Config{}, err
-	}
-	defer clear(resource)
-	plain, err := bootcfg.Decode(resource, key)
-	if err != nil {
-		return laohu.Config{}, err
-	}
-	defer clear(plain)
-	return laohu.ParseConfig(plain)
-}
 
 // installedVersion reports the game version read from the install metadata, or
 // the launcher version when that optional metadata is absent. The login

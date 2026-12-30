@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/nerv-base/Oddward/internal/voicepack"
-	"golang.org/x/sys/windows"
 )
 
 const (
@@ -28,15 +27,18 @@ const (
 // errVoiceStampSkip 表示文件不符合安全指纹缓存条件（例如硬链接或读取期间元数据变化），应回退完整 MD5。
 var errVoiceStampSkip = errors.New("skip voice file stamp")
 
-// voiceFileStamp 将已完成完整 MD5 校验的语音文件绑定到 NTFS 句柄身份、单链接约束与首尾各 4 KiB 抽样摘要。
-// 任意大小、修改时间、FileID、硬链接数或首尾内容变化都会导致未命中并回退完整 MD5。
+// voiceFileStamp 将已完成完整 MD5 校验的语音文件绑定到平台文件身份、单链接约束与首尾各 4 KiB 抽样摘要。
+// 任意大小、修改时间、文件身份、硬链接数或首尾内容变化都会导致未命中并回退完整 MD5。
 type voiceFileStamp struct {
 	MD5          string `json:"md5"`
 	Size         int64  `json:"size"`
-	VolumeSerial uint32 `json:"volumeSerial"`
-	IndexHigh    uint32 `json:"indexHigh"`
-	IndexLow     uint32 `json:"indexLow"`
+	VolumeSerial uint32 `json:"volumeSerial,omitempty"`
+	IndexHigh    uint32 `json:"indexHigh,omitempty"`
+	IndexLow     uint32 `json:"indexLow,omitempty"`
+	Dev          uint64 `json:"dev,omitempty"`
+	Ino          uint64 `json:"ino,omitempty"`
 	MtimeUnix    int64  `json:"mtimeUnix"`
+	CtimeUnix    int64  `json:"ctimeUnix,omitempty"`
 	SampleMD5    string `json:"sampleMD5"`
 }
 
@@ -47,7 +49,7 @@ type voiceStampDoc struct {
 
 func (s voiceFileStamp) valid() bool {
 	return s.Size >= 0 && isLowerMD5Hex(s.MD5) && isLowerMD5Hex(s.SampleMD5) &&
-		(s.VolumeSerial != 0 || s.IndexHigh != 0 || s.IndexLow != 0)
+		(s.VolumeSerial != 0 || s.IndexHigh != 0 || s.IndexLow != 0 || s.Dev != 0 || s.Ino != 0)
 }
 
 func (s voiceFileStamp) sameHandleAndSample(live voiceFileStamp) bool {
@@ -55,7 +57,10 @@ func (s voiceFileStamp) sameHandleAndSample(live voiceFileStamp) bool {
 		s.VolumeSerial == live.VolumeSerial &&
 		s.IndexHigh == live.IndexHigh &&
 		s.IndexLow == live.IndexLow &&
+		s.Dev == live.Dev &&
+		s.Ino == live.Ino &&
 		s.MtimeUnix == live.MtimeUnix &&
+		s.CtimeUnix == live.CtimeUnix &&
 		s.SampleMD5 == live.SampleMD5
 }
 
@@ -90,29 +95,17 @@ func readVoiceAtFull(f *os.File, buf []byte, off int64) error {
 	return nil
 }
 
-func voiceHandleInfo(f *os.File) (windows.ByHandleFileInformation, int64, error) {
-	h := windows.Handle(f.Fd())
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
-		return info, 0, errVoiceStampSkip
-	}
-	if info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-		return info, 0, voicepack.ErrPathUnsafe
-	}
-	if ft, err := windows.GetFileType(h); err != nil || ft != windows.FILE_TYPE_DISK {
-		return info, 0, voicepack.ErrPathUnsafe
-	}
-	if info.NumberOfLinks != 1 {
-		return info, 0, errVoiceStampSkip
-	}
-	size := int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow)
-	if size < 0 {
-		return info, 0, errVoiceStampSkip
-	}
-	return info, size, nil
+type voiceHandleIdentity struct {
+	VolumeSerial uint32
+	IndexHigh    uint32
+	IndexLow     uint32
+	Dev          uint64
+	Ino          uint64
+	MtimeUnix    int64
+	CtimeUnix    int64
 }
 
-// computeVoiceFileStamp 在不读取整文件的前提下获取 NTFS 句柄信息与首尾各 4 KiB 抽样摘要。
+// computeVoiceFileStamp 在不读取整文件的前提下获取平台文件身份与首尾各 4 KiB 抽样摘要。
 func computeVoiceFileStamp(f *os.File) (voiceFileStamp, error) {
 	before, size, err := voiceHandleInfo(f)
 	if err != nil {
@@ -139,19 +132,18 @@ func computeVoiceFileStamp(f *os.File) (voiceFileStamp, error) {
 	if err != nil {
 		return voiceFileStamp{}, err
 	}
-	if size != afterSize ||
-		before.VolumeSerialNumber != after.VolumeSerialNumber ||
-		before.FileIndexHigh != after.FileIndexHigh ||
-		before.FileIndexLow != after.FileIndexLow ||
-		before.LastWriteTime != after.LastWriteTime {
+	if size != afterSize || before != after {
 		return voiceFileStamp{}, errVoiceStampSkip
 	}
 	return voiceFileStamp{
 		Size:         size,
-		VolumeSerial: before.VolumeSerialNumber,
-		IndexHigh:    before.FileIndexHigh,
-		IndexLow:     before.FileIndexLow,
-		MtimeUnix:    before.LastWriteTime.Nanoseconds(),
+		VolumeSerial: before.VolumeSerial,
+		IndexHigh:    before.IndexHigh,
+		IndexLow:     before.IndexLow,
+		Dev:          before.Dev,
+		Ino:          before.Ino,
+		MtimeUnix:    before.MtimeUnix,
+		CtimeUnix:    before.CtimeUnix,
 		SampleMD5:    hex.EncodeToString(h.Sum(nil)),
 	}, nil
 }

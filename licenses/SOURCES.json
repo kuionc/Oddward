@@ -280,6 +280,15 @@
       "upstreamPath": "license.txt",
       "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
       "sha256Lf": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+    },
+    {
+      "file": "godbus-dbus/LICENSE.txt",
+      "component": "github.com/godbus/dbus/v5",
+      "version": "v5.2.4",
+      "source": "https://raw.githubusercontent.com/godbus/dbus/v5.2.4/LICENSE",
+      "upstreamPath": "LICENSE",
+      "sha256": "e4646a82a976369d7ae8f6ed5c11d35dc0af18433a8ccc24c85b459ad8b95128",
+      "sha256Lf": "e4646a82a976369d7ae8f6ed5c11d35dc0af18433a8ccc24c85b459ad8b95128"
     }
   ]
 }

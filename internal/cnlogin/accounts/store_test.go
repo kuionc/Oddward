@@ -520,3 +520,42 @@ func TestMaskPhone(t *testing.T) {
 		t.Fatal("MaskPhone accepted a number that is not a mobile number")
 	}
 }
+
+type backendKindProtector struct {
+	*fakeProtector
+	protection string
+	storage    string
+}
+
+func (p backendKindProtector) ProtectionKind() string { return p.protection }
+func (p backendKindProtector) StorageKind() string    { return p.storage }
+
+func TestSavedAccountReportsProtectionBackend(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		protection string
+		storage    string
+		want       string
+	}{
+		{"default", protectionKind, "", "dpapi"},
+		{"secret-service", protectionKindSecretService, "secret-service", "secret-service"},
+		{"bitwarden", protectionKindBitwarden, "bitwarden", "bitwarden"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "accounts")
+			p := backendKindProtector{fakeProtector: newFakeProtector(t), protection: tc.protection, storage: tc.storage}
+			s := openTestStore(t, dbtest.Open(t), dir, p)
+			saved := mustSave(t, s, "A", sampleSecret(1))
+			if saved.ProtectionBackend() != tc.want {
+				t.Fatalf("saved protection backend = %q, want %q", saved.ProtectionBackend(), tc.want)
+			}
+			list, last, err := s.ListBasic(t.Context())
+			if err != nil || last != saved.ID || len(list) != 1 {
+				t.Fatalf("ListBasic = %+v, %q, %v", list, last, err)
+			}
+			if list[0].ProtectionBackend() != tc.want {
+				t.Fatalf("listed protection backend = %q, want %q", list[0].ProtectionBackend(), tc.want)
+			}
+		})
+	}
+}

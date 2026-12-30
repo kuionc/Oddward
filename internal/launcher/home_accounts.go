@@ -16,10 +16,12 @@ func (s *Shell) beginHomeAccounts(f state.Effect) {
 	if s.HomeAccounts == nil {
 		return
 	}
-	token, out, wake, parent := f.Token, s.accountOut, s.wake, s.ctx
+	out, wake, parent := s.accountOut, s.wake, s.ctx
 	if out == nil {
 		return
 	}
+	s.homeAccountsRead++
+	token := s.homeAccountsRead
 	s.accountsPending = true
 	go func() {
 		ctx, cancel := context.WithTimeout(parent, 5*time.Second)

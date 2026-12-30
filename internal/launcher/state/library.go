@@ -46,7 +46,7 @@ func (l LibraryState) blocks(e Event) bool {
 		return false
 	}
 	switch e.Kind {
-	case Primary, OpenOverlay, OpenInstallPath, ManagedBrowse, ManagedSelectPath, ManagedAcceptLaunch,
+	case Primary, TrayLaunch, OpenOverlay, OpenInstallPath, ManagedBrowse, ManagedSelectPath, ManagedAcceptLaunch,
 		DownloadRequest, DownloadResume, DownloadConfirm, DownloadSwitchBranchRequest, DownloadRecoverRequest,
 		DownloadRecoveryScanRequest, DownloadOfferPollRequest, InstallAdoptRequest, InstallLocateRequest, InstallVerifyRequest,
 		PreloadRequest, PreloadApplyRequest, PreloadDiscardRequest, PreloadReconcileRequest, PreloadCheckRequest,

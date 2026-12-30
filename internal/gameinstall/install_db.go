@@ -278,7 +278,7 @@ func (s *Store) ReadInstall(root string) (InstallRecord, error) {
 		if err != nil {
 			return InstallRecord{}, err
 		}
-		err = verifyCheckOfficial(installRoot, record)
+		err = verifyCheckOfficial(installRoot, recordLayout(record.Root, record.Branch), record)
 		installRoot.Close()
 		if err != nil {
 			return InstallRecord{}, err

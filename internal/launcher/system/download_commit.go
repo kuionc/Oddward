@@ -17,8 +17,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/gamedl"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
@@ -27,6 +29,13 @@ import (
 // errDownloadBootstrapConfig refuses to replace a Patch_Windows.json that exists
 // but cannot be read or parsed: overwriting it would destroy local configuration.
 var errDownloadBootstrapConfig = errors.New("安装目录中的启动配置无法读取，已中止更新以避免覆盖现有设置")
+
+func (b *GameDownloadBackend) prefixForRoot(root string) string {
+	if b != nil && b.PrefixForRoot != nil {
+		return b.PrefixForRoot(root)
+	}
+	return ""
+}
 
 func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.DownloadRequest, event state.Event, report func(state.Event)) (result state.Event, resultErr error) {
 	event.Kind = state.DownloadRecoveryNeeded
@@ -94,6 +103,25 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 	if err != nil {
 		return fail(err)
 	}
+	strictSwitch := false
+	baseLayout := ""
+	for _, target := range p.base.Targets {
+		if layout, ok := gamelayout.PathLayout(target.Path); ok {
+			baseLayout = layout
+			break
+		}
+	}
+	if p.kind != state.DownloadInstall && p.base.Root != "" && p.layout != gamelayout.Flat &&
+		(p.delivery.Branch != p.base.Branch || baseLayout != p.layout) {
+		if err := gameinstall.ValidateOfficialLayoutForSwitch(p.root, p.layout, p.delivery.Branch, p.delivery.Config.UpdateBranch); err != nil {
+			return fail(err)
+		}
+		if err := launch.ValidateLayoutLaunchWithPrefix(p.root, p.layout, b.prefixForRoot(p.root)); err != nil {
+			return fail(err)
+		}
+		strictSwitch = true
+	}
+	snapshotMetadata := p.kind != state.DownloadInstall && p.base.Root != ""
 	candidate := gameinstall.InstallRecord{
 		Schema: 2, InstallKey: p.key, Root: p.root, Mode: "oddward", State: "ready", Branch: p.delivery.Branch, Version: p.delivery.Config.ResVersion, ListHash: p.delivery.Config.ListHash,
 		ManifestDigest: p.delivery.Config.ListHash, CreatedAt: time.Now().UTC(), VerifyCoverage: "none",
@@ -109,8 +137,11 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 	}
 	input := gameinstall.TxnInput{Root: p.root, WorkRoot: downloadWork(p.root), TxnID: p.id, Guard: guard, BackupRetention: 0,
 		FreeBytes: func(context.Context) (int64, error) { return b.space(p.root) }, RequiredFreeBytes: p.margin,
-		Repair:                p.base.Root != "" && p.base.Version == candidate.Version && p.base.ListHash == candidate.ListHash,
-		AllowMetadataBaseline: p.kind != state.DownloadInstall,
+		TargetBaseline:           p.targetBaseline,
+		Repair:                   p.base.Root != "" && p.base.Version == candidate.Version && p.base.ListHash == candidate.ListHash,
+		AllowMetadataBaseline:    p.kind != state.DownloadInstall,
+		SnapshotOfficialMetadata: snapshotMetadata,
+		Checkpoint:               b.checkpoint,
 	}
 	// Reused installation files and all staged sources are verified again by
 	// Commit before any replacement. Move a shared blob only on its last use.
@@ -159,6 +190,8 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 					IndexLow:     st.IndexLow,
 					MtimeUnix:    st.MtimeUnix,
 					ChangeTime:   st.ChangeTime,
+					Dev:          st.Dev,
+					Ino:          st.Ino,
 				})
 			}
 			remaining[object]--
@@ -190,6 +223,18 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		commitStarted = true
 		report(state.Event{Kind: state.DownloadCommitStart})
 		return nil
+	}
+	if snapshotMetadata || p.kind == state.DownloadInstall {
+		input.OfficialMetadata = &gameinstall.OfficialMetadataUpdate{
+			Layout:       p.layout,
+			Branch:       p.delivery.Branch,
+			Config:       p.delivery.Config,
+			Manifest:     p.delivery.Manifest,
+			XML:          p.delivery.XML,
+			SyncedTags:   append([]gameres.TagGroup(nil), p.syncedTags...),
+			StrictSwitch: strictSwitch,
+			LaunchPrefix: b.prefixForRoot(p.root),
+		}
 	}
 	meter := newThroughputMeter()
 	var lastBytes int64
@@ -232,6 +277,9 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 	}
 	status, err := store.Commit(ctx, input)
 	if err != nil && !(status.Published && !status.LaunchBlocked && errors.Is(err, gameinstall.ErrCleanupPending)) {
+		// Metadata direction is owned by the transaction journal and actual
+		// install record: unpublished recovery restores the snapshot, while a
+		// published record keeps the new metadata even if cleanup/logging failed.
 		if !commitStarted {
 			return fail(err)
 		}
@@ -241,27 +289,19 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		return event, err
 	}
 	if !status.Published || status.LaunchBlocked {
-		return event, gameinstall.ErrRecoveryRequired
+		if err == nil {
+			err = gameinstall.ErrRecoveryRequired
+		}
+		return event, err
 	}
-	// The installation record is committed, but the success event may only be
-	// published once every remaining step succeeded: a failure here must surface
-	// as a recovery requirement instead of writing the version into the UI.
-	if p.kind == state.DownloadInstall {
-		if p.externalCache != "" && b.StateRoot != "" {
-			copies.checkpoint(ctx, b.StateRoot, operationHistoryKey("copy", p))
-		}
-		if err := publishRuntimeComponents(p.root); err != nil {
-			return event, err
-		}
+	if p.kind == state.DownloadInstall && p.externalCache != "" && b.StateRoot != "" {
+		copies.checkpoint(ctx, b.StateRoot, operationHistoryKey("copy", p))
 	}
 	if p.kind == state.DownloadPreload {
 		if err = b.preloadCommitted(ctx, p); err != nil {
 			return event, err
 		}
 	}
-	// Best effort after publication. A fresh runtime may include a default
-	// PatcherConfig.json even when there is no PatcherSDK user data yet.
-	_ = gameinstall.SyncOfficialMetadata(ctx, p.root, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags)
 	event.Kind, event.Message, event.Branch = state.DownloadCommitted, candidate.Version, candidate.Branch
 	if p.kind == state.DownloadPreload {
 		event.Kind = state.PreloadApplied
@@ -298,7 +338,7 @@ func (b *GameDownloadBackend) stageBootstrap(ctx context.Context, p *downloadPla
 		AssetURLs    []string `json:"gameUpdateAssetUrl"`
 	}{bootstrapAppID, "0.0", "0.0", p.delivery.Branch, branch, cdn, cdn}
 	if p.base.Root != "" {
-		merged, ok, mergeErr := mergeBranchBootstrap(p.root, p.delivery.Branch, branch, cdn)
+		merged, ok, mergeErr := mergeBranchBootstrap(p.root, p.layout, p.delivery.Branch, branch, cdn)
 		if mergeErr != nil {
 			return nil, mergeErr
 		}
@@ -330,10 +370,10 @@ func (b *GameDownloadBackend) stageBootstrap(ctx context.Context, p *downloadPla
 		return nil, err
 	}
 	defer scratch.Close()
-	return stageBootstrapFiles(ctx, scratch, p.id, config, provenance)
+	return stageBootstrapFiles(ctx, scratch, p.id, p.layout, config, provenance)
 }
 
-func stageBootstrapFiles(ctx context.Context, scratch *os.Root, taskID string, config, provenance any) ([]gameinstall.TxnFile, error) {
+func stageBootstrapFiles(ctx context.Context, scratch *os.Root, taskID, layout string, config, provenance any) ([]gameinstall.TxnFile, error) {
 	var files []gameinstall.TxnFile
 	for _, item := range []struct {
 		name  string
@@ -352,7 +392,7 @@ func stageBootstrapFiles(ctx context.Context, scratch *os.Root, taskID string, c
 		if err := stageBootstrapFile(scratch, name, payload); err != nil {
 			return nil, err
 		}
-		files = append(files, gameinstall.TxnFile{Path: downloadContent + "PatcherConfig/" + item.name, Source: "bootstrap/" + name, MD5: digest, Size: int64(len(payload)), Origin: "bootstrap"})
+		files = append(files, gameinstall.TxnFile{Path: gamelayout.Join(layout, downloadContent+"PatcherConfig/"+item.name), Source: "bootstrap/" + name, MD5: digest, Size: int64(len(payload)), Origin: "bootstrap"})
 	}
 	return files, nil
 }
@@ -410,13 +450,13 @@ func stageBootstrapFile(scratch *os.Root, name string, payload []byte) error {
 // file allows the caller's template; an unreadable or malformed file aborts the
 // bootstrap instead of silently overwriting configuration the user may still
 // need (for example server-list URLs).
-func mergeBranchBootstrap(root, branch, updateBranch string, cdn []string) (map[string]any, bool, error) {
+func mergeBranchBootstrap(root, layout, branch, updateBranch string, cdn []string) (map[string]any, bool, error) {
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, false, err
 	}
 	defer r.Close()
-	f, err := r.Open(downloadContent + "PatcherConfig/Patch_Windows.json")
+	f, err := r.Open(gamelayout.Join(layout, downloadContent+"PatcherConfig/Patch_Windows.json"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil

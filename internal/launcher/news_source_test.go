@@ -180,6 +180,7 @@ func TestDisposeCancelsAnOutstandingRead(t *testing.T) {
 	s.Source = stub
 	tt := ui.NewTester(s.View, 1280, 720)
 	tt.Frame()
+	frameUntil(t, tt, func() bool { return stub.feeds.Load() == 1 })
 	s.Dispose()
 	select {
 	case <-stub.cancelled:

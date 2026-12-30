@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !linux
 
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -19,7 +19,7 @@ func usageValidateRoot(root string) error {
 	}
 	clean := filepath.Clean(root)
 	cur := string(filepath.Separator)
-	for _, part := range strings.Split(strings.TrimPrefix(clean, cur), string(filepath.Separator)) {
+	for _, part := range strings.Split(strings.TrimPrefix(clean, cur), cur) {
 		if part == "" {
 			continue
 		}
@@ -28,7 +28,7 @@ func usageValidateRoot(root string) error {
 		if err != nil {
 			return err
 		}
-		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		if usageIsReparse(fi) || !fi.IsDir() {
 			return ErrUnsafeTarget
 		}
 	}
@@ -80,7 +80,26 @@ func walkUsageRoot(ctx context.Context, dirRoot *os.Root, visit func(rel string,
 		dirRel := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 
+		if dirRel != "." {
+			fi, err := dirRoot.Lstat(dirRel)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return wrapUsageErr(err)
+			}
+			if usageIsReparse(fi) || !fi.IsDir() {
+				return ErrUnsafeTarget
+			}
+		}
+
 		dirFile, err := dirRoot.Open(dirRel)
+		if errors.Is(err, os.ErrNotExist) {
+			if dirRel == "." {
+				return err
+			}
+			continue
+		}
 		if err != nil {
 			return wrapUsageErr(err)
 		}
@@ -99,6 +118,9 @@ func walkUsageRoot(ctx context.Context, dirRoot *os.Root, visit func(rel string,
 				return err
 			}
 			childRel := entry.Name()
+			if childRel == "" || childRel == "." || childRel == ".." {
+				continue
+			}
 			if dirRel != "." {
 				childRel = dirRel + "/" + childRel
 			}
@@ -119,12 +141,37 @@ func walkUsageRoot(ctx context.Context, dirRoot *os.Root, visit func(rel string,
 			if !fi.Mode().IsRegular() {
 				return ErrUnsafeTarget
 			}
-			size := max(fi.Size(), 0)
-			visit(childRel, usageStat{logical: size, allocated: size})
+
+			f, err := dirRoot.Open(childRel)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return wrapUsageErr(err)
+			}
+			st, serr := usageInspectHandle(f)
+			f.Close()
+			if serr != nil {
+				return serr
+			}
+			visit(childRel, st)
 		}
+
 		for i := len(subdirs) - 1; i >= 0; i-- {
 			stack = append(stack, subdirs[i])
 		}
 	}
 	return nil
+}
+
+func usageInspectHandle(f *os.File) (usageStat, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return usageStat{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return usageStat{}, ErrUnsafeTarget
+	}
+	logical := max(info.Size(), 0)
+	return usageStat{logical: logical, allocated: logical}, nil
 }

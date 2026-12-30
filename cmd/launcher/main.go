@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//go:build windows
+
 // Launcher uses the normal locate -> native CN login -> explicit launch flow.
 package main
 
@@ -340,7 +342,7 @@ func main() {
 			}
 			out := make([]state.SavedAccount, 0, len(list))
 			for _, account := range list {
-				out = append(out, state.SavedAccount{ID: account.ID, Label: account.Label})
+				out = append(out, state.SavedAccount{ID: account.ID, Label: account.Label, Protection: account.ProtectionBackend()})
 			}
 			return out, last, nil
 		}
@@ -656,7 +658,7 @@ func main() {
 			if s.Model.Closed {
 				return
 			}
-			if s.Model.CloseToTray {
+			if s.Model.CloseToTray && s.TrayUsable() {
 				e.PreventDefault()
 				s.WindowOperated()
 				w.Hide()

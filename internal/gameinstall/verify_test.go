@@ -353,6 +353,40 @@ func TestPlanTargetsOrderAndCancellation(t *testing.T) {
 	}
 }
 
+func TestPlanTargetsRehashesMissingVerifiedEntryAfterFailedVerify(t *testing.T) {
+	for _, published := range []bool{true, false} {
+		name := "ready"
+		if !published {
+			name = "verified"
+		}
+		t.Run(name, func(t *testing.T) {
+			s, record := verifyOwnedFixture(t)
+			if !published {
+				record.State = "verified"
+				if err := s.writeInstall(t.Context(), record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.VerifyInstallation(t.Context(), record.Root, nil); err != nil {
+				t.Fatal(err)
+			}
+			corrupt := []byte("corrupt first")
+			adoptPut(t, record.Root, record.Targets[0].Path, corrupt)
+			res, err := s.VerifyInstallation(t.Context(), record.Root, nil)
+			if err != nil || len(res.Mismatches) != 1 || res.Mismatches[0].Path != record.Targets[0].Path {
+				t.Fatalf("failed verify = %+v %v", res, err)
+			}
+			if res.Record.State != "detected" {
+				t.Fatalf("failed verify record = %+v", res.Record)
+			}
+			planned, err := s.PlanTargets(t.Context(), record.Root)
+			if err != nil || len(planned) != 1 || planned[0].Path != record.Targets[1].Path {
+				t.Fatalf("PlanTargets trusted corrupted file without fingerprint: %+v %v", planned, err)
+			}
+		})
+	}
+}
+
 func TestPlanTargetsMetadataAdoptedWithoutVerifyJSONSkipsHashing(t *testing.T) {
 	root, _ := adoptFixture(t)
 	s := adoptStore(t)

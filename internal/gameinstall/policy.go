@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
 
@@ -27,8 +28,9 @@ func ResourcePolicy(root string) gameres.ResourcePolicy {
 		return gameres.DefaultResourcePolicy(nil)
 	}
 	defer dir.Close()
-	readLocal := func(relPath string) ([]byte, error) {
-		rel := strings.TrimLeft(strings.ReplaceAll(relPath, `\`, "/"), "/")
+	layout := gamelayout.Detect(root, "")
+	readFile := func(rel string) ([]byte, error) {
+		rel = strings.TrimLeft(strings.ReplaceAll(rel, `\`, "/"), "/")
 		if rel == "" {
 			return nil, os.ErrNotExist
 		}
@@ -53,7 +55,14 @@ func ResourcePolicy(root string) gameres.ResourcePolicy {
 		}
 		return data, nil
 	}
-	if iniData, err := readLocal(officialConfigINIRel); err == nil && len(iniData) > 0 {
+	readLocal := func(relPath string) ([]byte, error) {
+		rel := strings.TrimLeft(strings.ReplaceAll(relPath, `\`, "/"), "/")
+		if strings.HasPrefix(strings.ToLower(rel), "client/windowsnoeditor/") {
+			rel = gamelayout.Join(layout, rel)
+		}
+		return readFile(rel)
+	}
+	if iniData, err := readFile(officialConfigINIRel); err == nil && len(iniData) > 0 {
 		return gameres.ParseOfficialResourcePolicy(iniData, readLocal)
 	}
 	return gameres.DefaultResourcePolicy(readLocal)

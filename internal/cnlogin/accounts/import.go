@@ -166,7 +166,7 @@ func (s *Store) importLegacy(ctx context.Context) (string, string, error) {
 			// than the files and hide the next genuine rollback edit.
 			if _, err := tx.ExecContext(ctx, insertAccount,
 				r.ID, r.Label, identityColumn(r.ID, r.identityKey),
-				database.Stamp(r.SavedAt), protectionKind, r.raw,
+				database.Stamp(r.SavedAt), r.kind, r.raw,
 				database.Stamp(r.modTime)); err != nil {
 				return mirrorChange{}, fmt.Errorf("accounts: import: %w", err)
 			}

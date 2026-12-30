@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build windows
+
 package launch
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -51,17 +55,37 @@ func TestBuildPlanArgumentsAndEnvironment(t *testing.T) {
 	}
 }
 
+func TestBuildPlanRequiresCompletePatcherWhenRequested(t *testing.T) {
+	o := planFixture()
+	o.RequirePatcher = true
+	if _, err := BuildPlan(o); !errors.Is(err, ErrPatcherConfig) {
+		t.Fatalf("missing patcher = %v, want ErrPatcherConfig", err)
+	}
+	o.Patcher = PatcherPaths{Res: `D:\Game Root\fhd`, SDK: `D:\Game Root\NTELauncher\UserData\Patcher\fhd\PatcherSDK`, Config: `D:\Game Root\NTELauncher\ResFilesM\1289\PatcherConfig\fhd`, UserData: `D:\Game Root\NTELauncher\UserData`, Log: `D:\Game Root\NTELauncher\UserData\Log`}
+	if _, err := BuildPlan(o); err != nil {
+		t.Fatalf("complete patcher = %v", err)
+	}
+}
+
 func TestBuildPlanPatcherAndInputBounds(t *testing.T) {
 	o := planFixture()
-	o.Patcher = PatcherPaths{Config: `D:\config\`, UserData: `D:\data\`, Log: `D:\data\Log`}
+	o.Patcher = PatcherPaths{Res: `D:\Game Root\fhd`, SDK: `D:\Game Root\NTELauncher\UserData\Patcher\fhd\PatcherSDK`, Config: `D:\Game Root\NTELauncher\ResFilesM\1289\PatcherConfig\fhd`, UserData: `D:\Game Root\NTELauncher\UserData`, Log: `D:\Game Root\NTELauncher\UserData\Log`}
 	p, err := BuildPlan(o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !contains(p.Environment, `_PATCHER_CONFIG_PATH_=D:\config\`) {
-		t.Fatal("patcher override missing")
+	for _, want := range []string{
+		`_PATCHER_RES_PATH_=D:\Game Root\fhd`,
+		`_PATCHER_SDK_PATH_=D:\Game Root\NTELauncher\UserData\Patcher\fhd\PatcherSDK`,
+		`_PATCHER_CONFIG_PATH_=D:\Game Root\NTELauncher\ResFilesM\1289\PatcherConfig\fhd`,
+		`_PATCHER_USERDATA_PATH_=D:\Game Root\NTELauncher\UserData`,
+		`_PATCHER_LOG_PATH_=D:\Game Root\NTELauncher\UserData\Log`,
+	} {
+		if !contains(p.Environment, want) {
+			t.Fatalf("patcher override missing %q", want)
+		}
 	}
-	for name, mutate := range map[string]func(*BuildOptions){"relative root": func(o *BuildOptions) { o.Root = "relative" }, "NUL arguments": func(o *BuildOptions) { o.AdditionalArguments = "bad\x00arg" }, "oversize args": func(o *BuildOptions) { o.AdditionalArguments = strings.Repeat("a", 8193) }, "bad pipe": func(o *BuildOptions) { o.PipeName = "bad\\pipe" }, "bad environment": func(o *BuildOptions) { o.ParentEnvironment = []string{"X=bad\x00value"} }, "bad bridge": func(o *BuildOptions) { o.Bridge = `D:\SDK\other.dll` }} {
+	for name, mutate := range map[string]func(*BuildOptions){"partial patcher": func(o *BuildOptions) { o.Patcher = PatcherPaths{Config: `D:\config`} }, "relative root": func(o *BuildOptions) { o.Root = "relative" }, "NUL arguments": func(o *BuildOptions) { o.AdditionalArguments = "bad\x00arg" }, "oversize args": func(o *BuildOptions) { o.AdditionalArguments = strings.Repeat("a", 8193) }, "bad pipe": func(o *BuildOptions) { o.PipeName = "bad\\pipe" }, "bad environment": func(o *BuildOptions) { o.ParentEnvironment = []string{"X=bad\x00value"} }, "bad bridge": func(o *BuildOptions) { o.Bridge = `D:\SDK\other.dll` }} {
 		t.Run(name, func(t *testing.T) {
 			o := planFixture()
 			mutate(&o)

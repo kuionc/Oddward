@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -59,6 +60,14 @@ func InstallKey(root string) (string, error) {
 	sum := sha256.Sum256([]byte(canonical))
 	return hex.EncodeToString(sum[:])[:16], nil
 }
+func validRecordTargetPath(lower string) bool {
+	if strings.HasPrefix(lower, "client/windowsnoeditor/") {
+		return true
+	}
+	return strings.HasPrefix(lower, "fhd/client/windowsnoeditor/") ||
+		strings.HasPrefix(lower, "hd/client/windowsnoeditor/")
+}
+
 func stateValidMD5(s string) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == 16 && s == strings.ToLower(s)
@@ -113,7 +122,7 @@ func stateValidateRecord(r InstallRecord) error {
 		}
 		p, err := gameres.NormalizePath(t.Path)
 		key := strings.ToLower(p)
-		if err != nil || p != t.Path || !strings.HasPrefix(key, "client/windowsnoeditor/") || !stateValidMD5(t.MD5) || t.Size <= 0 || t.Size > 32<<30 || seen[key] {
+		if err != nil || p != t.Path || !validRecordTargetPath(key) || !stateValidMD5(t.MD5) || t.Size <= 0 || t.Size > 32<<30 || seen[key] {
 			return ErrInvalidState
 		}
 		seen[key] = true
@@ -136,7 +145,30 @@ func (s *Store) stateWrite(name string, value any, beforeRename func() error) er
 		return err
 	}
 	defer r.Close()
-	dir := filepath.Dir(name)
+	dir := filepath.ToSlash(filepath.Dir(name))
+	missingParents := map[string]bool{}
+	if dir != "" && dir != "." {
+		current := ""
+		for _, part := range strings.Split(dir, "/") {
+			if part == "" || part == "." {
+				continue
+			}
+			if current == "" {
+				current = part
+			} else {
+				current += "/" + part
+			}
+			if _, statErr := r.Lstat(current); errors.Is(statErr, os.ErrNotExist) {
+				parent := filepath.ToSlash(filepath.Dir(current))
+				if parent == "" {
+					parent = "."
+				}
+				missingParents[parent] = true
+			} else if statErr != nil {
+				return statErr
+			}
+		}
+	}
 	if err := r.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
@@ -165,7 +197,13 @@ func (s *Store) stateWrite(name string, value any, beforeRename func() error) er
 			return err
 		}
 	}
-	return r.Rename(temp, name)
+	if err := r.Rename(temp, name); err != nil {
+		return err
+	}
+	if err := syncRootDirectory(r, dir); err != nil {
+		return err
+	}
+	return syncRootDirectories(r, missingParents)
 }
 func stateReadBounded(root *os.Root, name string) ([]byte, error) {
 	f, err := root.Open(name)

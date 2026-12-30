@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package system
 
 import (
@@ -89,7 +90,7 @@ func (b *GameDownloadBackend) preloadRecoveredCommit(ctx context.Context, root s
 	if err != nil {
 		return false, err
 	}
-	if published.InstallKey != key || !strings.EqualFold(published.Root, root) {
+	if published.InstallKey != key || !downloadSamePath(published.Root, root) {
 		return false, gameinstall.ErrStaleState
 	}
 	store, err := b.preloadStore(root)
@@ -161,7 +162,7 @@ func (b *GameDownloadBackend) preloadRecoveredRollback(ctx context.Context, root
 	}
 	publishedTxn := ""
 	if base.Root != "" && base.State == "ready" {
-		if base.InstallKey != key || !strings.EqualFold(base.Root, root) {
+		if base.InstallKey != key || !downloadSamePath(base.Root, root) {
 			return false, gameinstall.ErrStaleState
 		}
 		publishedTxn = base.TxnID

@@ -7,9 +7,7 @@ import (
 	"context"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/elevatedipc"
 	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
@@ -34,20 +32,14 @@ func Start(ctx context.Context, root string) (*Client, error) {
 	}
 	return startClient(ctx, conn, root)
 }
-func validRoot(root string) bool {
-	return filepath.IsAbs(root) && len(root) <= 32767 && !strings.ContainsRune(root, 0)
-}
-func startClient(ctx context.Context, conn io.ReadWriteCloser, root string) (*Client, error) {
-	c := newClient(conn)
-	if !validRoot(root) {
-		_ = c.Close()
-		return nil, errProtocol
-	}
-	if err := c.call(ctx, "start", startPayload{Root: root}); err != nil {
-		_ = c.Close()
-		return nil, err
-	}
-	return c, nil
+
+// Serve runs the broker server over an already authenticated helper IPC
+// connection. It starts the fixed game through the same validated launch path
+// as Run, but exposes no Windows overlay binder: overlay requests fail closed.
+func Serve(ctx context.Context, conn io.ReadWriteCloser) error {
+	return serve(ctx, conn, func(ctx context.Context, root string) (*owned, error) {
+		return launchOwned(ctx, root)
+	})
 }
 
 // Run is called only by cmd/launcher's internal elevatedipc.Mode branch, before
@@ -91,6 +83,10 @@ func acceptedParent(args []string) (process.Identity, error) {
 	}
 	return process.Identity{PID: uint32(pid), CreationTime: creation}, nil
 }
+func launchOwnedOptions(pipeName string, connectedClientPID func() uint32) launch.Options {
+	return launch.Options{PipeName: pipeName, ConnectedClientPID: connectedClientPID}
+}
+
 func launchOwned(ctx context.Context, root string) (*owned, error) {
 	if !validRoot(root) {
 		return nil, errProtocol
@@ -109,7 +105,10 @@ func launchOwned(ctx context.Context, root string) (*owned, error) {
 	if err != nil {
 		return nil, err
 	}
-	game, err := prepared.Start(ctx, launch.Options{IncludeImage: true, PipeName: host.PipeName(), ConnectedClientPID: host.ConnectedClientPID})
+	// UE parses the first non-switch command-line token as the map. The game's
+	// required arguments already begin with the map path, so the command line
+	// must stay arguments-only (no argv[0] image prefix).
+	game, err := prepared.Start(ctx, launchOwnedOptions(host.PipeName(), host.ConnectedClientPID))
 	if game == nil {
 		_ = host.Close()
 		if err == nil {

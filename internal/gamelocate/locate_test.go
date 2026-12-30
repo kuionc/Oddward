@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/nerv-base/Oddward/internal/game"
@@ -82,6 +81,51 @@ func TestInspectNormalizesFourExplicitShapes(t *testing.T) {
 	}
 	if after := snapshot(t, root); !reflect.DeepEqual(after, before) {
 		t.Fatal("inspection must not create or modify installation files")
+	}
+}
+
+func layoutFixture(t *testing.T, layout, branch string) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "quality install")
+	content := filepath.Join(root, layout, "Client", "WindowsNoEditor")
+	for _, dir := range []string{"HT/Binaries/Win64", "HT/Content/Paks", "PatcherConfig"} {
+		if err := os.MkdirAll(filepath.Join(content, filepath.FromSlash(dir)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pe := make([]byte, 90)
+	copy(pe, "MZ")
+	binary.LittleEndian.PutUint32(pe[60:64], 64)
+	copy(pe[64:68], "PE\x00\x00")
+	binary.LittleEndian.PutUint16(pe[68:70], 0x8664)
+	binary.LittleEndian.PutUint16(pe[84:86], 2)
+	binary.LittleEndian.PutUint16(pe[86:88], 0x0002)
+	binary.LittleEndian.PutUint16(pe[88:90], 0x20b)
+	putFixture(t, filepath.Join(content, "HT", "Binaries", "Win64", "HTGame.exe"), pe)
+	putFixture(t, filepath.Join(content, "PatcherConfig", "Patch_Windows.json"), []byte(`{"appId":"1289","branchName":"`+branch+`"}`))
+	return root
+}
+
+func TestInspectOfficialQualityLayouts(t *testing.T) {
+	for _, tc := range []struct{ layout, branch string }{
+		{"fhd", "PC_160_FHD"},
+		{"hd", "PC_160_HD"},
+	} {
+		t.Run(tc.layout, func(t *testing.T) {
+			root := layoutFixture(t, tc.layout, tc.branch)
+			client := filepath.Join(root, tc.layout, "Client")
+			content := filepath.Join(client, "WindowsNoEditor")
+			exe := filepath.Join(content, "HT", "Binaries", "Win64", "HTGame.exe")
+			for _, selected := range []string{root, filepath.Join(root, tc.layout), client, content, exe} {
+				got, err := Inspect(context.Background(), selected)
+				if err != nil {
+					t.Fatalf("Inspect(%s): %v", selected, err)
+				}
+				if got.Root != root || got.Client != client || got.ContentRoot != content || got.Executable != exe || got.Layout != tc.layout || got.Branch != tc.branch {
+					t.Fatalf("Inspect(%s) = %+v", selected, got)
+				}
+			}
+		})
 	}
 }
 
@@ -239,11 +283,70 @@ func snapshot(t *testing.T, root string) map[string]string {
 	return out
 }
 
-func TestSelectionCaseAndCleanSyntax(t *testing.T) {
-	root := locateFixture(t)
-	selected := strings.ToUpper(filepath.Join(root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "HTGame.exe"))
-	got, err := Inspect(context.Background(), selected)
-	if err != nil || !strings.EqualFold(got.Root, root) || got.SelectedKind != SelectedExecutable {
-		t.Fatalf("Windows case-insensitive explicit exe selection must work: %+v %v", got, err)
+func locateFixtureAt(t *testing.T, root string) {
+	t.Helper()
+	content := filepath.Join(root, "Client", "WindowsNoEditor")
+	for _, dir := range []string{"HT/Binaries/Win64", "HT/Content/Paks", "PatcherConfig"} {
+		if err := os.MkdirAll(filepath.Join(content, filepath.FromSlash(dir)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "NTELauncher"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pe := make([]byte, 90)
+	copy(pe, "MZ")
+	binary.LittleEndian.PutUint32(pe[60:64], 64)
+	copy(pe[64:68], "PE\x00\x00")
+	binary.LittleEndian.PutUint16(pe[68:70], 0x8664)
+	binary.LittleEndian.PutUint16(pe[84:86], 2)
+	binary.LittleEndian.PutUint16(pe[86:88], 0x0002)
+	binary.LittleEndian.PutUint16(pe[88:90], 0x20b)
+	putFixture(t, filepath.Join(content, "HT", "Binaries", "Win64", "HTGame.exe"), pe)
+	putFixture(t, filepath.Join(content, "PatcherConfig", "Patch_Windows.json"), []byte(`{"appId":"1289","branchName":"PC_150"}`))
+}
+
+func TestInspectInstallationRootNamedHDOrFHD(t *testing.T) {
+	for _, name := range []string{"HD", "FHD", "hd", "fhd"} {
+		t.Run(name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), name)
+			locateFixtureAt(t, root)
+			client := filepath.Join(root, "Client")
+			content := filepath.Join(client, "WindowsNoEditor")
+			exe := filepath.Join(content, "HT", "Binaries", "Win64", "HTGame.exe")
+			for _, selected := range []struct {
+				path string
+				kind SelectionKind
+			}{
+				{root, SelectedRoot},
+				{client, SelectedClient},
+				{content, SelectedContentRoot},
+				{exe, SelectedExecutable},
+			} {
+				got, err := Inspect(context.Background(), selected.path)
+				if err != nil {
+					t.Fatalf("Inspect(%s): %v", selected.path, err)
+				}
+				if got.Root != root || got.Client != client || got.ContentRoot != content || got.Executable != exe || got.Layout != "" || got.SelectedKind != selected.kind {
+					t.Fatalf("Inspect(%s) = %+v", selected.path, got)
+				}
+			}
+		})
+	}
+}
+
+func TestInspectNamedQualityRootStillUsesQualityLayout(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "HD")
+	if err := os.MkdirAll(filepath.Join(root, "NTELauncher"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	layoutFixtureAt := layoutFixture(t, "fhd", "PC_160_FHD")
+	// Move the generated fhd tree under the HD-named root.
+	if err := os.Rename(filepath.Join(layoutFixtureAt, "fhd"), filepath.Join(root, "fhd")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Inspect(context.Background(), root)
+	if err != nil || got.Root != root || got.Layout != "fhd" {
+		t.Fatalf("named quality root = %+v, %v", got, err)
 	}
 }

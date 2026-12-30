@@ -28,7 +28,6 @@ import (
 )
 
 // Legacy branch used by the pre-1.6 historical fixtures.
-const bootstrapBranch = "PC_150"
 
 func TestDownloadCacheCandidatesIncludePatchChainBlobs(t *testing.T) {
 	old := adapterObject([]byte("old source"))
@@ -77,11 +76,14 @@ func TestPresentDownloadPlanReportsSelectedActions(t *testing.T) {
 }
 
 func TestGameDownloadFirstInstallWithLocalCAS(t *testing.T) {
-	t.Run("same-volume", func(t *testing.T) { testGameDownloadFirstInstall(t, false) })
-	t.Run("external-cache-copy", func(t *testing.T) { testGameDownloadFirstInstall(t, true) })
+	t.Run("same-volume", func(t *testing.T) { testGameDownloadFirstInstall(t, false, "") })
+	t.Run("external-cache-copy", func(t *testing.T) { testGameDownloadFirstInstall(t, true, "") })
+	for _, point := range []string{"after-staged", "after-runtime-rename", "before-install-rename"} {
+		t.Run(point, func(t *testing.T) { testGameDownloadFirstInstall(t, false, point) })
+	}
 }
 
-func testGameDownloadFirstInstall(t *testing.T, external bool) {
+func testGameDownloadFirstInstall(t *testing.T, external bool, interrupt string) {
 	t.Helper()
 	oldComponents := componentVersionURL
 	componentVersionURL = fakeComponentManifest(t)
@@ -212,7 +214,30 @@ func testGameDownloadFirstInstall(t *testing.T, external bool) {
 		t.Fatalf("space failure did not occur after staging bootstrap: %v, %v", entries, err)
 	}
 	available = 8 << 30
-	if got := backend.HandleDownload(ctx, req, nil); got.Kind != state.DownloadCommitted || got.Message != "1.5.6" {
+	if interrupt != "" {
+		stopped := false
+		backend.checkpoint = func(point string) error {
+			if point == interrupt {
+				stopped = true
+				return errors.New("模拟首装中断")
+			}
+			return nil
+		}
+		if got := backend.HandleDownload(ctx, req, nil); !stopped || got.Kind == state.DownloadCommitted {
+			t.Fatalf("首装未在 %s 中断，事件 %v", interrupt, got.Kind)
+		}
+		backend = &GameDownloadBackend{DB: backend.DB, StateRoot: backend.StateRoot, free: backend.free, processes: backend.processes}
+		if err := backend.CheckLaunch(ctx, root); !errors.Is(err, gameinstall.ErrRecoveryRequired) {
+			t.Fatalf("中断后启动检查 %v", err)
+		}
+		scan := req
+		scan.Effect.Enabled = true
+		scan.Effect.Kind = state.EffectRecoverScan
+		got, err := backend.recoverDownload(ctx, scan, state.Event{})
+		if err != nil || got.Kind != state.DownloadRecoveryCleared || got.CurrentVersion != "1.5.6" {
+			t.Fatalf("恢复首装 %v, %v", got, err)
+		}
+	} else if got := backend.HandleDownload(ctx, req, nil); got.Kind != state.DownloadCommitted || got.Message != "1.5.6" {
 		t.Fatalf("commit = %+v", got)
 	}
 	if backend.getPlan(root) != nil {
@@ -278,6 +303,9 @@ func testGameDownloadFirstInstall(t *testing.T, external bool) {
 	base, err := store.ReadInstall(root)
 	if err != nil || base.VerifyCoverage != "full" {
 		t.Fatalf("published baseline %s/%s: %v", base.Version, base.VerifyCoverage, err)
+	}
+	if interrupt != "" {
+		return
 	}
 	lease, err := acquireDownloadWork(root)
 	if err != nil {

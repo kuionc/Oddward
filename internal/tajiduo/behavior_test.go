@@ -62,6 +62,26 @@ func TestRolesReadOnlyAndExplicitBind(t *testing.T) {
 		})
 	}
 }
+func TestMissingRoleBindingIsNotAProtocolChange(t *testing.T) {
+	c := fakeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/apihub/api/getGameBindRole":
+			reply(w, map[string]any{})
+		case "/usercenter/api/v2/getGameRoles":
+			reply(w, map[string]any{"bindRole": nil, "roles": []any{map[string]any{"roleId": 123, "roleName": "test"}}})
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+		}
+	})
+	roles, err := c.Roles(context.Background(), testAccess())
+	if err != nil || roles.BoundRoleID != "" || len(roles.Roles) != 1 {
+		t.Fatalf("unbound roles = %+v, %v", roles, err)
+	}
+	if _, ok := optionalRole(false); ok {
+		t.Fatal("invalid binding accepted")
+	}
+}
+
 func TestUnboundRoleRequiresExplicitChoice(t *testing.T) {
 	c := fakeClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

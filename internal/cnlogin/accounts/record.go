@@ -20,10 +20,12 @@ import (
 )
 
 const (
-	recordVersion  = 1
-	recordExt      = ".acct"
-	protectionKind = "DPAPI-CurrentUser-AES256GCM-v1"
-	aadContext     = "oddward/cnlogin/accounts/record"
+	recordVersion               = 1
+	recordExt                   = ".acct"
+	protectionKind              = "DPAPI-CurrentUser-AES256GCM-v1"
+	protectionKindSecretService = "SecretService-AES256GCM-v1"
+	protectionKindBitwarden     = "Bitwarden-AES256GCM-v1"
+	aadContext                  = "oddward/cnlogin/accounts/record"
 	// identityPrefix is the domain separator of the de-duplication HMAC. The
 	// upstream format prefixes the account fields; this format only needs the
 	// channel uid because the store holds a single channel.
@@ -55,10 +57,22 @@ type recordFile struct {
 // record is a parsed, structurally valid record that has not been unlocked.
 type record struct {
 	Account
+	kind        string // the protector that wrapped the data key
 	identityKey string // HMAC of the channel uid; "" for a record without one
 	wrapped     []byte
 	nonce       []byte
 	sealed      []byte
+}
+
+// isKnownProtectionKind reports whether kind names a protector this build can
+// read. A record sealed under another backend stays visible to List and fails
+// at Unlock with ErrUnlock instead of being counted as corrupt.
+func isKnownProtectionKind(kind string) bool {
+	switch kind {
+	case protectionKind, protectionKindSecretService, protectionKindBitwarden:
+		return true
+	}
+	return false
 }
 
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
@@ -67,10 +81,10 @@ func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 // AES-GCM authentication fail. The empty field is the lease expiry the upstream
 // format carries and this format never sets; it stays bound so the authenticated
 // bytes keep the documented layout.
-func recordAAD(a Account, identityKey string) []byte {
+func recordAAD(a Account, identityKey, kind string) []byte {
 	fields := []string{
 		aadContext,
-		protectionKind,
+		kind,
 		strconv.Itoa(recordVersion),
 		a.ID,
 		a.Label,
@@ -113,9 +127,13 @@ func encodeRecord(r record) ([]byte, error) {
 	blob = append(blob, r.wrapped...)
 	blob = append(blob, r.nonce...)
 	blob = append(blob, r.sealed...)
+	protection := r.kind
+	if protection == "" {
+		protection = protectionKind
+	}
 	out, err := json.Marshal(recordFile{
 		Version:     recordVersion,
-		Protection:  protectionKind,
+		Protection:  protection,
 		ID:          r.ID,
 		Label:       r.Label,
 		SavedAt:     formatTime(r.SavedAt),
@@ -151,7 +169,7 @@ func parseRecordBytes(raw []byte) (record, error) {
 	if f.Version != recordVersion {
 		return bad("version")
 	}
-	if f.Protection != protectionKind {
+	if !isKnownProtectionKind(f.Protection) {
 		return bad("protection")
 	}
 	if !isLowerHex(f.ID, 32) {
@@ -177,7 +195,8 @@ func parseRecordBytes(raw []byte) (record, error) {
 		return bad("secret")
 	}
 	return record{
-		Account:     Account{ID: f.ID, Label: f.Label, SavedAt: savedAt.UTC()},
+		Account:     Account{ID: f.ID, Label: f.Label, SavedAt: savedAt.UTC(), Protection: f.Protection},
+		kind:        f.Protection,
 		identityKey: f.IdentityKey,
 		wrapped:     blob[:n:n],
 		nonce:       blob[n : n+gcmNonceSize : n+gcmNonceSize],
@@ -216,6 +235,6 @@ func seal(r *record, key, plain []byte) error {
 	if _, err := rand.Read(r.nonce); err != nil {
 		return err
 	}
-	r.sealed = aead.Seal(nil, r.nonce, plain, recordAAD(r.Account, r.identityKey))
+	r.sealed = aead.Seal(nil, r.nonce, plain, recordAAD(r.Account, r.identityKey, r.kind))
 	return nil
 }

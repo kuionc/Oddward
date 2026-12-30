@@ -11,9 +11,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
 
@@ -202,6 +205,7 @@ func parseOfficialResListPreserved(data []byte) (officialResListPreserved, error
 
 type officialSyncEntry struct {
 	path      string
+	disk      string
 	md5       string
 	size      int64
 	timestamp int64
@@ -234,10 +238,468 @@ type officialSyncedTag struct {
 // (baseTag and syncedTags) and supplied rawXML digest is verified before any
 // official file is replaced atomically.
 func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, manifest gameres.ResList, branch string, rawXML gameres.ManifestXML, syncedTags []gameres.TagGroup) error {
+	return SyncOfficialMetadataForLayout(ctx, root, recordLayout(root, branch), cfg, manifest, branch, rawXML, syncedTags)
+}
+
+// OfficialLayoutPresent reports whether a non-flat quality layout carries any
+// official launch metadata (executable, pointer, PatcherSDK or layout patcher
+// template). A completely absent layout may still be populated by a planned
+// download; once any marker exists the layout must be launch-complete.
+func OfficialLayoutPresent(root, layout string) (bool, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	return officialLayoutPresentRoot(r, layout)
+}
+
+func officialLayoutPresentRoot(r *os.Root, layout string) (bool, error) {
+	if !gamelayout.ValidDir(layout) || layout == gamelayout.Flat {
+		return false, nil
+	}
+	markers := []string{
+		gamelayout.ExecutableRel(layout),
+		gamelayout.PointerRel(layout),
+		officialSDKDirRel(layout) + "config.xml",
+		officialSDKDirRel(layout) + "ResList.xml",
+		gamelayout.PatcherConfigDirRel(layout) + "/" + officialPatcherConfigFile,
+	}
+	for _, rel := range markers {
+		err := txnSafe(r, rel, false)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+func officialPatcherJSON(r *os.Root, rel string) (map[string]json.RawMessage, error) {
+	if err := txnSafe(r, rel, false); err != nil {
+		return nil, err
+	}
+	data, err := stateReadBounded(r, rel)
+	if err != nil {
+		return nil, err
+	}
+	var merged map[string]json.RawMessage
+	if err := json.Unmarshal(data, &merged); err != nil || merged == nil {
+		return nil, fmt.Errorf("parse official %s: %w", officialPatcherConfigFile, err)
+	}
+	raw, ok := merged["appId"]
+	if !ok {
+		return nil, fmt.Errorf("official %s missing appId", officialPatcherConfigFile)
+	}
+	text := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(text, `"`) {
+		var id string
+		if err := json.Unmarshal(raw, &id); err != nil {
+			return nil, fmt.Errorf("parse official %s appId: %w", officialPatcherConfigFile, err)
+		}
+		text = strings.TrimSpace(id)
+	}
+	if id, err := strconv.ParseUint(text, 10, 32); err != nil || id != 1289 {
+		return nil, fmt.Errorf("official %s appId is not 1289", officialPatcherConfigFile)
+	}
+	return merged, nil
+}
+
+func officialPatcherString(merged map[string]json.RawMessage, key string) (string, bool) {
+	raw, ok := merged[key]
+	if !ok {
+		return "", false
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(value), true
+}
+
+// ValidateOfficialLayoutForSwitch verifies that an already-present target
+// layout has complete, parseable official metadata before a cross-layout
+// switch commits. Missing templates are not silently skipped.
+func ValidateOfficialLayoutForSwitch(root, layout, branch, updateBranch string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return validateOfficialLayoutSwitchRoot(r, layout, branch, updateBranch, false)
+}
+
+// VerifyOfficialLayoutForSwitch revalidates target metadata after syncing,
+// including branch/update-branch equality and SDK metadata consistency.
+func VerifyOfficialLayoutForSwitch(root, layout, branch, updateBranch string) error {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return validateOfficialLayoutSwitchRoot(r, layout, branch, updateBranch, true)
+}
+
+func validateOfficialLayoutSwitchRoot(r *os.Root, layout, branch, updateBranch string, requireBranches bool) error {
+	if !gamelayout.ValidDir(layout) || branch == "" {
+		return ErrInvalidState
+	}
+	topRel := strings.TrimSuffix(officialPatcherConfigDir, "/") + "/" + officialPatcherConfigFile
+	top, err := officialPatcherJSON(r, topRel)
+	if err != nil {
+		return err
+	}
+	if layout != gamelayout.Flat {
+		targetRel := gamelayout.PatcherConfigDirRel(layout) + "/" + officialPatcherConfigFile
+		target, err := officialPatcherJSON(r, targetRel)
+		if err != nil {
+			return err
+		}
+		if requireBranches {
+			if err := requireOfficialPatcherBranches(target, branch, updateBranch); err != nil {
+				return err
+			}
+		}
+	}
+	if requireBranches {
+		if err := requireOfficialPatcherBranches(top, branch, updateBranch); err != nil {
+			return err
+		}
+	}
+	patcherPathRel := strings.TrimSuffix(officialPatcherConfigDir, "/") + "/PatcherPath.json"
+	if err := txnSafe(r, patcherPathRel, false); err != nil {
+		return err
+	}
+	if _, err := stateReadBounded(r, patcherPathRel); err != nil {
+		return err
+	}
+	sdkDir := officialSDKDirRel(layout)
+	cfgRel := sdkDir + "config.xml"
+	if data, err := stateReadBounded(r, cfgRel); err == nil {
+		if _, err := parseOfficialConfigPreserved(data); err != nil {
+			return err
+		}
+		if requireBranches {
+			cfg, err := gameres.ParseConfig(data)
+			if err != nil {
+				return err
+			}
+			if cfg.LocalBranch != "" && cfg.LocalBranch != branch {
+				return fmt.Errorf("official SDK config branch %q does not match %q", cfg.LocalBranch, branch)
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	resRel := sdkDir + "ResList.xml"
+	if data, err := stateReadBounded(r, resRel); err == nil {
+		if _, err := parseOfficialResListPreserved(data); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func requireOfficialPatcherBranches(merged map[string]json.RawMessage, branch, updateBranch string) error {
+	if branch != "" {
+		got, ok := officialPatcherString(merged, "branchName")
+		if !ok || got != branch {
+			return fmt.Errorf("official %s branchName %q does not match %q", officialPatcherConfigFile, got, branch)
+		}
+	}
+	if updateBranch != "" {
+		got, ok := officialPatcherString(merged, "updateBranchName")
+		if !ok || got != updateBranch {
+			return fmt.Errorf("official %s updateBranchName %q does not match %q", officialPatcherConfigFile, got, updateBranch)
+		}
+	}
+	return nil
+}
+
+type officialMetadataBackupEntry struct {
+	rel    string
+	exists bool
+	data   []byte
+}
+
+// officialMetadataRels lists every official metadata file a layout sync may
+// update or remove.
+func officialMetadataRels() []string {
+	set := map[string]bool{}
+	add := func(rel string) { set[filepath.ToSlash(rel)] = true }
+	add(strings.TrimSuffix(officialPatcherConfigDir, "/") + "/" + officialPatcherConfigFile)
+	for _, layout := range []string{gamelayout.FHD, gamelayout.HD} {
+		add(gamelayout.PatcherConfigDirRel(layout) + "/" + officialPatcherConfigFile)
+	}
+	for _, layout := range []string{gamelayout.Flat, gamelayout.FHD, gamelayout.HD} {
+		sdk := officialSDKDirRel(layout)
+		for _, name := range []string{"config.xml", "ResList.xml", "tmp/ResList.xml", "tmp/lastdiff.xml"} {
+			add(sdk + name)
+		}
+	}
+	out := make([]string, 0, len(set))
+	for rel := range set {
+		out = append(out, rel)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// OfficialMetadataBackup is a durable rollback snapshot of the official
+// metadata files touched by SyncOfficialMetadataForLayout. Restore writes the
+// original bytes back and removes files that did not exist before syncing.
+type OfficialMetadataBackup struct {
+	root    string
+	entries []officialMetadataBackupEntry
+}
+
+// BackupOfficialMetadata snapshots all official metadata files a layout sync
+// may update or remove.
+func BackupOfficialMetadata(root string) (*OfficialMetadataBackup, error) {
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	backup := &OfficialMetadataBackup{root: root}
+	for _, rel := range officialMetadataRels() {
+		entry := officialMetadataBackupEntry{rel: rel}
+		if err := txnSafe(r, rel, false); err == nil {
+			data, err := stateReadBounded(r, rel)
+			if err != nil {
+				return nil, err
+			}
+			entry.exists, entry.data = true, data
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		backup.entries = append(backup.entries, entry)
+	}
+	return backup, nil
+}
+
+type officialMetadataManifestEntry struct {
+	Rel    string `json:"rel"`
+	Exists bool   `json:"exists"`
+	File   string `json:"file,omitempty"`
+}
+
+type officialMetadataManifest struct {
+	Schema  int                             `json:"schema"`
+	Entries []officialMetadataManifestEntry `json:"entries"`
+}
+
+// Persist writes the snapshot into the transaction work tree so recovery can
+// restore it after a crash. The caller must save the journal flag only after
+// this succeeds and its directories are synced.
+func (b *OfficialMetadataBackup) Persist(work *os.Root, dir string) error {
+	if b == nil {
+		return ErrInvalidState
+	}
+	if err := txnSafe(work, dir, true); err != nil {
+		return err
+	}
+	if err := work.MkdirAll(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	manifest := officialMetadataManifest{Schema: 1}
+	for i, entry := range b.entries {
+		item := officialMetadataManifestEntry{Rel: entry.rel, Exists: entry.exists}
+		if entry.exists {
+			item.File = strconv.Itoa(i)
+			name := dir + "/" + item.File
+			f, err := work.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				return err
+			}
+			_, werr := f.Write(entry.data)
+			serr := f.Sync()
+			cerr := f.Close()
+			if err := errors.Join(werr, serr, cerr); err != nil {
+				return err
+			}
+		}
+		manifest.Entries = append(manifest.Entries, item)
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	f, err := work.OpenFile(dir+"/manifest.json", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
+		return err
+	}
+	return syncExistingRootDirs(work, metadataDirSet(dir, ""))
+}
+
+// LoadOfficialMetadataBackup reads a snapshot persisted in the transaction work
+// tree. A missing or malformed manifest fails closed so rollback cannot clear
+// the journal while official metadata still points at the uncommitted layout.
+func LoadOfficialMetadataBackup(root string, work *os.Root, dir string) (*OfficialMetadataBackup, error) {
+	if err := txnSafe(work, dir+"/manifest.json", false); err != nil {
+		return nil, err
+	}
+	data, err := stateReadBounded(work, dir+"/manifest.json")
+	if err != nil {
+		return nil, err
+	}
+	var manifest officialMetadataManifest
+	if err := json.Unmarshal(data, &manifest); err != nil || manifest.Schema != 1 {
+		return nil, ErrInvalidState
+	}
+	allowed := map[string]bool{}
+	for _, rel := range officialMetadataRels() {
+		allowed[rel] = true
+	}
+	seen := map[string]bool{}
+	backup := &OfficialMetadataBackup{root: root}
+	for _, item := range manifest.Entries {
+		if !allowed[item.Rel] || seen[item.Rel] {
+			return nil, ErrInvalidState
+		}
+		seen[item.Rel] = true
+		entry := officialMetadataBackupEntry{rel: item.Rel, exists: item.Exists}
+		if item.Exists {
+			if item.File == "" || strings.ContainsAny(item.File, "/\\\x00") || item.File == "." || item.File == ".." {
+				return nil, ErrInvalidState
+			}
+			rel := dir + "/" + item.File
+			if err := txnSafe(work, rel, false); err != nil {
+				return nil, err
+			}
+			val, err := stateReadBounded(work, rel)
+			if err != nil {
+				return nil, err
+			}
+			entry.data = val
+		} else if item.File != "" {
+			return nil, ErrInvalidState
+		}
+		backup.entries = append(backup.entries, entry)
+	}
+	if len(seen) != len(allowed) {
+		return nil, ErrInvalidState
+	}
+	return backup, nil
+}
+
+// Restore returns the official metadata files to the snapshot state and syncs
+// every parent directory that still exists. It is safe to call repeatedly.
+func (b *OfficialMetadataBackup) Restore() error {
+	if b == nil {
+		return nil
+	}
+	r, err := os.OpenRoot(b.root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	dirs := map[string]bool{}
+	for _, entry := range b.entries {
+		if !entry.exists {
+			if err := txnSafe(r, entry.rel, false); err == nil {
+				if err := r.Remove(entry.rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			addMetadataDirAncestors(dirs, entry.rel)
+			continue
+		}
+		dirRel := filepath.ToSlash(filepath.Dir(entry.rel))
+		if err := txnSafe(r, dirRel, true); err != nil {
+			return err
+		}
+		dirRoot, err := r.OpenRoot(dirRel)
+		if err != nil {
+			return err
+		}
+		writeErr := officialAtomicWrite(dirRoot, filepath.Base(entry.rel), entry.data)
+		closeErr := dirRoot.Close()
+		if writeErr != nil || closeErr != nil {
+			return errors.Join(writeErr, closeErr)
+		}
+		addMetadataDirAncestors(dirs, entry.rel)
+	}
+	return syncExistingRootDirs(r, dirs)
+}
+
+func addMetadataDirAncestors(dirs map[string]bool, rel string) {
+	for {
+		rel = filepath.ToSlash(filepath.Dir(rel))
+		if rel == "" || rel == "." {
+			dirs["."] = true
+			return
+		}
+		dirs[rel] = true
+	}
+}
+
+func metadataDirSet(dir, extra string) map[string]bool {
+	dirs := map[string]bool{}
+	addMetadataDirAncestors(dirs, dir+"/x")
+	if extra != "" {
+		addMetadataDirAncestors(dirs, extra)
+	}
+	return dirs
+}
+
+func syncExistingRootDirs(root *os.Root, dirs map[string]bool) error {
+	existing := make(map[string]bool, len(dirs))
+	for dir := range dirs {
+		clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(dir)))
+		if clean == "" {
+			clean = "."
+		}
+		if clean != "." {
+			if err := txnSafe(root, clean, false); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
+				return err
+			}
+		}
+		info, err := root.Stat(clean)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.IsDir() {
+			return ErrUnsafeTarget
+		}
+		existing[clean] = true
+	}
+	return syncRootDirectories(root, existing)
+}
+
+// syncOfficialMetadataParents flushes every existing metadata directory after
+// a layout sync and before the installation record is published.
+func syncOfficialMetadataParents(root *os.Root) error {
+	dirs := map[string]bool{}
+	for _, rel := range officialMetadataRels() {
+		addMetadataDirAncestors(dirs, rel)
+	}
+	return syncExistingRootDirs(root, dirs)
+}
+
+// SyncOfficialMetadataForLayout is SyncOfficialMetadata with an explicit target
+// layout. Quality switches must pass the target layout instead of letting
+// detection follow an old top-level config or a stale sibling tree.
+func SyncOfficialMetadataForLayout(ctx context.Context, root, layout string, cfg gameres.Config, manifest gameres.ResList, branch string, rawXML gameres.ManifestXML, syncedTags []gameres.TagGroup) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if cfg.ResVersion == "" || cfg.ListHash == "" || manifest.Version == "" {
+	if cfg.ResVersion == "" || cfg.ListHash == "" || manifest.Version == "" || !gamelayout.ValidDir(layout) {
 		return ErrInvalidState
 	}
 	r, err := os.OpenRoot(root)
@@ -245,10 +707,27 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 		return err
 	}
 	defer r.Close()
+	present, err := officialLayoutPresentRoot(r, layout)
+	if err != nil {
+		return err
+	}
+	required := false
+	if present && layout != gamelayout.Flat {
+		topRel := strings.TrimSuffix(officialPatcherConfigDir, "/") + "/" + officialPatcherConfigFile
+		if err := txnSafe(r, topRel, false); err == nil {
+			required = true
+			if err := validateOfficialLayoutSwitchRoot(r, layout, branch, cfg.UpdateBranch, false); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	sdkDir := officialSDKDirRel(layout)
 
-	cfgRel := adoptOfficialDir + "config.xml"
+	cfgRel := sdkDir + "config.xml"
 	if err := txnSafe(r, cfgRel, false); errors.Is(err, os.ErrNotExist) {
-		return syncOfficialPatcherConfig(r, branch, cfg.UpdateBranch)
+		return syncOfficialPatcherConfig(r, layout, branch, cfg.UpdateBranch, required)
 	} else if err != nil {
 		return err
 	}
@@ -262,7 +741,7 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 	}
 
 	var preservedRes officialResListPreserved
-	resRel := adoptOfficialDir + "ResList.xml"
+	resRel := sdkDir + "ResList.xml"
 	if err := txnSafe(r, resRel, false); err == nil {
 		existingResBytes, err := stateReadBounded(r, resRel)
 		if err != nil {
@@ -334,6 +813,7 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 			seen[key] = true
 			list = append(list, officialSyncEntry{
 				path:   normalized,
+				disk:   gamelayout.Join(layout, normalized),
 				md5:    strings.ToLower(hash),
 				size:   size,
 				blocks: blocks,
@@ -356,10 +836,10 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 		// 先按清单顺序去重，再并发核对磁盘文件。所有检查完成前不发布元数据。
 		err := txnRunParallel(ctx, len(list), func(_ context.Context, i int) error {
 			entry := &list[i]
-			if err := txnSafe(r, entry.path, false); err != nil {
+			if err := txnSafe(r, entry.disk, false); err != nil {
 				return err
 			}
-			st, err := r.Stat(entry.path)
+			st, err := r.Stat(entry.disk)
 			if err != nil {
 				return err
 			}
@@ -456,7 +936,7 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	dirRel := strings.TrimSuffix(adoptOfficialDir, "/")
+	dirRel := strings.TrimSuffix(sdkDir, "/")
 	if err := txnSafe(r, dirRel, false); err != nil {
 		return err
 	}
@@ -479,7 +959,7 @@ func SyncOfficialMetadata(ctx context.Context, root string, cfg gameres.Config, 
 	if err := officialAtomicWrite(dirRoot, "config.xml", configXML); err != nil {
 		return err
 	}
-	return syncOfficialPatcherConfig(r, branch, cfg.UpdateBranch)
+	return syncOfficialPatcherConfig(r, layout, branch, cfg.UpdateBranch, required)
 }
 
 func writeXMLAttr(w *bytes.Buffer, name, value string) error {
@@ -731,27 +1211,39 @@ func writeOfficialTmpCache(dirRoot *os.Root, resSealed, diffSealed []byte, remov
 	return nil
 }
 
-func syncOfficialPatcherConfig(r *os.Root, branch, updateBranch string) error {
+func syncOfficialPatcherConfig(r *os.Root, layout, branch, updateBranch string, required bool) error {
 	if branch == "" && updateBranch == "" {
 		return nil
 	}
 	dirs := []string{strings.TrimSuffix(officialPatcherConfigDir, "/")}
+	if layout != gamelayout.Flat {
+		dirs = append(dirs, strings.TrimSuffix(gamelayout.PatcherConfigDirRel(layout), "/"))
+	}
 	if strings.HasSuffix(branch, "_FHD") {
 		dirs = append(dirs, officialPatcherConfigDir+"fhd")
 	} else if strings.HasSuffix(branch, "_HD") {
 		dirs = append(dirs, officialPatcherConfigDir+"hd")
 	}
+	seen := map[string]bool{}
 	for _, dirRel := range dirs {
-		if err := syncOneOfficialPatcherConfig(r, dirRel, branch, updateBranch); err != nil {
+		dirRel = strings.TrimSuffix(dirRel, "/")
+		if seen[dirRel] {
+			continue
+		}
+		seen[dirRel] = true
+		if err := syncOneOfficialPatcherConfig(r, dirRel, branch, updateBranch, required); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func syncOneOfficialPatcherConfig(r *os.Root, dirRel, branch, updateBranch string) error {
+func syncOneOfficialPatcherConfig(r *os.Root, dirRel, branch, updateBranch string, required bool) error {
 	rel := dirRel + "/" + officialPatcherConfigFile
 	if err := txnSafe(r, rel, false); errors.Is(err, os.ErrNotExist) {
+		if required {
+			return fmt.Errorf("missing official %s", rel)
+		}
 		return nil
 	} else if err != nil {
 		return err

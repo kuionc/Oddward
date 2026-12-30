@@ -13,14 +13,28 @@ import (
 const RequiredArguments = "/Game/LoginAndCreate/Map/Updater/Updater_P -SAVEWINPOS=1"
 
 // PatcherPaths is either entirely empty or a validated public patcher layout.
-type PatcherPaths struct{ Config, UserData, Log string }
+// Res and SDK point at the active game branch (for retail FHD: fhd and
+// UserData/Patcher/fhd/PatcherSDK); Config, UserData and Log are the paths
+// consumed by the in-game PatcherSDK.
+type PatcherPaths struct{ Res, SDK, Config, UserData, Log string }
+
+// Complete reports whether all five paths are present. A valid installation
+// must provide all of them; an incomplete layout would make PatcherSDK fall back
+// to legacy locations and fail in-game resource checks with error 1000.
+func (p PatcherPaths) Complete() bool {
+	return p.Res != "" && p.SDK != "" && p.Config != "" && p.UserData != "" && p.Log != ""
+}
 
 // BuildOptions supplies public paths and inherited environment to the pure builder.
 // Building a plan does not authorize starting a process; Prepare enforces the gate.
 type BuildOptions struct {
 	Root, Bridge, PipeName, LogDirectory, AdditionalArguments string
+	Layout                                                    string
 	ParentEnvironment                                         []string
 	Patcher                                                   PatcherPaths
+	// RequirePatcher rejects an incomplete Patcher layout instead of silently
+	// planning the legacy two-variable form. Production starts set this.
+	RequirePatcher bool
 }
 
 // LaunchPlan describes the CreateProcess inputs. CommandLine is arguments-only.
@@ -31,13 +45,21 @@ type LaunchPlan struct {
 
 func BuildPlan(o BuildOptions) (LaunchPlan, error) {
 	bad := errors.New("launch: invalid launch options")
-	for _, s := range []string{o.Root, o.Bridge, o.PipeName, o.LogDirectory, o.AdditionalArguments, o.Patcher.Config, o.Patcher.UserData, o.Patcher.Log} {
+	for _, s := range []string{o.Root, o.Bridge, o.PipeName, o.LogDirectory, o.AdditionalArguments, o.Patcher.Res, o.Patcher.SDK, o.Patcher.Config, o.Patcher.UserData, o.Patcher.Log} {
 		if strings.ContainsRune(s, 0) {
 			return LaunchPlan{}, bad
 		}
 	}
 	if !filepath.IsAbs(o.Root) || !filepath.IsAbs(o.Bridge) || !filepath.IsAbs(o.LogDirectory) || !strings.EqualFold(filepath.Base(o.Bridge), "WPGameClientSDK_64.dll") || len(utf16.Encode([]rune(o.AdditionalArguments))) > 8192 {
 		return LaunchPlan{}, bad
+	}
+	hasPatcher := o.Patcher.Res != "" || o.Patcher.SDK != "" || o.Patcher.Config != "" || o.Patcher.UserData != "" || o.Patcher.Log != ""
+	completePatcher := o.Patcher.Complete()
+	if hasPatcher && !completePatcher {
+		return LaunchPlan{}, bad
+	}
+	if o.RequirePatcher && !completePatcher {
+		return LaunchPlan{}, ErrPatcherConfig
 	}
 	root := filepath.Clean(o.Root)
 	pipe := strings.TrimPrefix(o.PipeName, `\\.\pipe\`)
@@ -58,10 +80,15 @@ func BuildPlan(o BuildOptions) (LaunchPlan, error) {
 	}
 	set("ArcGameP", pipe)
 	set("ArcGameSDKSharePath", o.Bridge[:len(o.Bridge)-len("_64.dll")])
-	set("_PATCHER_RES_PATH_", root)
-	// The mixed separators are part of the upstream launch contract.
-	set("_PATCHER_SDK_PATH_", filepath.Join(root, "NTELauncher")+`\UserData/Patcher/PatcherSDK`)
-	if o.Patcher.Config != "" && o.Patcher.UserData != "" && o.Patcher.Log != "" {
+	patcherRes := root
+	// The mixed separators are part of the upstream legacy launch contract.
+	patcherSDK := filepath.Join(root, "NTELauncher") + `\UserData/Patcher/PatcherSDK`
+	if completePatcher {
+		patcherRes, patcherSDK = o.Patcher.Res, o.Patcher.SDK
+	}
+	set("_PATCHER_RES_PATH_", patcherRes)
+	set("_PATCHER_SDK_PATH_", patcherSDK)
+	if completePatcher {
 		set("_PATCHER_CONFIG_PATH_", o.Patcher.Config)
 		set("_PATCHER_USERDATA_PATH_", o.Patcher.UserData)
 		set("_PATCHER_LOG_PATH_", o.Patcher.Log)
@@ -80,11 +107,15 @@ func BuildPlan(o BuildOptions) (LaunchPlan, error) {
 	for _, k := range keys {
 		entries = append(entries, env[k])
 	}
+	image, clientDir, savedDirSuffix, _ := gamePathsForRoot(root, o.Layout)
 	args := RequiredArguments
+	if savedDirSuffix != "" {
+		args += " --saveddirsuffix=" + savedDirSuffix
+	}
 	if o.AdditionalArguments != "" {
 		args += " " + o.AdditionalArguments
 	}
-	return LaunchPlan{Image: filepath.Join(root, `Client\WindowsNoEditor\HT\Binaries\Win64\HTGame.exe`), CommandLine: args, Directory: filepath.Join(root, "Client"), Environment: entries}, nil
+	return LaunchPlan{Image: image, CommandLine: args, Directory: clientDir, Environment: entries}, nil
 }
 
 // EnvironmentBlock creates the sorted, double-NUL terminated UTF-16 Windows block.

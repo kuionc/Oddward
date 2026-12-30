@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package system
 
 import (
@@ -21,16 +22,6 @@ import (
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
-func preloadSystemPut(t *testing.T, root, name string, data []byte) {
-	t.Helper()
-	p := filepath.Join(root, filepath.FromSlash(name))
-	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-}
 func officialInstallFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()

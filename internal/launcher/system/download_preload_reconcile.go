@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package system
 
 import (
@@ -10,15 +11,70 @@ import (
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/gameinstall"
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 	"github.com/nerv-base/Oddward/internal/launcher"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
 )
 
+// preloadRecordLayout recovers the layout frozen into a preload record from its
+// target paths. A record's paths are authoritative even if the active quality
+// branch changes before reconciliation; legacy flat records remain flat.
+func preloadRecordLayout(root string, base gameinstall.InstallRecord, r gameinstall.PreloadRecord) (string, error) {
+	layout := ""
+	found := false
+	check := func(path string) error {
+		if path == "" {
+			return nil
+		}
+		got, ok := gamelayout.PathLayout(path)
+		if !ok {
+			return gameres.ErrPathUnsafe
+		}
+		if !found {
+			layout, found = got, true
+			return nil
+		}
+		if got != layout {
+			return gameinstall.ErrPreloadRecord
+		}
+		return nil
+	}
+	for _, target := range r.Targets {
+		if err := check(target.Path); err != nil {
+			return "", err
+		}
+	}
+	if !found {
+		for _, file := range r.Files {
+			if err := check(file.Path); err != nil {
+				return "", err
+			}
+		}
+	}
+	if found {
+		return layout, nil
+	}
+	return gamelayout.Detect(root, base.Branch), nil
+}
+
+func prefixPreloadSnapshot(snapshot gameinstall.PreloadManifest, layout string) gameinstall.PreloadManifest {
+	if snapshot.Manifest == nil {
+		return snapshot
+	}
+	manifest := prefixManifestLayout(*snapshot.Manifest, layout)
+	snapshot.Manifest = &manifest
+	return snapshot
+}
+
 // Caller holds the installation lease. The engine takes the subordinate stage
 // lease, so neither snapshots nor a cache writer can bypass the installation lock.
 func (b *GameDownloadBackend) preloadReconcileLocked(ctx context.Context, root string, r gameinstall.PreloadRecord, checkOnly bool) (gameinstall.ReconcileResult, *downloadPlan, error) {
 	root, base, local, err := b.preloadBase(ctx, root)
+	if err != nil {
+		return gameinstall.ReconcileResult{}, nil, err
+	}
+	layout, err := preloadRecordLayout(root, base, r)
 	if err != nil {
 		return gameinstall.ReconcileResult{}, nil, err
 	}
@@ -40,6 +96,7 @@ func (b *GameDownloadBackend) preloadReconcileLocked(ctx context.Context, root s
 	if err != nil {
 		return gameinstall.ReconcileResult{}, nil, err
 	}
+	formalSnapshot = prefixPreloadSnapshot(formalSnapshot, layout)
 	r = downloadPreloadObserveFormal(r, formal.Config.ResVersion)
 	if err = store.Save(ctx, r); err != nil {
 		return gameinstall.ReconcileResult{}, nil, err
@@ -52,7 +109,7 @@ func (b *GameDownloadBackend) preloadReconcileLocked(ctx context.Context, root s
 	if _, err = rand.Read(nonce[:]); err != nil {
 		return gameinstall.ReconcileResult{}, nil, err
 	}
-	p := &downloadPlan{root: root, key: key, id: hex.EncodeToString(nonce[:]), kind: state.DownloadPreload, delivery: formal, base: base, preload: &r, workRoot: preloadSystemWork(root, r)}
+	p := &downloadPlan{root: root, layout: layout, key: key, id: hex.EncodeToString(nonce[:]), kind: state.DownloadPreload, delivery: formal, base: base, preload: &r, workRoot: preloadSystemWork(root, r)}
 	pre, err := b.preloadQuery(ctx, r.Branch, r.Version)
 	if err != nil {
 		if errors.Is(err, errDownloadNotFound) {
@@ -75,6 +132,7 @@ func (b *GameDownloadBackend) preloadReconcileLocked(ctx context.Context, root s
 	if err != nil {
 		return gameinstall.ReconcileResult{}, nil, err
 	}
+	preSnapshot = prefixPreloadSnapshot(preSnapshot, layout)
 	if _, err = downloadDirectory(p.workRoot, false); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return gameinstall.ReconcileResult{State: gameinstall.PreloadStale, Reason: "expired"}, nil, nil
@@ -124,7 +182,7 @@ func (b *GameDownloadBackend) preloadReconcileLocked(ctx context.Context, root s
 	policy := gameinstall.ResourcePolicy(root)
 	p.syncedTags = policy.FilterTags(formal.Manifest.Tags)
 	if downloadVersionNewer(formal.Config.ResVersion, base.Version) && checkBlobs {
-		scanExistingTagTargets(ctx, root, p.syncedTags, local)
+		scanExistingTagTargets(ctx, root, p.layout, p.syncedTags, local)
 	}
 	budget := gameres.BudgetInput{VolumeFreeBytes: free, CacheFreeBytes: free, ReserveBytes: max(2<<30, (formal.Config.ResSize+tagGroupBytes(p.syncedTags))/50), NetBytesPerSecond: rates.NetBytesPerSecond, VerifyBytesPerSecond: rates.HashBytesPerSecond, IOBytesPerSecond: rates.IOBytesPerSecond}
 	budget.RebuildRates = b.rebuildRates(root, false)
@@ -270,14 +328,24 @@ func (b *GameDownloadBackend) preloadBeforeApply(ctx context.Context, p *downloa
 	if fresh.delivery.Config.ResVersion != p.delivery.Config.ResVersion || fresh.delivery.Config.ListHash != p.delivery.Config.ListHash || fresh.delivery.Branch != p.delivery.Branch {
 		return gameinstall.ErrStaleState
 	}
+	if p.layout != "" && fresh.layout != p.layout {
+		return gameinstall.ErrStaleState
+	}
 	r = *fresh.preload
 	p.preload = &r
 	p.plan = fresh.plan
 	p.delivery = fresh.delivery
+	p.layout = fresh.layout
 	p.syncedTags = fresh.syncedTags
 	p.base = fresh.base
 	p.need = fresh.need
 	p.free = fresh.free
 	p.margin = fresh.margin
+	for _, target := range p.plan.Targets {
+		got, ok := gamelayout.PathLayout(target.Path)
+		if !ok || got != p.layout {
+			return gameres.ErrPathUnsafe
+		}
+	}
 	return nil
 }

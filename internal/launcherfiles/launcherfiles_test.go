@@ -164,7 +164,7 @@ func TestFetchInstallsAndReusesComponents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read pointer: %v", err)
 	}
-	want := filepath.ToSlash(filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll"))
+	want := BridgePointer(root)
 	if strings.TrimSpace(string(pointer)) != want {
 		t.Fatalf("pointer = %q, want %q", pointer, want)
 	}
@@ -175,6 +175,84 @@ func TestFetchInstallsAndReusesComponents(t *testing.T) {
 	}
 	if cs.zipHits != before {
 		t.Fatalf("reinstall downloaded %d zips, want 0", cs.zipHits-before)
+	}
+}
+
+func TestFetchResolvesVersionedManifestArchives(t *testing.T) {
+	entries := requiredEntries(t)
+	var base string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/launcher/Version.ini":
+			fmt.Fprintf(w, "[VERSION]\nVersion=1.0.7.1216\r\nFileListURL=%s/launcher/1.0.7.1216_2/AllFiles.xml\n", base)
+		case r.URL.Path == "/launcher/1.0.7.1216_2/AllFiles.xml":
+			fmt.Fprint(w, xmlManifest(base+"/launcher", entries))
+		case strings.HasPrefix(r.URL.Path, "/launcher/1.0.7.1216_2/") && strings.HasSuffix(r.URL.Path, ".zip"):
+			rel := strings.TrimPrefix(r.URL.Path, "/launcher/1.0.7.1216_2")
+			for _, e := range entries {
+				if e.path+".zip" == rel {
+					_, _ = w.Write(e.zip)
+					return
+				}
+			}
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	base = srv.URL
+	ctx := context.Background()
+	m, err := Fetch(ctx, srv.Client(), srv.URL+"/launcher/Version.ini")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := base + "/launcher/1.0.7.1216_2"; m.BaseURL != want {
+		t.Fatalf("archive base = %q, want %q", m.BaseURL, want)
+	}
+	files, err := m.Select()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := Install(ctx, srv.Client(), root, m, files, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !Present(root, files) {
+		t.Fatal("versioned component install not present")
+	}
+}
+
+func TestWritePointerUsesActiveQualityLayout(t *testing.T) {
+	for _, layout := range []string{"fhd", "hd"} {
+		t.Run(layout, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, layout, "Client", "WindowsNoEditor", "HT"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(root, "NTELauncher"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "NTELauncher", "WPGameClientSDK_64.dll"), []byte("bridge"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := WritePointer(root); err != nil {
+				t.Fatal(err)
+			}
+			pointer := filepath.Join(root, layout, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "GameLauncher.config")
+			data, err := os.ReadFile(pointer)
+			if err != nil {
+				t.Fatalf("quality pointer missing: %v", err)
+			}
+			if string(data) != BridgePointer(root) || !pointerMatches(root, "") {
+				t.Fatalf("quality pointer = %q / %v", data, pointerMatches(root, ""))
+			}
+			if _, err := os.Stat(filepath.Join(root, "Client", "WindowsNoEditor", "HT", "Binaries", "Win64", "GameLauncher.config")); !os.IsNotExist(err) {
+				t.Fatalf("unexpected flat pointer: %v", err)
+			}
+		})
 	}
 }
 

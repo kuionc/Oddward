@@ -489,6 +489,8 @@ func TestTxnCommitTrustedBlobsSkipsCandidateRehashAndCatchesTamper(t *testing.T)
 				VolumeSerial: st.VolumeSerial,
 				IndexHigh:    st.IndexHigh,
 				IndexLow:     st.IndexLow,
+				Dev:          st.Dev,
+				Ino:          st.Ino,
 				MtimeUnix:    st.MtimeUnix,
 				ChangeTime:   changed,
 			})
@@ -541,12 +543,34 @@ func TestTxnCommitTrustedBlobsSkipsCandidateRehashAndCatchesTamper(t *testing.T)
 			t.Fatal(err)
 		}
 		data[len(data)/2] ^= 1
-		if err := os.WriteFile(name, data, 0600); err != nil {
-			t.Fatal(err)
-		}
 		mtime := time.Unix(0, st.MtimeUnix)
-		if err := os.Chtimes(name, mtime, mtime); err != nil {
-			t.Fatal(err)
+		// Windows 的 ChangeTime 来自系统时钟，粒度可能粗于本测试连续写入的间隔。
+		// 等到 ChangeTime 真正前进后再提交，确保验证的是“恢复 mtime 但 ChangeTime
+		// 变化”这一检测路径，而不是同一次时钟 tick 内的偶然相等。
+		for attempt := 0; ; attempt++ {
+			if err := os.WriteFile(name, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(name, mtime, mtime); err != nil {
+				t.Fatal(err)
+			}
+			var after int64
+			wr, err := os.OpenRoot(in.WorkRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, statErr := txnStatSource(wr, in.Files[0].Source, nil, &after)
+			wr.Close()
+			if statErr != nil {
+				t.Fatal(statErr)
+			}
+			if after != changed {
+				break
+			}
+			if attempt >= 20 {
+				t.Fatalf("filesystem change time did not advance (still %d)", changed)
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
 		started := false
 		in.OnCommitStart = func() error { started = true; return nil }

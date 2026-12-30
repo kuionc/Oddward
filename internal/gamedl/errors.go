@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-
-	"golang.org/x/sys/windows"
 )
 
 type ErrorKind int
@@ -60,7 +58,7 @@ func classify(op, path string, err error) error {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		kind = ErrCancelled
-	case errors.Is(err, windows.ERROR_DISK_FULL), errors.Is(err, windows.ERROR_HANDLE_DISK_FULL):
+	case isDiskFull(err):
 		kind = ErrDiskFull
 	case errors.Is(err, os.ErrPermission):
 		kind = ErrPermission

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gamelocate"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
@@ -30,8 +31,13 @@ func (s *Store) AdoptQuick(ctx context.Context, selected string, remote *AdoptMe
 	}
 	defer r.Close()
 	result := AdoptResult{Installation: installation, State: Detected}
-	configData, configErr := stateReadBounded(r, adoptOfficialDir+"config.xml")
-	manifestData, manifestErr := stateReadBounded(r, adoptOfficialDir+"ResList.xml")
+	layout := installation.Layout
+	if !gamelayout.ValidDir(layout) {
+		layout = recordLayout(installation.Root, installation.Branch)
+	}
+	sdkDir := officialSDKDirRel(layout)
+	configData, configErr := stateReadBounded(r, sdkDir+"config.xml")
+	manifestData, manifestErr := stateReadBounded(r, sdkDir+"ResList.xml")
 	officialDigest := ""
 	if configErr == nil {
 		officialDigest = adoptOfficialDigest(configData, manifestData, manifestErr)
@@ -107,7 +113,7 @@ func (s *Store) AdoptQuick(ctx context.Context, selected string, remote *AdoptMe
 		record.ListHash = cfg.ListHash
 		record.ManifestDigest = adoptDigest(plain)
 		record.VerifyCoverage = "metadata"
-		targets, err := adoptTargets(manifest.Files, manifest.Packages)
+		targets, err := adoptTargets(layout, manifest.Files, manifest.Packages)
 		if err != nil {
 			return result, err
 		}
@@ -126,7 +132,7 @@ func (s *Store) AdoptQuick(ctx context.Context, selected string, remote *AdoptMe
 			if managed {
 				tag = rule.FilterTagGroup(tag)
 			}
-			tagTargets, err := adoptTargets(tag.Files, tag.Packages)
+			tagTargets, err := adoptTargets(layout, tag.Files, tag.Packages)
 			if err != nil {
 				return result, err
 			}
@@ -211,7 +217,7 @@ func adoptParseManifest(data []byte) ([]byte, gameres.ResList, error) {
 	parsed, err := gameres.ParseResList(plain)
 	return plain, parsed, err
 }
-func adoptTargets(files []gameres.File, packages []gameres.Package) ([]InstallTarget, error) {
+func adoptTargets(layout string, files []gameres.File, packages []gameres.Package) ([]InstallTarget, error) {
 	var targets []InstallTarget
 	seen := map[string]bool{}
 	add := func(path, hash string, size int64) error {
@@ -225,6 +231,7 @@ func adoptTargets(files []gameres.File, packages []gameres.Package) ([]InstallTa
 		if !strings.HasPrefix(strings.ToLower(normalized), "client/windowsnoeditor/") {
 			return gameres.ErrPathUnsafe
 		}
+		normalized = gamelayout.Join(layout, normalized)
 		key := strings.ToUpper(normalized)
 		if seen[key] {
 			return gameres.ErrMalformedManifest

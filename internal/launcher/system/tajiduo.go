@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package system
 
 import (
@@ -112,6 +113,9 @@ func tajiduoFailure(err error) error {
 		kind = state.WishLinkNetwork
 	case errors.Is(err, tajiduo.ErrIdentityMismatch), errors.Is(err, accounts.ErrTajiduoMismatch):
 		kind = state.WishLinkMismatch
+	case errors.Is(err, accounts.ErrKeyUnavailable), errors.Is(err, accounts.ErrUnlock),
+		errors.Is(err, accounts.ErrCorrupt), errors.Is(err, accounts.ErrNoTajiduo), errors.Is(err, accounts.ErrNotFound):
+		kind = state.WishLinkAccountUnreadable
 	case errors.Is(err, tajiduo.ErrNoBoundRole):
 		kind = state.WishLinkNoRole
 	case errors.Is(err, tajiduo.ErrInvalidInput):

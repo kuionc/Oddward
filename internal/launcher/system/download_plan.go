@@ -255,9 +255,15 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 	if err != nil {
 		return nil, err
 	}
+	sourceLayout, layout, err := downloadPlanLayouts(root, base, delivery.Branch)
+	if err != nil {
+		return nil, err
+	}
 	policy := gameinstall.ResourcePolicy(root)
 	selectedTags := policy.FilterTags(manifest.Tags)
+	logicalTags := cloneTagGroups(selectedTags)
 	manifest.Tags = selectedTags
+	manifest = prefixManifestLayout(manifest, layout)
 	key, err := gameinstall.InstallKey(root)
 	if err != nil {
 		return nil, err
@@ -266,7 +272,7 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 	if _, err = rand.Read(nonce[:]); err != nil {
 		return nil, err
 	}
-	p := &downloadPlan{root: root, key: key, id: hex.EncodeToString(nonce[:]), kind: kind, delivery: delivery, syncedTags: selectedTags, base: base}
+	p := &downloadPlan{root: root, layout: layout, key: key, id: hex.EncodeToString(nonce[:]), kind: kind, delivery: delivery, syncedTags: logicalTags, base: base}
 	if cache != "" {
 		if kind != state.DownloadInstall || base.Root != "" {
 			return nil, gameres.ErrPathUnsafe
@@ -277,22 +283,37 @@ func (b *GameDownloadBackend) buildDownloadPlan(ctx context.Context, root string
 		}
 	}
 	local := downloadLocal{installed: map[string]gameres.Object{}, cached: map[gameres.Object]bool{}}
+	var targetBaseline []gameinstall.InstallTarget
 	if base.Root != "" {
-		store, err := b.installStore()
-		if err != nil {
-			return nil, err
-		}
-		trusted, err := store.PlanTargets(ctx, root)
-		if err != nil {
-			return nil, err
-		}
-		for _, target := range trusted {
-			local.installed[strings.ToUpper(target.Path)] = gameres.Object{MD5: target.MD5, Size: target.Size}
+		if layout == sourceLayout {
+			store, err := b.installStore()
+			if err != nil {
+				return nil, err
+			}
+			trusted, err := store.PlanTargets(ctx, root)
+			if err != nil {
+				return nil, err
+			}
+			for _, target := range trusted {
+				local.installed[strings.ToUpper(target.Path)] = gameres.Object{MD5: target.MD5, Size: target.Size}
+			}
+		} else {
+			baseline, ok, err := gameinstall.ReadLayoutBaseline(ctx, root, layout, delivery.Branch)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				targetBaseline = baseline.Targets
+				for _, target := range targetBaseline {
+					local.installed[strings.ToUpper(target.Path)] = gameres.Object{MD5: target.MD5, Size: target.Size}
+				}
+			}
 		}
 		if len(selectedTags) > 0 {
-			scanExistingTagTargets(ctx, root, selectedTags, local)
+			scanExistingTagTargets(ctx, root, layout, selectedTags, local)
 		}
 	}
+	p.targetBaseline = targetBaseline
 	caps := b.patchCapabilities(ctx, base, delivery)
 	var cacheGraph *gameres.PatchGraph
 	if caps.PatchApply && len(local.installed) > 0 {

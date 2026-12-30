@@ -5,6 +5,7 @@ package system
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ var _ launcher.StorageBackend = (*StorageSystem)(nil)
 // or game installations.
 type StorageSystem struct {
 	DataRoot           string
+	CacheRoot          string
 	SettingsDir        string
 	DB                 *database.DB
 	ClearGalleryThumbs func(context.Context) error
@@ -51,7 +53,7 @@ func (s *StorageSystem) Clear(ctx context.Context, kind state.StorageCacheKind) 
 	if !kind.ValidTarget() {
 		return 0, state.StorageUsage{}, false, errors.New("storage: unsupported cache target")
 	}
-	dataRoot, settingsDir, err := s.roots()
+	dataRoot, cacheRoot, settingsDir, err := s.roots()
 	if err != nil {
 		return 0, state.StorageUsage{}, false, err
 	}
@@ -61,7 +63,7 @@ func (s *StorageSystem) Clear(ctx context.Context, kind state.StorageCacheKind) 
 	}
 	var clearErr error
 	run := func(target state.StorageCacheKind) {
-		if err := s.clearOneLocked(ctx, dataRoot, settingsDir, target); err != nil && clearErr == nil {
+		if err := s.clearOneLocked(ctx, dataRoot, cacheRoot, settingsDir, target); err != nil && clearErr == nil {
 			clearErr = err
 		}
 	}
@@ -90,33 +92,142 @@ func (s *StorageSystem) Clear(ctx context.Context, kind state.StorageCacheKind) 
 	return freed, after, true, clearErr
 }
 
-func (s *StorageSystem) roots() (dataRoot, settingsDir string, err error) {
+// normalizeStorageRoot resolves symlink aliases where the path (or its deepest
+// existing ancestor) exists, while still returning a clean path for directories
+// that have not been created yet.
+func normalizeStorageRoot(path string) string {
+	cleaned := filepath.Clean(path)
+	current := cleaned
+	var suffix []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+			return filepath.Clean(resolved)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return cleaned
+		}
+		suffix = append(suffix, filepath.Base(current))
+		current = parent
+	}
+}
+
+// storageRootIsFilesystemRoot reports whether path denotes a filesystem root:
+// Unix "/" or a Windows drive/UNC root such as "C:\" or "\\server\share\".
+func storageRootIsFilesystemRoot(path string) bool {
+	if path == "" {
+		return false
+	}
+	cleaned := filepath.Clean(path)
+	if volume := filepath.VolumeName(cleaned); volume != "" {
+		cleaned = strings.TrimPrefix(cleaned, volume)
+	}
+	return cleaned == "" || cleaned == string(filepath.Separator)
+}
+
+func storageRootStrictlyInside(parent, child string) bool {
+	if parent == "" || child == "" || parent == child {
+		return false
+	}
+	rel, err := filepath.Rel(parent, child)
+	if err != nil || rel == "." || rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func validateStorageRoots(roots [][2]string) error {
+	for i := 0; i < len(roots); i++ {
+		nameA, pathA := roots[i][0], roots[i][1]
+		if pathA == "" {
+			continue
+		}
+		for j := i + 1; j < len(roots); j++ {
+			nameB, pathB := roots[j][0], roots[j][1]
+			if pathB == "" || pathA == pathB {
+				continue
+			}
+			if storageRootStrictlyInside(pathA, pathB) || storageRootStrictlyInside(pathB, pathA) {
+				return fmt.Errorf("storage: %s (%s) and %s (%s) must not be nested", nameA, pathA, nameB, pathB)
+			}
+		}
+	}
+	return nil
+}
+
+// storageTargetAllowed guards a cache subdirectory before any removal: it must
+// stay strictly below its own root and must never equal or contain another
+// configured root directory.
+func storageTargetAllowed(target, root string, protected []string) error {
+	if storageRootIsFilesystemRoot(root) || storageRootIsFilesystemRoot(target) {
+		return fmt.Errorf("storage: refusing filesystem root cache target: %s", target)
+	}
+	if !storageRootStrictlyInside(root, target) {
+		return fmt.Errorf("storage: refusing cache target outside root: %s", target)
+	}
+	for _, other := range protected {
+		if other == "" || other == root {
+			continue
+		}
+		if target == other || storageRootStrictlyInside(target, other) {
+			return fmt.Errorf("storage: refusing cache target %s that would remove configured root %s", target, other)
+		}
+	}
+	return nil
+}
+
+func (s *StorageSystem) roots() (dataRoot, cacheRoot, settingsDir string, err error) {
 	if s == nil {
-		return "", "", errors.New("storage: unavailable")
+		return "", "", "", errors.New("storage: unavailable")
 	}
 	if s.DataRoot != "" {
 		if !filepath.IsAbs(s.DataRoot) {
-			return "", "", errors.New("storage: data root must be absolute")
+			return "", "", "", errors.New("storage: data root must be absolute")
 		}
-		dataRoot = filepath.Clean(s.DataRoot)
+		dataRoot = normalizeStorageRoot(s.DataRoot)
+		if storageRootIsFilesystemRoot(dataRoot) {
+			return "", "", "", errors.New("storage: data root must not be a filesystem root")
+		}
+	}
+	if s.CacheRoot != "" {
+		if !filepath.IsAbs(s.CacheRoot) {
+			return "", "", "", errors.New("storage: cache root must be absolute")
+		}
+		cacheRoot = normalizeStorageRoot(s.CacheRoot)
+		if storageRootIsFilesystemRoot(cacheRoot) {
+			return "", "", "", errors.New("storage: cache root must not be a filesystem root")
+		}
 	}
 	if s.SettingsDir != "" {
 		if !filepath.IsAbs(s.SettingsDir) {
-			return "", "", errors.New("storage: settings dir must be absolute")
+			return "", "", "", errors.New("storage: settings dir must be absolute")
 		}
-		settingsDir = filepath.Clean(s.SettingsDir)
+		settingsDir = normalizeStorageRoot(s.SettingsDir)
+		if storageRootIsFilesystemRoot(settingsDir) {
+			return "", "", "", errors.New("storage: settings dir must not be a filesystem root")
+		}
 	}
-	if dataRoot == "" && settingsDir == "" {
-		return "", "", errors.New("storage: no launcher data directory configured")
+	if dataRoot == "" && cacheRoot == "" && settingsDir == "" {
+		return "", "", "", errors.New("storage: no launcher data directory configured")
 	}
-	return dataRoot, settingsDir, nil
+	if err := validateStorageRoots([][2]string{
+		{"data root", dataRoot},
+		{"cache root", cacheRoot},
+		{"settings dir", settingsDir},
+	}); err != nil {
+		return "", "", "", err
+	}
+	return dataRoot, cacheRoot, settingsDir, nil
 }
 
 func (s *StorageSystem) scanLocked(ctx context.Context) (state.StorageUsage, error) {
 	if err := ctx.Err(); err != nil {
 		return state.StorageUsage{}, err
 	}
-	dataRoot, settingsDir, err := s.roots()
+	dataRoot, cacheRoot, settingsDir, err := s.roots()
 	if err != nil {
 		return state.StorageUsage{}, err
 	}
@@ -128,7 +239,14 @@ func (s *StorageSystem) scanLocked(ctx context.Context) (state.StorageUsage, err
 			return state.StorageUsage{}, err
 		}
 	}
-	if settingsDir != "" && !sameWindowsPath(dataRoot, settingsDir) {
+	if cacheRoot != "" && !downloadSamePath(cacheRoot, dataRoot) {
+		if err := walkSafeRegularFiles(ctx, cacheRoot, func(rel string, size int64) {
+			classifyDataRootFile(&usage, rel, size)
+		}); err != nil {
+			return state.StorageUsage{}, err
+		}
+	}
+	if settingsDir != "" && !downloadSamePath(settingsDir, dataRoot) && !downloadSamePath(settingsDir, cacheRoot) {
 		if err := walkSafeRegularFiles(ctx, settingsDir, func(rel string, size int64) {
 			classifySettingsDirFile(&usage, rel, size)
 		}); err != nil {
@@ -138,33 +256,28 @@ func (s *StorageSystem) scanLocked(ctx context.Context) (state.StorageUsage, err
 	return usage, nil
 }
 
-func (s *StorageSystem) clearOneLocked(ctx context.Context, dataRoot, settingsDir string, kind state.StorageCacheKind) error {
+func (s *StorageSystem) clearOneLocked(ctx context.Context, dataRoot, cacheRoot, settingsDir string, kind state.StorageCacheKind) error {
+	roots := []string{dataRoot, cacheRoot}
+	protected := []string{dataRoot, cacheRoot, settingsDir}
 	switch kind {
 	case state.StorageCacheMedia:
-		if dataRoot == "" {
-			return nil
-		}
-		return removeSafeFilesInSubdir(ctx, dataRoot, []string{"cache", "launcher-media"}, nil)
+		return clearStorageSubdirs(ctx, roots, protected, [][]string{{"cache", "launcher-media"}}, nil)
 	case state.StorageCacheGallery:
 		if s.ClearGalleryThumbs != nil {
 			return s.ClearGalleryThumbs(ctx)
 		}
-		if dataRoot == "" {
-			return nil
-		}
-		return removeSafeFilesInSubdir(ctx, dataRoot, []string{"cache", "gallery", "thumbnails"}, isGalleryThumbCacheFile)
+		return clearStorageSubdirs(ctx, roots, protected, [][]string{{"cache", "gallery", "thumbnails"}}, isGalleryThumbCacheFile)
 	case state.StorageCacheIcons:
 		var firstErr error
-		if dataRoot != "" {
-			if err := removeSafeFilesInSubdir(ctx, dataRoot, []string{"cache", "gamemedia"}, nil); err != nil && firstErr == nil {
-				firstErr = err
-			}
-			if err := removeSafeFilesInSubdir(ctx, dataRoot, []string{"bwiki", "icons"}, nil); err != nil && firstErr == nil {
-				firstErr = err
-			}
+		if err := clearStorageSubdirs(ctx, roots, protected, [][]string{
+			{"cache", "gamemedia"},
+			{"bwiki", "icons"},
+			{"cache", "bwiki", "icons"},
+		}, nil); err != nil && firstErr == nil {
+			firstErr = err
 		}
 		if settingsDir != "" {
-			if err := removeSafeFilesInSubdir(ctx, settingsDir, []string{"cache", "wish-thumbs"}, nil); err != nil && firstErr == nil {
+			if err := clearStorageTarget(ctx, settingsDir, protected, []string{"cache", "wish-thumbs"}, nil); err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}
@@ -176,15 +289,13 @@ func (s *StorageSystem) clearOneLocked(ctx context.Context, dataRoot, settingsDi
 		return firstErr
 	case state.StorageCacheNews:
 		var firstErr error
-		if dataRoot != "" {
-			// Preserve cache/news/feed.json (legacy rollback mirror); clear only
-			// cached article bodies and announcement cover artwork.
-			if err := removeSafeFilesInSubdir(ctx, dataRoot, []string{"cache", "news"}, isNewsBodyCacheFile); err != nil && firstErr == nil {
-				firstErr = err
-			}
-			if err := removeSafeFilesInSubdir(ctx, dataRoot, []string{"cache", "release-notes"}, nil); err != nil && firstErr == nil {
-				firstErr = err
-			}
+		// Preserve cache/news/feed.json (legacy rollback mirror); clear only
+		// cached article bodies and announcement cover artwork.
+		if err := clearStorageSubdirs(ctx, roots, protected, [][]string{{"cache", "news"}}, isNewsBodyCacheFile); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		if err := clearStorageSubdirs(ctx, roots, protected, [][]string{{"cache", "release-notes"}}, nil); err != nil && firstErr == nil {
+			firstErr = err
 		}
 		if s.DB != nil {
 			if _, err := s.DB.Exec(ctx, `DELETE FROM asset_cache WHERE kind IN ('news-article', 'news-image')`); err != nil && firstErr == nil {
@@ -196,13 +307,57 @@ func (s *StorageSystem) clearOneLocked(ctx context.Context, dataRoot, settingsDi
 		if s.ClearLogs != nil {
 			return s.ClearLogs(ctx)
 		}
-		if dataRoot == "" {
-			return nil
-		}
-		return removeSafeDirectFilesInSubdir(ctx, dataRoot, []string{"logs"}, isLauncherLogFile)
+		return clearStorageLogs(ctx, roots, protected)
 	default:
 		return errors.New("storage: unsupported cache kind")
 	}
+}
+
+func clearStorageTarget(ctx context.Context, root string, protected []string, parts []string, match func(string) bool) error {
+	target := filepath.Join(append([]string{root}, parts...)...)
+	if err := storageTargetAllowed(target, root, protected); err != nil {
+		return err
+	}
+	return removeSafeFilesInSubdir(ctx, root, parts, match)
+}
+
+func clearStorageSubdirs(ctx context.Context, roots, protected []string, subdirs [][]string, match func(string) bool) error {
+	var firstErr error
+	seen := map[string]bool{}
+	for _, root := range roots {
+		if root == "" || seen[root] {
+			continue
+		}
+		seen[root] = true
+		for _, parts := range subdirs {
+			if err := clearStorageTarget(ctx, root, protected, parts, match); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
+}
+
+func clearStorageLogs(ctx context.Context, roots, protected []string) error {
+	var firstErr error
+	seen := map[string]bool{}
+	for _, root := range roots {
+		if root == "" || seen[root] {
+			continue
+		}
+		seen[root] = true
+		target := filepath.Join(root, "logs")
+		if err := storageTargetAllowed(target, root, protected); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if err := removeSafeDirectFilesInSubdir(ctx, root, []string{"logs"}, isLauncherLogFile); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func isGalleryThumbCacheFile(name string) bool {
@@ -233,7 +388,8 @@ func classifyDataRootFile(usage *state.StorageUsage, rel string, size int64) {
 		}
 	case strings.HasPrefix(lower, "cache/gamemedia/"),
 		strings.HasPrefix(lower, "cache/wish-thumbs/"),
-		strings.HasPrefix(lower, "bwiki/icons/"):
+		strings.HasPrefix(lower, "bwiki/icons/"),
+		strings.HasPrefix(lower, "cache/bwiki/icons/"):
 		usage.CacheBytes[state.StorageCacheIcons] += size
 		usage.CacheFiles[state.StorageCacheIcons]++
 	case strings.HasPrefix(lower, "cache/release-notes/"):
@@ -258,7 +414,7 @@ func classifyDataRootFile(usage *state.StorageUsage, rel string, size int64) {
 			usage.OtherBytes += size
 		}
 	case lower == "oddward.db", lower == "oddward.db-wal", lower == "oddward.db-shm",
-		lower == "launcher-v1.json", lower == "bwiki/arcs.json",
+		lower == "launcher-v1.json", lower == "bwiki/arcs.json", lower == "cache/bwiki/arcs.json",
 		strings.HasPrefix(lower, "accounts/"),
 		strings.HasPrefix(lower, "gacha/"),
 		strings.HasPrefix(lower, "checkin/"),
@@ -276,18 +432,11 @@ func classifySettingsDirFile(usage *state.StorageUsage, rel string, size int64) 
 	case strings.HasPrefix(lower, "cache/wish-thumbs/"):
 		usage.CacheBytes[state.StorageCacheIcons] += size
 		usage.CacheFiles[state.StorageCacheIcons]++
-	case lower == "launcher-v1.json":
+	case lower == "launcher-v1.json", lower == "radio.json", lower == "account-backend.json", lower == "telemetry.json":
 		usage.CoreBytes += size
 	default:
 		usage.OtherBytes += size
 	}
-}
-
-func sameWindowsPath(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 }
 
 func isSafeLocalDir(dir string) (bool, error) {

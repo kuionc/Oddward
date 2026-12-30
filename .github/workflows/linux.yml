@@ -1,0 +1,185 @@
+name: Linux CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOOS: linux
+  GOARCH: amd64
+  CGO_ENABLED: '0'
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.3'
+          cache: true
+      - name: Check formatting
+        run: |
+          dirty=$(gofmt -l internal cmd tools)
+          if [ -n "$dirty" ]; then
+            echo "Unformatted Go files: $dirty"
+            exit 1
+          fi
+      - name: Check module files
+        run: go mod tidy -diff
+      - name: Test
+        run: |
+          go test -count=1 \
+            ./internal/cnlogin/broker \
+            ./internal/cnlogin/helperipc \
+            ./internal/cnlogin/runner \
+            ./internal/cnlogin/launch \
+            ./internal/cnlogin/session \
+            ./internal/cnlogin/cnproto \
+            ./internal/cnlogin/laohu \
+            ./internal/cnlogin/accounts \
+            ./internal/cnlogin/bootcfg \
+            ./internal/cnlogin/ecb \
+            ./internal/cnlogin/loginui \
+            ./internal/cnlogin/loginui/native \
+            ./internal/cnlogin/loginui/state \
+            ./internal/cnlogin/weboverlay \
+            ./internal/desktopactivation \
+            ./internal/voicepack \
+            ./cmd/launcher \
+            ./internal/launcherfiles \
+            ./internal/launcher/system \
+            ./internal/netcfg \
+            ./internal/selfupdate \
+            ./internal/launchlog \
+            ./internal/telemetry \
+            ./internal/checkin \
+            ./internal/tajiduo \
+            ./internal/playtime \
+            ./internal/gamedl \
+            ./internal/gameinstall \
+            ./internal/game \
+            ./internal/gamelocate \
+            ./internal/gallery \
+            ./internal/launchsettings \
+            ./internal/news \
+            ./internal/brandingcache \
+            ./internal/launchmedia \
+            ./internal/bwiki \
+            ./internal/gamemedia \
+            ./internal/gacha \
+            ./internal/database
+      - name: Test Linux Proton settings UI
+        run: |
+          go test -count=1 -run '^(TestProtonSettings|TestDefaultProton|TestLauncherSettings)' ./internal/launcher ./internal/launcher/state
+      - name: Vet
+        run: |
+          go vet \
+            ./internal/cnlogin/broker \
+            ./internal/cnlogin/helperipc \
+            ./internal/cnlogin/runner \
+            ./internal/cnlogin/launch \
+            ./internal/cnlogin/session \
+            ./internal/cnlogin/cnproto \
+            ./internal/cnlogin/laohu \
+            ./internal/cnlogin/accounts \
+            ./internal/cnlogin/bootcfg \
+            ./internal/cnlogin/ecb \
+            ./internal/cnlogin/loginui \
+            ./internal/cnlogin/loginui/state \
+            ./internal/cnlogin/weboverlay \
+            ./internal/desktopactivation \
+            ./internal/voicepack \
+            ./internal/launcherfiles \
+            ./internal/launcher/system \
+            ./cmd/launcher \
+            ./internal/netcfg \
+            ./internal/selfupdate \
+            ./internal/launchlog \
+            ./internal/telemetry \
+            ./internal/checkin \
+            ./internal/tajiduo \
+            ./internal/playtime \
+            ./internal/gamedl \
+            ./internal/gameinstall \
+            ./internal/game \
+            ./internal/gamelocate \
+            ./internal/gallery \
+            ./internal/launchsettings \
+            ./internal/news \
+            ./internal/brandingcache \
+            ./internal/launchmedia \
+            ./internal/bwiki \
+            ./internal/gamemedia \
+            ./internal/gacha \
+            ./internal/database
+
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.3'
+          cache: true
+      - name: Install packaging and smoke test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            binutils patchelf squashfs-tools desktop-file-utils fuse3 xvfb xauth xdotool dbus-daemon \
+            libvulkan1 libwayland-egl1 libxinerama1 libxkbcommon0 libfontconfig1 \
+            libxcursor1 libxdamage1 libxi6 libxrandr2 fonts-dejavu-core libgtk-4-1 \
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+      - name: Build Linux launcher, Windows helper and portable packages
+        run: |
+          version="0.0.0-ci.g${GITHUB_SHA::12}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          bash scripts/build-linux.sh "$version"
+      - name: Verify system GTK, cached video playback and portable fallbacks offline
+        run: |
+          # 仅给合成视频和开窗测试工具保留被屏蔽的库，启动 Oddward 前清除库路径。
+          tools=$(mktemp -d)
+          trap 'rm -rf -- "$tools"' EXIT
+          cp -L /usr/lib/x86_64-linux-gnu/{libselinux.so.1,libgio-2.0.so.0} "$tools/"
+          sudo unshare --mount --net --propagation private bash -euc '
+            uid=$1 gid=$2 tools=$3 version=$4
+            verify() {
+              setpriv --reuid="$uid" --regid="$gid" --init-groups env XDG_CACHE_HOME="$tools/cache" LD_LIBRARY_PATH="$tools" \
+                xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash scripts/verify-linux.sh "$version" "$1"
+            }
+            ip link set lo up
+            verify system
+            mount --bind /dev/null /usr/lib/x86_64-linux-gnu/libgtk-4.so.1
+            verify mixed
+            mount --bind /dev/null /usr/lib/x86_64-linux-gnu/libgio-2.0.so.0
+            verify bundled-video
+            mount --bind /dev/null /usr/lib/x86_64-linux-gnu/libselinux.so.1
+            verify bundled
+          ' _ "$(id -u)" "$(id -g)" "$tools" "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oddward-linux-amd64-${{ env.VERSION }}
+          path: |
+            artifacts/linux/${{ env.VERSION }}/*.AppImage
+            artifacts/linux/${{ env.VERSION }}/*.tar.gz
+            artifacts/linux/${{ env.VERSION }}/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

@@ -20,6 +20,7 @@ import (
 	"github.com/nerv-base/Oddward/internal/database"
 	"github.com/nerv-base/Oddward/internal/gamedl"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gamelocate"
 	"github.com/nerv-base/Oddward/internal/gameres"
 	"github.com/nerv-base/Oddward/internal/launcher"
@@ -45,6 +46,7 @@ type VoicePackBackend struct {
 	// 以下为包内合成测试钩子；生产环境均保持零值。
 	roots             []string
 	settingsPath      string
+	prefixResolver    func(root string) string
 	processes         func(context.Context) (downloadProcesses, error)
 	free              func(string) (int64, error)
 	beforeReplace     func(index int) error // 在 Applied=true 落盘后、替换目标文件前触发（不调用回滚，用于模拟硬崩溃）
@@ -72,6 +74,21 @@ func NewVoicePackBackend(db *database.DB, stateRoot string, settings *launchsett
 		Client:    client,
 		Version:   version,
 	}
+}
+
+// SetGamePrefixResolver configures how Linux resolves the Proton prefix used
+// for a game root. The resolver is ignored on Windows, which reads
+// GameUserSettings.ini from the current user's LOCALAPPDATA.
+func (b *VoicePackBackend) SetGamePrefixResolver(resolve func(root string) string) {
+	b.prefixResolver = resolve
+}
+
+func (b *VoicePackBackend) settingsPathFor(root string) (string, error) {
+	prefix := ""
+	if b.prefixResolver != nil {
+		prefix = b.prefixResolver(root)
+	}
+	return resolveVoiceSettingsPath(b.settingsPath, root, prefix)
 }
 
 func (b *VoicePackBackend) metadata() remoteDownloads {
@@ -147,22 +164,24 @@ func (b *VoicePackBackend) ensureTaskRoot(key string) error {
 }
 
 type voiceContext struct {
-	root        string
-	installKey  string
-	branch      string
-	version     string
-	listHash    string
-	catalog     voicepack.Catalog
-	manifest    gameres.ResList
-	deleteList  map[string]bool
-	deleteErr   error
-	settingsRaw []byte
-	settingsDoc *voicepack.SettingsDoc
-	settingsErr error
-	settingsPth string
-	proc        downloadProcesses
-	procErr     error
-	recoveryErr error
+	root         string
+	resourceRoot string
+	layout       string
+	installKey   string
+	branch       string
+	version      string
+	listHash     string
+	catalog      voicepack.Catalog
+	manifest     gameres.ResList
+	deleteList   map[string]bool
+	deleteErr    error
+	settingsRaw  []byte
+	settingsDoc  *voicepack.SettingsDoc
+	settingsErr  error
+	settingsPth  string
+	proc         downloadProcesses
+	procErr      error
+	recoveryErr  error
 }
 
 func (b *VoicePackBackend) inspectLocalInputs(ctx context.Context, root string, recovery voiceRecoveryMode) (voiceContext, error) {
@@ -174,7 +193,9 @@ func (b *VoicePackBackend) inspectLocalInputs(ctx context.Context, root string, 
 	if err != nil {
 		return voiceContext{}, err
 	}
-	vc := voiceContext{root: cleanRoot, installKey: key}
+	layout := gamelayout.Detect(cleanRoot, "")
+	resourceRoot := gamelayout.Dir(cleanRoot, layout)
+	vc := voiceContext{root: cleanRoot, resourceRoot: resourceRoot, layout: layout, installKey: key}
 	vc.proc, vc.procErr = b.observe(ctx)
 
 	switch recovery {
@@ -191,7 +212,7 @@ func (b *VoicePackBackend) inspectLocalInputs(ctx context.Context, root string, 
 	}
 
 	// 读取 GameUserSettings.ini（只读；缺失或解密失败不影响查看文件状态，但禁止切换）。
-	sp, serr := resolveVoiceSettingsPath(b.settingsPath)
+	sp, serr := b.settingsPathFor(cleanRoot)
 	if serr != nil {
 		vc.settingsErr = serr
 	} else {
@@ -205,8 +226,14 @@ func (b *VoicePackBackend) inspectLocalInputs(ctx context.Context, root string, 
 		}
 	}
 
-	// 读取 resconfig.data（失败关闭）。
-	installRoot, err := os.OpenRoot(cleanRoot)
+	// 读取 resconfig.data（失败关闭）。语音目录相对资源根目录
+	// （flat 为安装根，官方 fhd/hd 为 fhd/ 或 hd/）。
+	topRoot, err := os.OpenRoot(cleanRoot)
+	if err != nil {
+		return vc, err
+	}
+	defer topRoot.Close()
+	installRoot, err := os.OpenRoot(resourceRoot)
 	if err != nil {
 		return vc, err
 	}
@@ -242,7 +269,7 @@ func (b *VoicePackBackend) inspectLocalInputs(ctx context.Context, root string, 
 	}
 
 	// 获取当前安装的分支/版本与官方 ResList（优先本地已验证 ResList.xml，否则走官方 HTTPS）。
-	branch, version, listHash, manifest, merr := b.resolveManifest(ctx, cleanRoot, installRoot)
+	branch, version, listHash, manifest, merr := b.resolveManifest(ctx, cleanRoot, topRoot, layout)
 	if merr != nil {
 		return vc, merr
 	}
@@ -250,7 +277,7 @@ func (b *VoicePackBackend) inspectLocalInputs(ctx context.Context, root string, 
 	return vc, nil
 }
 
-func (b *VoicePackBackend) resolveManifest(ctx context.Context, cleanRoot string, installRoot *os.Root) (branch, version, listHash string, manifest gameres.ResList, err error) {
+func (b *VoicePackBackend) resolveManifest(ctx context.Context, cleanRoot string, topRoot *os.Root, layout string) (branch, version, listHash string, manifest gameres.ResList, err error) {
 	if b.DB != nil {
 		if store, serr := gameinstall.NewStore(b.DB, filepath.Join(b.StateRoot, "installs")); serr == nil {
 			if rec, rerr := store.ReadInstall(cleanRoot); rerr == nil && rec.Branch != "" && rec.Version != "" {
@@ -271,10 +298,11 @@ func (b *VoicePackBackend) resolveManifest(ctx context.Context, cleanRoot string
 		}
 	}
 	// 优先验证本地官方 config.xml + ResList.xml 是否匹配且完整。
-	if cfgBytes, cerr := readBoundedRegularFile(installRoot, "NTELauncher/UserData/Patcher/PatcherSDK/config.xml", 2<<20); cerr == nil {
+	sdkRel := gamelayout.PatcherSDKRel(layout)
+	if cfgBytes, cerr := readBoundedRegularFile(topRoot, sdkRel+"/config.xml", 2<<20); cerr == nil {
 		if cfg, perr := gameres.ParseConfig(cfgBytes); perr == nil && cfg.ResVersion != "" && cfg.ListHash != "" {
 			if version == "" || cfg.ResVersion == version {
-				if resBytes, rerr := readBoundedRegularFile(installRoot, "NTELauncher/UserData/Patcher/PatcherSDK/ResList.xml", 32<<20); rerr == nil {
+				if resBytes, rerr := readBoundedRegularFile(topRoot, sdkRel+"/ResList.xml", 32<<20); rerr == nil {
 					if plain, oerr := gameres.OpenContainer(resBytes); oerr == nil {
 						if gameres.VerifyManifestHash(plain, cfg.ListHash) == nil {
 							if m, merr := gameres.ParseResList(plain); merr == nil && m.Version == cfg.ResVersion {
@@ -440,7 +468,7 @@ func (b *VoicePackBackend) buildSnapshot(ctx context.Context, root string, langF
 		return snap, vc, nil, err
 	}
 
-	installRoot, oerr := os.OpenRoot(vc.root)
+	installRoot, oerr := os.OpenRoot(vc.resourceRoot)
 	if oerr != nil {
 		snap.CatalogError = oerr.Error()
 		return snap, vc, nil, oerr
@@ -702,6 +730,26 @@ func (b *VoicePackBackend) Download(ctx context.Context, root, langCode string, 
 			Phase:    state.VoicePhaseDownloading,
 			Total:    plan.DownloadBytes,
 		})
+		stopRate := make(chan struct{})
+		rateDone := make(chan struct{})
+		go func() {
+			defer close(rateDone)
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			last := b.rateLimitKiB(ctx)
+			for {
+				select {
+				case <-stopRate:
+					return
+				case <-ticker.C:
+					if rate := b.rateLimitKiB(ctx); rate != last {
+						if engine.SetRateLimitKiB(rate) == nil {
+							last = rate
+						}
+					}
+				}
+			}
+		}()
 		runErr := engine.Run(ctx, task, func(pr gamedl.Progress) {
 			if pr.Stage != "downloading" && pr.Stage != "restarting" {
 				return
@@ -723,6 +771,8 @@ func (b *VoicePackBackend) Download(ctx context.Context, root, langCode string, 
 				ETASecs:    eta,
 			})
 		})
+		close(stopRate)
+		<-rateDone
 		if runErr != nil {
 			_ = engine.Close()
 			_ = lease.Close()
@@ -809,7 +859,7 @@ func (b *VoicePackBackend) commitVoiceFiles(
 	}
 
 	// 提交前再次检查 managerestagdelete.data。
-	installRoot, err := os.OpenRoot(vc.root)
+	installRoot, err := os.OpenRoot(vc.resourceRoot)
 	if err != nil {
 		return err
 	}
@@ -845,11 +895,15 @@ func (b *VoicePackBackend) commitVoiceFiles(
 			TargetSize: spec.Size,
 		})
 	}
+	if !gamelayout.ValidDir(vc.layout) {
+		return voicepack.ErrPathUnsafe
+	}
 	rec := voiceTxnRecord{
 		TxnID:      txnID,
 		InstallKey: vc.installKey,
 		Kind:       "commit",
 		Language:   lang.Code(),
+		Layout:     vc.layout,
 		Phase:      voiceTxnPreparing,
 		BackupDir:  backupDir,
 		Entries:    entries,
@@ -898,7 +952,7 @@ func (b *VoicePackBackend) commitVoiceFiles(
 			e.PrevSize = curSize
 			e.PrevMD5 = curMD5
 			e.BackupName = fmt.Sprintf("%04d.bak", i)
-			srcFull := filepath.Join(vc.root, filepath.FromSlash(e.Path))
+			srcFull := filepath.Join(vc.resourceRoot, filepath.FromSlash(e.Path))
 			bakFull := filepath.Join(backupDir, e.BackupName)
 			if err := copyFileWithVerify(srcFull, bakFull, curSize, curMD5); err != nil {
 				return rollback(err)
@@ -918,7 +972,7 @@ func (b *VoicePackBackend) commitVoiceFiles(
 				return err
 			}
 		}
-		destFull := filepath.Join(vc.root, filepath.FromSlash(e.Path))
+		destFull := filepath.Join(vc.resourceRoot, filepath.FromSlash(e.Path))
 		if err := copyBlobAtomicToInstall(blobPath, destFull, e.TargetSize, e.TargetMD5); err != nil {
 			return rollback(err)
 		}
@@ -1063,6 +1117,7 @@ func (b *VoicePackBackend) Switch(ctx context.Context, root, langCode string) (s
 		InstallKey:   vc.installKey,
 		Kind:         "switch",
 		Language:     lang.Code(),
+		Layout:       vc.layout,
 		Phase:        voiceTxnApplying,
 		BackupDir:    backupDir,
 		SettingsPath: vc.settingsPth,

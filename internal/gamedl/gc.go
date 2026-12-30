@@ -325,7 +325,7 @@ func (e *Engine) retireInputs(ctx context.Context, inputs, outputs []gameres.Obj
 		if err != nil {
 			return err
 		}
-		_, err = handleInfoForBlob(f, obj)
+		err = checkBlobFile(f, obj)
 		f.Close()
 		if err != nil {
 			return err
@@ -373,7 +373,7 @@ func (e *Engine) discardInterruptedChains(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			_, err = handleInfoForBlob(f, gameres.Object{Size: info.Size()})
+			err = checkBlobFile(f, gameres.Object{Size: info.Size()})
 			f.Close()
 			if err != nil {
 				return err

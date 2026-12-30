@@ -194,17 +194,59 @@ func (s *Shell) galleryViewerOverlay(assetID int64, opaque bool) {
 			}
 
 			// Keep navigation orbs, topbar and footer stably mounted across 100ms
-			// video playhead ticks and image zoom/pan updates so presses never drop.
-			ui.Dynamic(func() {
+			// video playhead ticks, image zoom/pan updates and unrelated gallery
+			// refreshes (such as background thumbnail decodes) so presses never drop.
+			type galleryViewerChromeKey struct {
+				ok          bool
+				assetID     int64
+				idx, total  int
+				tone        style.Color
+				busy        bool
+				video       bool
+				fileName    string
+				codec       string
+				favorited   bool
+				available   bool
+				invalid     bool
+				hasArchived bool
+				metaLine    string
+				srcLine     string
+			}
+			ui.DynamicOn(func() galleryViewerChromeKey {
 				_ = sig.gallery.Get()
-				tone := sig.tone.Get()
+				k := galleryViewerChromeKey{tone: sig.tone.Get()}
+				cur, ok := s.galleryAssetByID(assetID)
+				if !ok {
+					return k
+				}
+				k.ok = true
+				k.assetID = cur.ID
+				k.idx = s.galleryAssetIndex(cur.ID)
+				k.total = len(s.gallery.assets)
+				k.busy = s.Model.Gallery.Busy
+				k.video = cur.IsVideo()
+				k.fileName = cur.FileName
+				if k.video {
+					k.codec = galleryVideoCodecPill(cur)
+				}
+				k.favorited = cur.Favorited
+				k.available = cur.Available
+				k.invalid = cur.Invalid
+				k.hasArchived = cur.HasArchived
+				k.metaLine = galleryViewerMetaLine(cur, s.WishLocation)
+				k.srcLine = galleryViewerSourceLine(cur)
+				return k
+			}, func(chrome galleryViewerChromeKey) {
+				if !chrome.ok {
+					return
+				}
+				tone := chrome.tone
 				g := s.Model.Gallery
 				cur, ok := s.galleryAssetByID(assetID)
 				if !ok {
 					return
 				}
-				idx := s.galleryAssetIndex(cur.ID)
-				total := len(s.gallery.assets)
+				idx, total := chrome.idx, chrome.total
 
 				// 上一张与下一张。
 				if idx > 0 {
@@ -570,14 +612,16 @@ func (s *Shell) galleryVideoStage(assetID int64, barBg style.Color, opaque bool)
 		})
 	})
 
-	// 播放进度每 100 毫秒更新一次，仅刷新时间和进度条，保持播放控件挂载。
-	ui.Dynamic(func() {
-		_ = sig.gallery.Get()
-		tone := sig.tone.Get()
-		asset, ok := s.galleryAssetByID(assetID)
-		if !ok {
-			return
-		}
+	// 播放进度每 100 毫秒更新一次，仅刷新时间和进度条，保持播放控件挂载；
+	// 后台相册脏标记（如缩略图解码完成）不应重建控制条导致按下丢失。
+	type galleryVideoControlsKey struct {
+		assetID int64
+		tone    style.Color
+	}
+	ui.DynamicOn(func() galleryVideoControlsKey {
+		return galleryVideoControlsKey{assetID: assetID, tone: sig.tone.Get()}
+	}, func(controls galleryVideoControlsKey) {
+		tone := controls.tone
 		readPlayback := func() (curDur, totalDur time.Duration, progress float32, playing, unavailable bool) {
 			p := v.videoPlayer
 			unavailable = p == nil
@@ -590,8 +634,10 @@ func (s *Shell) galleryVideoStage(assetID int64, barBg style.Color, opaque bool)
 					totalDur = p.Duration()
 				}
 			}
-			if totalDur <= 0 && asset.DurationMS > 0 {
-				totalDur = time.Duration(asset.DurationMS) * time.Millisecond
+			if totalDur <= 0 {
+				if asset, ok := s.galleryAssetByID(assetID); ok && asset.DurationMS > 0 {
+					totalDur = time.Duration(asset.DurationMS) * time.Millisecond
+				}
 			}
 			if totalDur > 0 && curDur > 0 {
 				progress = clampFloat32(float32(curDur)/float32(totalDur), 0, 1)

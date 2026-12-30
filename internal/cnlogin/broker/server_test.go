@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/cnproto"
+	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/cnlogin/sdkhost"
 	"github.com/nerv-base/Oddward/internal/process"
 )
@@ -145,13 +146,13 @@ func TestRegistrationDerivesOnlyKeysAndRedactsErrors(t *testing.T) {
 	host := &fakeHost{events: make(chan sdkhost.Event)}
 	c, game, done := fakeSession(t, host, errors.New("synthetic-private-error"))
 	failure := <-c.Events()
-	if failure.Kind != sdkhost.EventFailure || strings.Contains(failure.Err.Error(), "synthetic-private-error") {
+	if failure.Kind != EventFailure || strings.Contains(failure.Err.Error(), "synthetic-private-error") {
 		t.Fatal("setup failure lost or exposed data")
 	}
 	reg := syntheticRegistration(t)
 	host.events <- sdkhost.Event{Kind: sdkhost.EventRegistration, Registration: reg}
 	event := <-c.Events()
-	if event.Kind != sdkhost.EventRegistration || string(event.ConfigKey[:]) != "QRSTUVWXYZ012345" || string(event.PreLoginKey[:]) != "BCHIJKLPQRZ01234" {
+	if event.Kind != EventRegistration || string(event.ConfigKey[:]) != "QRSTUVWXYZ012345" || string(event.PreLoginKey[:]) != "BCHIJKLPQRZ01234" {
 		t.Fatal("derived registration keys mismatch")
 	}
 	if _, err := reg.AppKeyTail(); !errors.Is(err, cnproto.ErrZeroed) {
@@ -274,7 +275,7 @@ func TestInitializationContextsDetachAfterStarted(t *testing.T) {
 	cancel()
 	c.CompleteLoginRequest()
 	host.events <- sdkhost.Event{Kind: sdkhost.EventLoginRequested}
-	if e := <-c.Events(); e.Kind != sdkhost.EventLoginRequested {
+	if e := <-c.Events(); e.Kind != EventLoginRequested {
 		t.Fatal("initialization cancellation detached running client")
 	}
 	game.exit <- 31
@@ -345,7 +346,7 @@ func TestGameWaitFailureDoesNotForgeExitOrCloseHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if e := <-c.Events(); e.Kind != sdkhost.EventFailure {
+	if e := <-c.Events(); e.Kind != EventFailure {
 		t.Fatal("missing observation failure")
 	}
 	if host.closed.Load() || game.closed.Load() {
@@ -478,7 +479,7 @@ func TestBrokerForwardsOpenURLAndWebViewBridge(t *testing.T) {
 	}
 
 	ev1 := <-c.Events()
-	if ev1.Kind != sdkhost.EventOpenURL || string(ev1.OpenURL.URL) != eventURL || string(ev1.OpenURL.ExtraJSON) != `{"percent":0.8}` || string(ev1.OpenURL.TypeJSON) != `{"type":"surveys"}` || !ev1.OpenURL.ShowTopBar {
+	if ev1.Kind != EventOpenURL || string(ev1.OpenURL.URL) != eventURL || string(ev1.OpenURL.ExtraJSON) != `{"percent":0.8}` || string(ev1.OpenURL.TypeJSON) != `{"type":"surveys"}` || !ev1.OpenURL.ShowTopBar {
 		t.Fatalf("openurl mismatch: %+v", ev1)
 	}
 	if formatted := fmt.Sprintf("%+v", ev1); strings.Contains(formatted, "synthetic-secret") {
@@ -487,7 +488,7 @@ func TestBrokerForwardsOpenURLAndWebViewBridge(t *testing.T) {
 	ev1.Zero()
 
 	ev2 := <-c.Events()
-	if ev2.Kind != sdkhost.EventGamesUserInfo || string(ev2.Payload) != `{"roleId":"secret-role"}` {
+	if ev2.Kind != EventGamesUserInfo || string(ev2.Payload) != `{"roleId":"secret-role"}` {
 		t.Fatalf("gamesuserinfo mismatch")
 	}
 	if strings.Contains(fmt.Sprintf("%+v", ev2), "secret-role") {
@@ -496,19 +497,19 @@ func TestBrokerForwardsOpenURLAndWebViewBridge(t *testing.T) {
 	ev2.Zero()
 
 	ev3 := <-c.Events()
-	if ev3.Kind != sdkhost.EventActivitySetup || string(ev3.Payload) != `{"sdkVersion":"5.159.0"}` {
+	if ev3.Kind != EventActivitySetup || string(ev3.Payload) != `{"sdkVersion":"5.159.0"}` {
 		t.Fatalf("activitysetup mismatch")
 	}
 	ev3.Zero()
 
 	ev4 := <-c.Events()
-	if ev4.Kind != sdkhost.EventWebViewControl || ev4.WebControl.Action != cnproto.WebActionNativeToJS || ev4.WebControl.Method != "refresh" || string(ev4.WebControl.Params) != `{"x":1}` || ev4.WebControl.SeqID != 7 {
+	if ev4.Kind != EventWebViewControl || ev4.WebControl.Action != cnproto.WebActionNativeToJS || ev4.WebControl.Method != "refresh" || string(ev4.WebControl.Params) != `{"x":1}` || ev4.WebControl.SeqID != 7 {
 		t.Fatalf("webcontrol mismatch")
 	}
 	ev4.Zero()
 
 	ev5 := <-c.Events()
-	if ev5.Kind != sdkhost.EventJSResponse || ev5.JSResponse.CallbackID != 5 || ev5.JSResponse.HandlerName != "finished-surveys" || string(ev5.JSResponse.Data) != `{"code":0}` {
+	if ev5.Kind != EventJSResponse || ev5.JSResponse.CallbackID != 5 || ev5.JSResponse.HandlerName != "finished-surveys" || string(ev5.JSResponse.Data) != `{"code":0}` {
 		t.Fatalf("jsresponse mismatch")
 	}
 	ev5.Zero()
@@ -542,5 +543,40 @@ func TestBrokerForwardsOpenURLAndWebViewBridge(t *testing.T) {
 	game.exit <- 0
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestServerMapsKnownLaunchErrorsWithoutLeakingDetails(t *testing.T) {
+	a, b := net.Pipe()
+	secret := "/synthetic/private/game/path permission denied"
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(context.Background(), a, func(context.Context, string) (*owned, error) {
+			return nil, fmt.Errorf("%w: %s", launch.ErrPatcherRuntime, secret)
+		})
+	}()
+	sendFrame(t, b, "start", 1, startPayload{Root: `C:\synthetic`})
+	f := getFrame(t, b)
+	if f.Kind != "reply" || f.ID != 1 {
+		t.Fatalf("reply frame = %q id=%d", f.Kind, f.ID)
+	}
+	var reply replyPayload
+	if err := decode(f.Payload, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply.ErrorCode != "patcher_runtime" {
+		t.Fatalf("error code = %q, want patcher_runtime", reply.ErrorCode)
+	}
+	if strings.Contains(string(f.Payload), "synthetic") || strings.Contains(string(f.Payload), "denied") || strings.Contains(string(f.Payload), "/private") {
+		t.Fatalf("reply leaked raw error details: %s", f.Payload)
+	}
+	_ = b.Close()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errRemote) {
+			t.Fatalf("serve error = %v, want errRemote", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server did not finish")
 	}
 }

@@ -23,7 +23,9 @@ type ServiceOptions struct {
 	PicturesDirOverride string
 	VideosDirOverride   string
 	ArchiveDirOverride  string
-	WatcherOptions      WatcherOptions
+	// 每次扫描时解析游戏当前使用的 Proton 前缀。
+	PrefixForRoot  func(string) string
+	WatcherOptions WatcherOptions
 }
 
 // Snapshot is the read model returned to callers for rendering.
@@ -214,12 +216,17 @@ func (s *Service) RebuildIndex(ctx context.Context, gameRoot string) (ScanReport
 }
 
 func (s *Service) syncSourcesLocked(ctx context.Context, gameRoot string, cfg Settings) ([]Source, error) {
+	var prefix string
+	if s.opts.PrefixForRoot != nil {
+		prefix = s.opts.PrefixForRoot(gameRoot)
+	}
 	discovered, err := DiscoverSources(ctx, DiscoveryOptions{
 		GameRoot:            gameRoot,
 		AutoDiscoverGame:    cfg.AutoDiscoverGame,
 		ContentRootOverride: s.opts.ContentRootOverride,
 		PicturesDirOverride: s.opts.PicturesDirOverride,
 		VideosDirOverride:   s.opts.VideosDirOverride,
+		ProtonPrefix:        prefix,
 	})
 	if err != nil {
 		return nil, err

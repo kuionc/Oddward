@@ -65,6 +65,10 @@ var (
 	// ErrUnsafePath reports a path that is not a plain file or directory, or a
 	// mirror file that cannot be touched without following a reparse point.
 	ErrUnsafePath = errors.New("accounts: unsafe path")
+	// ErrKeyUnavailable reports that the master-key backend could not be used,
+	// for example because the keyring is unavailable or the user cancelled the
+	// Bitwarden unlock prompt. The launcher falls back to an in-memory session.
+	ErrKeyUnavailable = errors.New("accounts: master key unavailable")
 
 	// errNotRegular and errTooLarge are the two failures a mirror file can show
 	// that the importer has to report with the file name attached.
@@ -92,15 +96,34 @@ type Account struct {
 	// decrypts under this user, and "needs-relink" when one exists but cannot
 	// be used.
 	TajiduoState string
+	// Protection names the protector that wrapped this record's data key.
+	// ProtectionBackend maps it to the desktop backend name shown in settings.
+	Protection string
+}
+
+// ProtectionBackend returns the desktop backend that holds this record's
+// master key: "secret-service", "bitwarden", "dpapi", or "" when unknown.
+func (a Account) ProtectionBackend() string {
+	switch a.Protection {
+	case protectionKindSecretService:
+		return "secret-service"
+	case protectionKindBitwarden:
+		return "bitwarden"
+	case protectionKind:
+		return "dpapi"
+	default:
+		return ""
+	}
 }
 
 // Store keeps the encrypted accounts in the database and mirrors them into dir
 // for an older build. One process owns it; methods are safe for concurrent use
 // within that process.
 type Store struct {
-	db  *database.DB
-	dir string
-	p   KeyProtector
+	db         *database.DB
+	dir        string
+	p          KeyProtector
+	protection string
 
 	mu  sync.Mutex
 	now func() time.Time
@@ -115,6 +138,24 @@ type Store struct {
 //
 // The directory is created with a private DACL when missing because it holds the
 // mirror files; the database file protects itself (internal/database).
+func protectionKindFor(p KeyProtector) string {
+	if provider, ok := p.(interface{ ProtectionKind() string }); ok {
+		if kind := provider.ProtectionKind(); kind != "" {
+			return kind
+		}
+	}
+	return protectionKind
+}
+
+// StorageKind names the active backend for the login notice: "secret-service",
+// "bitwarden" or "memory" on Linux, or "" for protectors that do not name one.
+func (s *Store) StorageKind() string {
+	if provider, ok := s.p.(interface{ StorageKind() string }); ok {
+		return provider.StorageKind()
+	}
+	return ""
+}
+
 func Open(db *database.DB, dir string, p KeyProtector) (*Store, error) {
 	if db == nil {
 		return nil, errors.New("accounts: nil database")
@@ -125,11 +166,16 @@ func Open(db *database.DB, dir string, p KeyProtector) (*Store, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, fmt.Errorf("%w: %q is not absolute", ErrUnsafePath, dir)
 	}
+	protection := protectionKindFor(p)
+	if !isKnownProtectionKind(protection) {
+		return nil, fmt.Errorf("accounts: unknown protection kind %q", protection)
+	}
 	s := &Store{
-		db:  db,
-		dir: filepath.Clean(dir),
-		p:   p,
-		now: time.Now,
+		db:         db,
+		dir:        filepath.Clean(dir),
+		p:          p,
+		protection: protection,
+		now:        time.Now,
 	}
 	if err := s.checkAncestors(); err != nil {
 		return nil, err
@@ -450,7 +496,7 @@ func (s *Store) sealNew(a Account, identity string, sec Secret) ([]byte, error) 
 		return nil, err
 	}
 	defer wipeBytes(plain)
-	r := record{Account: a, identityKey: identity, wrapped: wrapped}
+	r := record{Account: a, kind: s.protection, identityKey: identity, wrapped: wrapped}
 	if err := seal(&r, key, plain); err != nil {
 		return nil, err
 	}
@@ -459,8 +505,14 @@ func (s *Store) sealNew(a Account, identity string, sec Secret) ([]byte, error) 
 
 // open decrypts one record and returns its data key and plaintext.
 func (s *Store) open(r record) (key, plain []byte, err error) {
+	if r.kind != s.protection {
+		return nil, nil, fmt.Errorf("%w: record uses %s", ErrUnlock, r.kind)
+	}
 	key, err = s.p.Unprotect(r.wrapped)
 	if err != nil {
+		if errors.Is(err, ErrKeyUnavailable) {
+			return nil, nil, err
+		}
 		return nil, nil, fmt.Errorf("%w: unprotect data key: %w", ErrUnlock, err)
 	}
 	if len(key) != dataKeySize {
@@ -472,7 +524,7 @@ func (s *Store) open(r record) (key, plain []byte, err error) {
 		wipeBytes(key)
 		return nil, nil, err
 	}
-	plain, err = aead.Open(nil, r.nonce, r.sealed, recordAAD(r.Account, r.identityKey))
+	plain, err = aead.Open(nil, r.nonce, r.sealed, recordAAD(r.Account, r.identityKey, r.kind))
 	if err != nil {
 		wipeBytes(key)
 		return nil, nil, fmt.Errorf("%w: open record: %w", ErrUnlock, err)

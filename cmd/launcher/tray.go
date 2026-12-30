@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+//go:build windows || linux
+
 package main
 
 import (
@@ -24,20 +26,39 @@ func installTray(w *mygo.Window, s *launcher.Shell) {
 	show := func() { s.WindowOperated(); showLauncher(w) }
 	menu := func() *mygo.Menu {
 		return mygo.NewMenu([]*mygo.MenuItem{
+			{Label: launcher.Localize("启动游戏"), Click: func(*mygo.MenuItem, *mygo.Window) { launchFromTray(s, show) }},
 			{Label: launcher.Localize("显示主界面"), Click: func(*mygo.MenuItem, *mygo.Window) { show() }},
 			mygo.Separator(),
 			{Label: launcher.Localize("退出 Oddward"), Click: func(*mygo.MenuItem, *mygo.Window) { quitFromTray(s) }},
 		})
 	}
+	s.WindowVisible = func() bool { return w.IsVisible() && !w.IsMinimized() }
+	s.ShowWindow = func() { showLauncher(w) }
 	tray, err := mygo.NewTray(mygo.TrayOptions{ID: "oddward", Icon: trayIconPNG(), ToolTip: "Oddward", Menu: menu()})
 	if err != nil {
 		log.Printf("tray unavailable: %v", err)
+		s.TrayAvailable = func() bool { return false }
 		return
+	}
+	if s.TrayAvailable == nil {
+		s.TrayAvailable = func() bool { return true }
 	}
 	mygo.App.OnLocaleChanged(func(string) { tray.SetMenu(menu()) })
 	tray.OnClick(show)
-	s.WindowVisible = func() bool { return w.IsVisible() && !w.IsMinimized() }
-	s.ShowWindow = func() { showLauncher(w) }
+}
+
+// launchFromTray asks the shell to start the game through its dedicated
+// launch-only action. Busy downloads, recovery, or any step that needs user
+// input (confirmation, missing path, an open overlay, a busy game session)
+// leave state untouched; show the launcher so the user can resolve it there
+// without accidentally pausing or changing a download.
+func launchFromTray(s *launcher.Shell, show func()) {
+	before := s.Model
+	s.Dispatch(state.Event{Kind: state.TrayLaunch})
+	next := s.Model
+	if next.Managed.Phase == before.Managed.Phase && next.Managed.Request == before.Managed.Request {
+		show()
+	}
 }
 
 func showLauncher(w *mygo.Window) {
@@ -48,8 +69,10 @@ func showLauncher(w *mygo.Window) {
 // quitFromTray goes through the same reducer as the in-window exit so an
 // in-flight download is stopped the same way.
 func quitFromTray(s *launcher.Shell) {
-	s.Dispatch(state.Event{Kind: state.OpenOverlay, Overlay: state.ConfirmQuit})
-	s.Dispatch(state.Event{Kind: state.ConfirmExit})
+	s.Dispatch(state.Event{Kind: state.RequestQuit})
+	if s.Model.Overlay == state.ConfirmQuit {
+		s.Dispatch(state.Event{Kind: state.ConfirmExit})
+	}
 }
 
 // trayIconPNG draws a 32 px ring in the launcher's default accent (cached once).

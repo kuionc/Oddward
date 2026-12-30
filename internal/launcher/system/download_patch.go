@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+
 package system
 
 import (
@@ -17,7 +18,6 @@ import (
 	"github.com/nerv-base/Oddward/internal/gamepatch"
 	"github.com/nerv-base/Oddward/internal/gameres"
 	"github.com/nerv-base/Oddward/internal/launcher/state"
-	"golang.org/x/sys/windows"
 )
 
 const patchChildPurpose = "game-resource-child"
@@ -527,7 +527,7 @@ func patchAddBytes(values ...int64) (int64, error) {
 }
 func patchDiskFull(err error) bool {
 	var taskErr *gamedl.TaskError
-	return errors.Is(err, windows.ERROR_DISK_FULL) || errors.Is(err, windows.ERROR_HANDLE_DISK_FULL) || errors.Is(err, gameres.ErrInsufficientSpace) || errors.As(err, &taskErr) && taskErr.Kind == gamedl.ErrDiskFull
+	return platformDiskFull(err) || errors.Is(err, gameres.ErrInsufficientSpace) || errors.As(err, &taskErr) && taskErr.Kind == gamedl.ErrDiskFull
 }
 
 func patchFailureFatal(err error) bool {

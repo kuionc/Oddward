@@ -33,6 +33,75 @@ pwsh -File scripts/build-launcher.ps1 -Output artifacts/local/Oddward.exe
 
 不传 `-Version` 的产物为开发构建，不检查更新。
 
+## Linux 构建与运行
+
+### 便携包
+
+Linux CI 的 `package` 作业和本地打包共用 `scripts/build-linux.sh`。在 Ubuntu 24.04 x86_64 上准备 Go 1.27.3、PowerShell 7、curl、dpkg、patchelf、squashfs-tools 和常用 GNU 命令行工具。脚本使用 `CGO_ENABLED=0` 和 `mygo_noinspector` 构建一次 Linux 主程序及 Windows 登录助手，下载并验证锁定的 GTK 运行库和 AppImage 运行时。
+
+```bash
+version=0.0.0-local
+bash scripts/build-linux.sh "$version"
+cd "artifacts/linux/$version"
+sha256sum -c SHA256SUMS.txt
+chmod +x "Oddward-$version-x86_64.AppImage"
+./Oddward-"$version"-x86_64.AppImage
+```
+
+Linux CI 使用 `0.0.0-ci.g<检出提交前 12 位>`，将两个包及 `SHA256SUMS.txt` 作为 Actions 构件保留 14 天。普通用户可直接运行 AppImage。没有可用的 FUSE 时，添加 `--appimage-extract-and-run`，或用 `tar -xzf "oddward-$version-linux-amd64.tar.gz"` 解压后运行 `"./oddward-$version/bin/oddward"`。
+
+两种格式都内置 GTK 4、GLib、Pango 和 Cairo。启动器优先使用系统 GTK 4.14 及以上版本。仅缺 GTK 时，优先让包内 GTK 和系统 GStreamer 共用兼容的系统 GLib。组合不可用时回退到包内运行库，无需设置 `LD_LIBRARY_PATH`。主机仍需 glibc ≥ 2.38、X11 和 Wayland 客户端库、Fontconfig、Vulkan 加载器及可用的图形会话。
+
+动态背景使用系统 GStreamer。播放 MP4 需要 `qtdemux` 解封装插件和对应的视频解码器。可用 `gst-inspect-1.0 qtdemux` 检查插件。Ubuntu 由 `gstreamer1.0-plugins-good` 提供，Arch / CachyOS 由 `gst-plugins-good` 提供。
+
+AppImage 挂载点内的 `usr/` 与 tar 包的 `oddward-<版本>/` 共用以下布局，AppImage 另带运行时许可。
+
+```text
+bin/oddward
+lib/oddward/cnhelper.exe
+lib/oddward/gtk/
+share/applications/
+share/icons/
+share/licenses/
+```
+
+在仓库根目录以普通用户执行 `xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash scripts/verify-linux.sh "$version"` 可校验文件与实际窗口。需要 binutils、patchelf、Xvfb、xauth、xdotool、dbus-daemon、file 和 desktop-file-utils。脚本使用临时目录和内存账号后端，检查 ELF 依赖、glibc 版本要求、GLib 和 GIO 的导出符号及进程实际加载的库，依次验证 tar 包、AppImage 解包运行及可用时的 FUSE 挂载运行。
+
+CI 在独立挂载和网络命名空间内离线测试四种场景。验包脚本的第二个参数指定预期环境。
+
+- `system` 使用系统 GTK 和 GLib。
+- `mixed` 屏蔽系统 GTK，检查包内 GTK 与系统 GLib 共用。
+- `bundled-video` 同时屏蔽系统 GTK 和 GIO，检查包内 GLib 与系统 GStreamer 配合播放。
+- `bundled` 进一步屏蔽 `libselinux.so.1`，检查无缓存视频时能否开窗。
+
+前三组用 GStreamer 合成 MP4，经经典主题缓存加载并核实解码帧，需要 `gstreamer1.0-tools`、`gstreamer1.0-plugins-base`、`gstreamer1.0-plugins-good` 和 `gstreamer1.0-libav`。脚本使用独立的插件缓存，检查启动日志中的缺失符号错误，覆盖视频能播放但可选插件加载失败的情况。Ubuntu 测试工具使用单独的 GIO 和 libselinux 副本，启动 Oddward 前清除 `LD_LIBRARY_PATH`。游戏启动和登录另需实机验证。
+
+### 开发构建
+
+仅编译二进制时，运行环境需自行提供 GTK 4：
+
+```bash
+export PATH=/path/to/go1.27.3/bin:$PATH
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o oddward-linux ./cmd/launcher
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H=windowsgui" -o cnhelper.exe ./cmd/cnhelper
+```
+
+Linux 运行时需要本机已有可用的 Proton（Steam `steamapps/common`、`compatibilitytools.d` 中的 Proton/DW-Proton，或在「启动器设置 → Proton」中手动选择）；Oddward 不自动下载或安装 Proton。程序自动创建默认 Prefix `$XDG_DATA_HOME/oddward/prefix/nte` 和默认游戏目录 `~/Games/NevernessToEverness`，无需手动创建目录。已有 Faugus 或 Prefix 内游戏仍按 `drive_c`/`dosdevices` 推断原 Prefix。
+
+`cnhelper.exe` 是运行在 Proton 内的 Windows 登录助手，Linux 发行包必须随 Oddward 一起分发。启动器按以下顺序自动查找：`proton.json` 的 `helperPath`/`--helper`、启动器同目录、`lib/oddward/cnhelper.exe`、`libexec/oddward/cnhelper.exe`、`share/oddward/cnhelper.exe`、`$XDG_DATA_HOME/oddward/cnhelper.exe`。
+
+开发构建只需把 `cnhelper.exe` 与 `oddward-linux` 放在同一目录。游戏目录可位于 Prefix 外，使用的 Bridge 指针写成 Wine `Z:\...` 路径；不要手动把 `GameLauncher.config` 改回 Linux 绝对路径。
+
+Linux 默认目录：
+
+- 游戏：`~/Games/NevernessToEverness`
+- Prefix：`$XDG_DATA_HOME/oddward/prefix/nte`
+- 配置：`$XDG_CONFIG_HOME/oddward`
+- 数据：`$XDG_DATA_HOME/oddward`
+- 缓存：`$XDG_CACHE_HOME/oddward/cache`
+
+下载限速是全局预算（所有连接合计），0 表示不限；保存后当前任务会在约 1 秒内应用新限速。默认并行参数为 4 个文件 × 每文件 4 个连接。
+
 ## 统计与反馈
 
 发行脚本 `scripts/build-release.ps1` 默认将公开接收地址 `https://api.oddward.org` 写入版本化启动器。自建发行包可通过 `-TelemetryURL` 指定其他 HTTPS 接收地址，或传入空字符串关闭接入。独立运行 `scripts/build-launcher.ps1` 时默认关闭接入，验证带问候弹窗和问题上报的构建需同时传入版本和地址。

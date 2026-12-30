@@ -159,7 +159,11 @@ func (s *Store) subjectKey(ctx context.Context) (key []byte, created bool, err e
 		return nil, false, err
 	}
 	if wrapped != nil {
-		if plain, unprotectErr := s.p.Unprotect(wrapped); unprotectErr == nil {
+		plain, unprotectErr := s.p.Unprotect(wrapped)
+		if unprotectErr != nil && errors.Is(unprotectErr, ErrKeyUnavailable) {
+			return nil, false, unprotectErr
+		}
+		if unprotectErr == nil {
 			var doc subjectState
 			decodeErr := decodeState(plain, subjectPurpose, &doc)
 			wipeBytes(plain)

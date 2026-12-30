@@ -1,5 +1,3 @@
-//go:build windows
-
 // SPDX-License-Identifier: GPL-3.0-or-later
 package gameinstall
 
@@ -15,8 +13,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gamelocate"
-	"golang.org/x/sys/windows"
 )
 
 var migrationBranch = regexp.MustCompile(`^PC_[0-9]+(_FHD|_HD)?$`)
@@ -27,7 +25,7 @@ func InspectMigrationRoot(ctx context.Context, root string) (gamelocate.Installa
 	if err != nil {
 		return found, err
 	}
-	if found.SelectedKind != gamelocate.SelectedRoot || !strings.EqualFold(found.Root, root) || !migrationBranch.MatchString(found.Branch) {
+	if found.SelectedKind != gamelocate.SelectedRoot || !migrationPathEqual(found.Root, root) || !migrationBranch.MatchString(found.Branch) {
 		return found, gamelocate.ErrNotInstallation
 	}
 	return found, nil
@@ -37,17 +35,7 @@ func InspectMigrationRoot(ctx context.Context, root string) (gamelocate.Installa
 func CheckMigrationRoots(source, target, stateRoot string) error {
 	var paths []string
 	for _, name := range []string{source, target, stateRoot} {
-		if err := txnAbsoluteSafe(name); err != nil {
-			return err
-		}
-		drive, err := windows.UTF16PtrFromString(filepath.VolumeName(name) + string(filepath.Separator))
-		if err != nil {
-			return err
-		}
-		if kind := windows.GetDriveType(drive); kind != windows.DRIVE_FIXED && kind != windows.DRIVE_REMOVABLE {
-			return ErrUnsafeTarget
-		}
-		resolved, err := resolveMigrationPath(name)
+		resolved, err := migrationRootPath(name)
 		if err != nil {
 			return err
 		}
@@ -147,8 +135,6 @@ func (s *Store) FinishMigration(target string) {
 	}
 }
 
-const migrationPointer = "Client/WindowsNoEditor/HT/Binaries/Win64/GameLauncher.config"
-
 type migrationTree map[string]txnStamp
 
 // 仅纳入游戏和启动器目录，忽略下载工作区及官启暂存。目录以零值标识。
@@ -171,12 +157,14 @@ func scanMigration(ctx context.Context, root *os.Root, source bool) (migrationTr
 		if txnReparse(info) || strings.ContainsAny(name, "\\:") || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
 			return ErrUnsafeTarget
 		}
-		if strings.EqualFold(name, ".oddward") && d.IsDir() {
+		if migrationPathEqual(name, ".oddward") && d.IsDir() {
 
 			return fs.SkipDir
 		}
 		if source {
-			if !strings.Contains(name, "/") && !strings.EqualFold(name, "Client") && !strings.EqualFold(name, "NTELauncher") {
+			if !strings.Contains(name, "/") &&
+				!migrationPathEqual(name, "Client") && !migrationPathEqual(name, "NTELauncher") &&
+				!migrationPathEqual(name, gamelayout.FHD) && !migrationPathEqual(name, gamelayout.HD) {
 				if d.IsDir() {
 					return fs.SkipDir
 				}
@@ -185,7 +173,8 @@ func scanMigration(ctx context.Context, root *os.Root, source bool) (migrationTr
 				}
 				return nil
 			}
-			if d.IsDir() && strings.EqualFold(name, "NTELauncher/UserData/Patcher/PatcherSDK/tmp") {
+			if d.IsDir() && (migrationPathEqual(name, "NTELauncher/UserData/Patcher/PatcherSDK/tmp") ||
+				strings.HasSuffix(strings.ToLower(name), "/patchersdk/tmp")) {
 				return fs.SkipDir
 			}
 			if !d.IsDir() && (strings.EqualFold(filepath.Ext(name), ".part") || strings.EqualFold(filepath.Ext(name), ".tmp")) {
@@ -206,19 +195,19 @@ func scanMigration(ctx context.Context, root *os.Root, source bool) (migrationTr
 	return tree, err
 }
 
-func migrationSize(name, target string, st txnStamp) int64 {
-	if strings.EqualFold(name, migrationPointer) {
-		return int64(len(migrationBridge(target)))
+func migrationSize(name, bridge string, st txnStamp) int64 {
+	if gamelayout.IsPointerRel(name) {
+		return int64(len(bridge))
 	}
 	return st.Size
 }
 
-func migrationBridge(target string) string {
-	return filepath.ToSlash(filepath.Join(target, "NTELauncher", "WPGameClientSDK_64.dll"))
-}
-
 // CopyMigration 在两端工作锁下执行。发布中断时，已移动的顶层目录和暂存目录共同组成待复核副本。
-func (s *Store) CopyMigration(ctx context.Context, source, target string, space func(string) (int64, error), progress func(int64, int64), guard func() error) error {
+func (s *Store) CopyMigration(ctx context.Context, source, target, prefix string, space func(string) (int64, error), progress func(int64, int64), guard func() error) error {
+	bridge, err := migrationBridge(target, prefix)
+	if err != nil {
+		return err
+	}
 	j, err := s.migrationJournal(source, target)
 	if err != nil {
 		return err
@@ -274,7 +263,7 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 	}
 	for name, st := range staged {
 		old, ok := tree[name]
-		if !ok || (old == txnStamp{}) != (st == txnStamp{}) || st.Size != migrationSize(name, target, old) {
+		if !ok || (old == txnStamp{}) != (st == txnStamp{}) || st.Size != migrationSize(name, bridge, old) {
 			return ErrUnsafeTarget
 		}
 	}
@@ -284,11 +273,11 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 	}
 	expected := map[string]InstallTarget{}
 	for _, t := range record.Targets {
-		expected[strings.ToUpper(t.Path)] = t
+		expected[migrationPathKey(t.Path)] = t
 	}
 	var total, needed int64
 	for name, st := range tree {
-		size := migrationSize(name, target, st)
+		size := migrationSize(name, bridge, st)
 		if size < 0 || size > math.MaxInt64-total {
 			return ErrInvalidState
 		}
@@ -312,7 +301,7 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 		}
 	}
 	emit(0)
-	copyJob := migrationCopy{source: src, destination: dst, stage: stage, stageName: stageName, target: target, emit: emit}
+	copyJob := migrationCopy{source: src, destination: dst, stage: stage, stageName: stageName, bridge: bridge, emit: emit}
 	for name, st := range tree {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -328,7 +317,7 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 			}
 			continue
 		}
-		key := strings.ToUpper(name)
+		key := migrationPathKey(name)
 		_, exists := staged[name]
 		checked, err := copyJob.file(ctx, out, name, st, expected[key], exists)
 		if err != nil {
@@ -355,7 +344,7 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 		return err
 	}
 	// 最后才发布 Client，防止半成品被当作可启动安装。
-	for _, dir := range []string{"NTELauncher", "Client"} {
+	for _, dir := range []string{"NTELauncher", gamelayout.FHD, gamelayout.HD, "Client"} {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -402,62 +391,4 @@ func (s *Store) CopyMigration(ctx context.Context, source, target string, space 
 		return s.writeInstall(ctx, record)
 	}
 	return nil
-}
-
-// migrationPathsOverlap 按 Windows 大写序语义判断两个路径是否相同或存在包含关系。
-func migrationPathsOverlap(a, b string) bool {
-	return txnPathsOverlap(strings.ToUpper(filepath.Clean(a)), strings.ToUpper(filepath.Clean(b)))
-}
-
-// resolveMigrationPath 校验绝对本地盘符路径所有已存在前缀均非重解析点且为目录，
-// 并返回基于已打开句柄解析出的卷 GUID 规范路径（保留尚不存在的尾部段）。
-func resolveMigrationPath(name string) (string, error) {
-	if !filepath.IsAbs(name) {
-		return "", ErrUnsafeTarget
-	}
-	clean := filepath.Clean(name)
-	volume := filepath.VolumeName(clean)
-	if len(volume) != 2 || strings.HasPrefix(clean, `\\`) {
-		return "", ErrUnsafeTarget
-	}
-	current := volume + string(filepath.Separator)
-	parts := strings.Split(strings.TrimPrefix(clean, current), string(filepath.Separator))
-	existing := current
-	var missing []string
-	for _, part := range parts {
-		if part == "" {
-			continue
-		}
-		if len(missing) > 0 {
-			missing = append(missing, part)
-			continue
-		}
-		next := filepath.Join(current, part)
-		st, err := os.Lstat(next)
-		if errors.Is(err, os.ErrNotExist) {
-			missing = append(missing, part)
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		if txnReparse(st) || !st.IsDir() {
-			return "", ErrUnsafeTarget
-		}
-		current = next
-		existing = next
-	}
-	root, err := os.OpenRoot(existing)
-	if err != nil {
-		return "", err
-	}
-	defer root.Close()
-	guid, err := txnGUIDRootPath(root)
-	if err != nil {
-		return "", err
-	}
-	if len(missing) == 0 {
-		return guid, nil
-	}
-	return filepath.Join(append([]string{guid}, missing...)...), nil
 }

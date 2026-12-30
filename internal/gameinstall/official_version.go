@@ -2,8 +2,10 @@
 package gameinstall
 
 import (
+	"errors"
 	"os"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gamelocate"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
@@ -43,7 +45,14 @@ func readOfficialConfig(found gamelocate.Installation) (gameres.Config, error) {
 		return gameres.Config{}, err
 	}
 	defer root.Close()
-	data, err := stateReadBounded(root, adoptOfficialDir+"config.xml")
+	layout := found.Layout
+	if !gamelayout.ValidDir(layout) {
+		layout = recordLayout(found.Root, found.Branch)
+	}
+	data, err := stateReadBounded(root, officialSDKDirRel(layout)+"config.xml")
+	if layout != gamelayout.Flat && errors.Is(err, os.ErrNotExist) {
+		data, err = stateReadBounded(root, officialSDKDirRel(gamelayout.Flat)+"config.xml")
+	}
 	if err != nil {
 		return gameres.Config{}, err
 	}

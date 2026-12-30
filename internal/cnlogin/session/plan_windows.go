@@ -7,7 +7,6 @@ package session
 import (
 	"context"
 	"errors"
-	"net/http"
 	"os"
 	"sync"
 	"time"
@@ -20,49 +19,6 @@ import (
 	"github.com/nerv-base/Oddward/internal/cnlogin/weboverlay"
 	"github.com/nerv-base/Oddward/internal/process"
 )
-
-// ErrStarted reports a second Start on one plan.
-var ErrStarted = errors.New("cnlogin/session: plan already started")
-
-// Config is the launcher-supplied input of one native CN login session.
-type Config struct {
-	// Root is the game installation root. It is inspected and locked for the
-	// duration of the plan.
-	Root string
-	// ElevatedHost moves only SDK IPC and game creation to the same executable's
-	// restricted elevated mode. Accounts, HTTP and the login UI stay here.
-	ElevatedHost bool
-	// LoginUI is the path of the login window helper executable.
-	LoginUI string
-	// LoginUIArgs holds optional fixed internal role arguments (for example
-	// []string{loginui.Mode} for the built-in MyGo login helper).
-	LoginUIArgs []string
-	// WebUI is the optional path of the isolated in-game web activity WebView2
-	// overlay helper executable. When empty, web events open in OpenURL.
-	WebUI string
-	// WebUIArgs holds fixed internal role arguments for WebUI (weboverlay.Mode).
-	WebUIArgs []string
-	// HostExecutable is the executable the game reports as its launcher. It
-	// defaults to the running process.
-	HostExecutable string
-	// Accounts is the saved-account store. It is required.
-	Accounts Accounts
-	// HTTPClient is the shared launcher HTTP client. A default is used when
-	// nil.
-	HTTPClient *http.Client
-	// LauncherVersion is reported to the login service when the installation
-	// has no readable ResVersion. It must normalize to 2–4 numeric parts;
-	// anything else is reported as 0.0.0.0.
-	LauncherVersion string
-	// OSVersion is reported as the operating system. A Windows 10 default is
-	// used when empty.
-	OSVersion string
-	// OpenURL opens a validated http/https in-game web event URL in the system
-	// browser inside the ordinary-privilege launcher process.
-	OpenURL func(string)
-	// Now is the clock. It defaults to time.Now.
-	Now func() time.Time
-}
 
 // Plan is a prepared native CN login: the installation is inspected, no
 // process is running, and the host and game can be started.
@@ -243,11 +199,4 @@ func (p *Plan) deps(host Host, game Game) deps {
 		osVersion:  p.osVersion(),
 		now:        now,
 	}
-}
-
-func shortHash(hash string) string {
-	if len(hash) <= 8 {
-		return hash
-	}
-	return hash[:8]
 }

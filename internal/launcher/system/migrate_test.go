@@ -30,7 +30,7 @@ func migrationFixture(t *testing.T) (*GameDownloadBackend, string, string) {
 	if err := settings.Update(t.Context(), func(s *launchsettings.Settings) { s.GameRoot = source }); err != nil {
 		t.Fatal(err)
 	}
-	return b, source, t.TempDir()
+	return b, source, migrationTestTarget(t)
 }
 
 func TestMigrateGame(t *testing.T) {

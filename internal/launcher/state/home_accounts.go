@@ -9,8 +9,9 @@ const MaxHomeAccounts = 16
 // SavedAccount is the public face of one remembered account: never a phone
 // number, only the label the account store already masks.
 type SavedAccount struct {
-	ID    string
-	Label string
+	ID         string
+	Label      string
+	Protection string
 }
 
 // Home account events keep the compact account row independent from the game

@@ -10,6 +10,7 @@ import (
 	_ "image/png"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -211,10 +212,15 @@ type Shell struct {
 	Minimize        func()
 	Maximize        func()
 	CloseWindow     func()
+	// RequestClose handles the in-window close button; nil dispatches RequestQuit.
+	RequestClose func()
 	// HideWindow keeps Oddward running in the tray; OpenFolder reveals a
 	// folder in Explorer. Both are nil in tests and headless builds.
 	HideWindow func()
-	OpenFolder func(string)
+	// TrayAvailable reports whether a tray host can restore a hidden window.
+	// Nil means no extra platform condition beyond HideWindow/ShowWindow.
+	TrayAvailable func() bool
+	OpenFolder    func(string)
 	// OpenURL sends a link to the system browser.
 	OpenURL func(string)
 	// SaveUIChoices persists the two launcher window and theming choices.
@@ -268,7 +274,15 @@ type Shell struct {
 	updateNotesMedia        updateNotesMedia
 	NetworkBackend          NetworkBackend
 	NetworkForm             NetworkForm
+	ProtonBackend           ProtonSettingsBackend
+	AccountStorageBackend   AccountStorageBackend
+	ProtonForm              ProtonForm
+	PickProtonExecutable    func(context.Context) (string, error)
+	PickProtonPrefix        func(context.Context) (string, error)
+	PickProtonHelper        func(context.Context) (string, error)
 	workOut                 chan state.Event
+	accountDetectMu         sync.Mutex
+	accountDetectCancel     context.CancelFunc
 	updateProgress          chan state.Event
 	updateAutoChecked       bool
 	// CheckInBackend signs and reads the saved Tajiduo link. A nil backend
@@ -280,6 +294,7 @@ type Shell struct {
 	accountOut       chan state.Event
 	accountsPending  bool
 	accountsStarted  bool
+	homeAccountsRead uint64
 	checkinVisit     bool
 	checkinVisitPage state.Page
 	// checkinAutoBusy serializes automatic-switch writes; checkinLaunch asks
@@ -326,6 +341,7 @@ func NewShell(m state.Model) *Shell {
 	s.StaminaIcon = decodeBundledIcon(staminaIconData)
 	s.CityStaminaIcon = decodeBundledIcon(cityStaminaIconData)
 	s.NetworkForm = networkForm(m.Network)
+	s.ProtonForm = protonFormFromSettings(m.Proton.Settings)
 	s.initGallery()
 	s.library.out = make(chan state.Event, 8)
 	s.initPlayTime()
@@ -370,6 +386,11 @@ func (s *Shell) Dispatch(e state.Event) {
 	}
 	if s.Model.Page == state.LauncherSettings && previous.Page != state.LauncherSettings {
 		s.NetworkForm = networkForm(s.Model.Network)
+		s.ProtonForm = protonFormFromSettings(s.Model.Proton.Settings)
+	}
+	if s.Model.Page == state.LauncherSettings && s.Model.SettingsSection == state.SettingsProton &&
+		(previous.SettingsSection != state.SettingsProton || e.Kind == state.ProtonSettingsSaved) && !s.Model.Proton.Saving {
+		s.ProtonForm = protonFormFromSettings(s.Model.Proton.Settings)
 	}
 	if s.Model.DemoPaused != previous.DemoPaused {
 		if s.Model.DemoPaused {
@@ -410,7 +431,7 @@ func (s *Shell) Dispatch(e state.Event) {
 
 func (s *Shell) apply(fx []state.Effect) {
 	for _, f := range fx {
-		if s.applyDownloadEffect(f) || s.applyVoicePackEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) || s.applyStorageEffect(f) || s.applyPlayTimeEffect(f) {
+		if s.applyProtonEffect(f) || s.applyDownloadEffect(f) || s.applyVoicePackEffect(f) || s.applyWishLinkEffect(f) || s.applyWishEffect(f) || s.applyCheckInEffect(f) || s.applyManagedEffect(f) || s.applyUpdateEffect(f) || s.applyLoginEffect(f) || s.applyGalleryEffect(f) || s.applyStorageEffect(f) || s.applyPlayTimeEffect(f) {
 			continue
 		}
 		switch f.Kind {
@@ -474,8 +495,31 @@ func (s *Shell) apply(fx []state.Effect) {
 	}
 }
 
+// cancelAccountDetect stops any in-flight account backend probe. Saving a new
+// backend or disposing the shell calls it.
+func (s *Shell) cancelAccountDetect() {
+	s.accountDetectMu.Lock()
+	cancel := s.accountDetectCancel
+	s.accountDetectCancel = nil
+	s.accountDetectMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *Shell) setAccountDetectCancel(cancel context.CancelFunc) {
+	s.accountDetectMu.Lock()
+	previous := s.accountDetectCancel
+	s.accountDetectCancel = cancel
+	s.accountDetectMu.Unlock()
+	if previous != nil {
+		previous()
+	}
+}
+
 func (s *Shell) Dispose() {
 	s.stopAllTimers()
+	s.cancelAccountDetect()
 	s.cancel()
 	s.resetBackgroundLoad()
 	s.library.work.Wait()
@@ -758,6 +802,9 @@ func (s *Shell) syncHomeAccounts() {
 			if e.Kind == state.HomeAccountRemembered {
 				s.Dispatch(e)
 				s.beginWishLinkStatus()
+				continue
+			}
+			if e.Kind == state.HomeAccountsLoaded && e.Token != s.homeAccountsRead {
 				continue
 			}
 			s.accountsPending = false

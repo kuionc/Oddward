@@ -18,12 +18,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 )
 
 const (
@@ -109,7 +112,18 @@ func Fetch(ctx context.Context, client *http.Client, versionURL string) (Manifes
 	if len(doc.Product) != 1 || len(doc.URL) != 1 || doc.URL[0].Base == "" || doc.Product[0].Version == "" {
 		return Manifest{}, errors.New("launcher components: manifest has no base URL or version")
 	}
-	m := Manifest{Version: doc.Product[0].Version, BaseURL: strings.TrimRight(doc.URL[0].Base, "/")}
+	// Official manifests declare the launcher root in BaseUrl while file
+	// archives live beside the versioned AllFiles.xml (for example
+	// .../launcher/1.0.7.1216_2/NTEGame.exe.zip). Resolve archives relative to
+	// the manifest URL, like the official launcher and launchmedia client do.
+	listURLParsed, err := url.Parse(listURL)
+	if err != nil || listURLParsed.Scheme == "" || listURLParsed.Host == "" {
+		return Manifest{}, errors.New("launcher components: invalid FileListURL")
+	}
+	listURLParsed.RawQuery, listURLParsed.Fragment = "", ""
+	listURLParsed.Path = strings.TrimSuffix(path.Dir(listURLParsed.Path), "/")
+	archiveBase := strings.TrimRight(listURLParsed.String(), "/")
+	m := Manifest{Version: doc.Product[0].Version, BaseURL: archiveBase}
 	for _, f := range doc.Files {
 		size, err := strconv.ParseInt(f.Size, 10, 64)
 		if err != nil || size < 0 {
@@ -155,7 +169,11 @@ func TotalSize(files []File) int64 {
 
 // Present reports whether every required file already matches its manifest
 // entry under root\NTELauncher.
-func Present(root string, files []File) bool {
+func Present(root string, files []File) bool { return PresentWithPrefix(root, "", files) }
+
+// PresentWithPrefix is Present with the selected Proton prefix so a remapped
+// Z: bridge pointer is validated through the same mapping as the launcher.
+func PresentWithPrefix(root, prefix string, files []File) bool {
 	dir := LauncherDir(root)
 	for _, f := range files {
 		target, err := targetPath(dir, f.Path)
@@ -163,12 +181,18 @@ func Present(root string, files []File) bool {
 			return false
 		}
 	}
-	return pointerMatches(root)
+	return pointerMatches(root, prefix)
 }
 
 // Install downloads the missing files and writes GameLauncher.config. progress
 // is called with the bytes finished, including the partial current file.
 func Install(ctx context.Context, client *http.Client, root string, m Manifest, files []File, progress func(done, total int64)) error {
+	return InstallWithPrefix(ctx, client, root, "", m, files, progress)
+}
+
+// InstallWithPrefix is Install using the selected prefix's drive mapping for
+// the GameLauncher.config bridge pointer.
+func InstallWithPrefix(ctx context.Context, client *http.Client, root, prefix string, m Manifest, files []File, progress func(done, total int64)) error {
 	if client == nil {
 		return errors.New("launcher components: no client")
 	}
@@ -258,7 +282,7 @@ func Install(ctx context.Context, client *http.Client, root string, m Manifest, 
 			return firstErr
 		}
 	}
-	return writePointer(root)
+	return writePointer(root, prefix)
 }
 
 // LauncherDir is where the vendor's launcher package lives.
@@ -310,76 +334,78 @@ func downloadFile(ctx context.Context, client *http.Client, base string, f File,
 	if md5Hex(data) != f.MD5 {
 		return fmt.Errorf("launcher components: %s: checksum mismatch", f.Path)
 	}
+	return writeRuntimeFile(target, ".oddward-component-*", data)
+}
+
+// 组件和桥接指针都在同目录写入并同步，完整写入后再替换目标。
+func writeRuntimeFile(target, pattern string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".oddward-component-*")
+	tmp, err := os.CreateTemp(filepath.Dir(target), pattern)
 	if err != nil {
 		return err
 	}
 	name := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return err
+	if _, err = tmp.Write(data); err == nil {
+		err = tmp.Sync()
 	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		_ = os.Remove(name)
 		return err
 	}
 	if err := os.Rename(name, target); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return err
 	}
 	return nil
 }
 
-func writePointer(root string) error {
-	pointer := filepath.Join(root, `Client\WindowsNoEditor\HT\Binaries\Win64\GameLauncher.config`)
-	if err := os.MkdirAll(filepath.Dir(pointer), 0700); err != nil {
-		return err
-	}
-	bridge := filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll")
-	text := filepath.ToSlash(bridge)
-	tmp, err := os.CreateTemp(filepath.Dir(pointer), ".oddward-pointer-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	if _, err := tmp.WriteString(text); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return err
-	}
-	if err := os.Rename(name, pointer); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
+func pointerPath(root string) string {
+	layout := gamelayout.Detect(root, "")
+	return filepath.Join(root, filepath.FromSlash(gamelayout.PointerRel(layout)))
 }
 
-func pointerMatches(root string) bool {
-	pointer := filepath.Join(root, `Client\WindowsNoEditor\HT\Binaries\Win64\GameLauncher.config`)
-	data, err := os.ReadFile(pointer)
+// BridgePointer returns the platform-specific GameLauncher.config bridge
+// pointer for root.
+func BridgePointer(root string) string {
+	text, _ := bridgePointerFor(root, "")
+	return text
+}
+
+// BridgePointerWithPrefix returns the bridge pointer under the selected
+// prefix's actual drive mapping.
+func BridgePointerWithPrefix(root, prefix string) (string, error) {
+	return bridgePointerFor(root, prefix)
+}
+
+// WritePointer writes the GameLauncher.config bridge pointer for root. Linux
+// resolves the Windows path through the selected prefix mapping; Windows keeps
+// the native path.
+func WritePointer(root string) error { return WritePointerWithPrefix(root, "") }
+
+// WritePointerWithPrefix writes the bridge pointer with the selected prefix.
+func WritePointerWithPrefix(root, prefix string) error {
+	return writePointer(root, prefix)
+}
+
+func writePointer(root, prefix string) error {
+	text, err := bridgePointerFor(root, prefix)
+	if err != nil {
+		return err
+	}
+	return writeRuntimeFile(pointerPath(root), ".oddward-pointer-*", []byte(text))
+}
+
+func pointerMatches(root, prefix string) bool {
+	data, err := os.ReadFile(pointerPath(root))
 	if err != nil {
 		return false
 	}
-	bridge, err := filepath.Abs(filepath.FromSlash(strings.TrimSpace(string(data))))
-	if err != nil {
+	if !pointerRefersTo(root, prefix, string(data)) {
 		return false
 	}
-	want, err := filepath.Abs(filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll"))
-	if err != nil {
-		return false
-	}
-	if !strings.EqualFold(filepath.Clean(bridge), filepath.Clean(want)) {
-		return false
-	}
-	_, err = os.Stat(want)
+	_, err = os.Stat(filepath.Join(LauncherDir(root), "WPGameClientSDK_64.dll"))
 	return err == nil
 }
 

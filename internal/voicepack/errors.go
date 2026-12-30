@@ -19,6 +19,8 @@ var (
 	ErrDeleteListUnreadable = errors.New("游戏资源删除标记文件无法读取或格式异常")
 	// ErrSettingsMissing 表示找不到 GameUserSettings.ini。
 	ErrSettingsMissing = errors.New("找不到游戏语音设置文件 GameUserSettings.ini")
+	// ErrSettingsAmbiguous 表示 Proton 前缀内存在多个用户的 GameUserSettings.ini，无法安全选择。
+	ErrSettingsAmbiguous = errors.New("找到多个游戏语音设置文件，无法确定要修改哪一个")
 	// ErrSettingsFormat 表示 GameUserSettings.ini 无法按预期格式解密或解析。
 	ErrSettingsFormat = errors.New("游戏设置文件格式异常或无法解密")
 	// ErrSettingsSectionMissing 表示缺少 HTGameUserSettings 配置段。

@@ -6,12 +6,24 @@ import "github.com/nerv-base/Oddward/internal/cnlogin/loginui"
 
 // NoticeRevision identifies the authored login notice. Bump it whenever the
 // text below changes so every user has to acknowledge the new text.
-const NoticeRevision = 3
+const NoticeRevision = 4
 
 // noticeSections is the privacy notice shown before the first CN login. It
 // names what is sent to the login service and what is stored locally; nothing
 // is pre-selected or accepted implicitly.
 func noticeSections() []loginui.Section {
+	return noticeSectionsWith(accountStorageNotice(""))
+}
+
+func noticeSectionsFor(accounts Accounts) []loginui.Section {
+	kind := ""
+	if provider, ok := accounts.(interface{ StorageKind() string }); ok && accounts != nil {
+		kind = provider.StorageKind()
+	}
+	return noticeSectionsWith(accountStorageNotice(kind))
+}
+
+func noticeSectionsWith(storageBody string) []loginui.Section {
 	return []loginui.Section{
 		{
 			Title: "这是什么",
@@ -23,7 +35,7 @@ func noticeSections() []loginui.Section {
 		},
 		{
 			Title: "本地保存",
-			Body:  "只有勾选“在此设备保存账号”时才会保存账号：保存的是设备标识和官方返回的登录令牌，使用当前 Windows 用户的 DPAPI 加密。不保存手机号明文、短信验证码或密码。",
+			Body:  storageBody,
 		},
 		{
 			Title: "登录信息与可选统计",

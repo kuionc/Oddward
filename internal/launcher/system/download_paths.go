@@ -8,11 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/nerv-base/Oddward/internal/gamedl"
 	"github.com/nerv-base/Oddward/internal/gameres"
-	"golang.org/x/sys/windows"
 )
 
 const downloadContent = "Client/WindowsNoEditor/"
@@ -39,8 +37,8 @@ func downloadTargetPath(path string) (string, error) {
 // downloadDirectory checks the local volume and every existing ancestor. A
 // nonexistent leaf is allowed only when the immediate parent already exists.
 func downloadDirectory(path string, missingLeaf bool) (string, error) {
-	if !filepath.IsAbs(path) || len(filepath.VolumeName(path)) != 2 || strings.ContainsAny(path, "\x00\r\n") {
-		return "", gameres.ErrPathUnsafe
+	if err := downloadValidatePath(path); err != nil {
+		return "", err
 	}
 	clean := filepath.Clean(path)
 	if path != clean || filepath.Dir(clean) == clean {
@@ -66,11 +64,6 @@ func downloadDirectory(path string, missingLeaf bool) (string, error) {
 		}
 	}
 	return clean, nil
-}
-
-func downloadReparse(fi os.FileInfo) bool {
-	attrs, ok := fi.Sys().(*syscall.Win32FileAttributeData)
-	return fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || ok && attrs.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 func freshDownloadRoot(path string) (string, error) {
@@ -113,19 +106,4 @@ func acquireDownloadWork(root string) (*gamedl.Lease, error) {
 		return nil, err
 	}
 	return gamedl.Acquire(work)
-}
-
-func downloadFree(path string) (int64, error) {
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		path = filepath.Dir(path)
-	}
-	p, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return 0, err
-	}
-	var free uint64
-	if err := windows.GetDiskFreeSpaceEx(p, &free, nil, nil); err != nil {
-		return 0, err
-	}
-	return int64(min(free, 1<<63-1)), nil
 }

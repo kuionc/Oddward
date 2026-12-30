@@ -167,24 +167,19 @@ func TestNormalPreparingProgressCannotInventBytes(t *testing.T) {
 }
 
 func TestNormalChangedRootNeedsFreshLaunchConsent(t *testing.T) {
-	for _, tt := range []struct {
-		name, selected string
-		wantConsent    bool
-	}{
-		{"same-root", `C:\fixture\nte`, true},
-		{"case-and-clean-alias", `c:\FIXTURE\nte\.`, true},
-		{"different-root", `C:\fixture\other`, false},
-	} {
+	base := managedRootTestSample()
+	for _, tt := range managedRootTestAliases(base) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := normalFixture(ManagedReady)
+			m.Managed.Root = base
 			m.Managed.RiskAccepted = true
 			m.Overlay = LocateGame
-			m, _ = Reduce(m, Event{Kind: ManagedSelectPath, Path: tt.selected})
-			m, fx := Reduce(m, Event{Kind: ManagedLocated, Token: m.Managed.Request, Path: tt.selected})
-			if m.Managed.RiskAccepted != tt.wantConsent || m.Managed.Root != tt.selected || !hasManagedEffect(fx, SaveManagedSettings) {
+			m, _ = Reduce(m, Event{Kind: ManagedSelectPath, Path: tt.path})
+			m, fx := Reduce(m, Event{Kind: ManagedLocated, Token: m.Managed.Request, Path: tt.path})
+			if m.Managed.RiskAccepted != tt.same || m.Managed.Root != tt.path || !hasManagedEffect(fx, SaveManagedSettings) {
 				t.Fatalf("adopted root did not bind consent: %+v effects=%+v", m.Managed, fx)
 			}
-			if !tt.wantConsent {
+			if !tt.same {
 				next, fx := Reduce(m, Event{Kind: Primary})
 				if next.Overlay != LaunchNotice || len(fx) != 0 {
 					t.Fatal("new root bypassed the required fresh risk review")
@@ -195,28 +190,31 @@ func TestNormalChangedRootNeedsFreshLaunchConsent(t *testing.T) {
 }
 
 func TestNormalRestoredConsentRequiresMatchingInspectedRoot(t *testing.T) {
-	for _, tt := range []struct {
-		name, inspected string
-		accepted, want  bool
-	}{
-		{"same-saved-root", `C:\saved`, true, true},
-		{"normalized-saved-root", `c:\SAVED\.`, true, true},
-		{"different-inspected-root", `C:\different`, true, false},
-		{"no-version-consent", `C:\saved`, false, false},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
+	base := managedRootTestSample()
+	cases := managedRootTestAliases(base)
+	for _, tt := range cases {
+		t.Run("restored-"+tt.name, func(t *testing.T) {
 			m := InitialNormal()
 			m, _ = Reduce(m, Event{Kind: ManagedLoad})
-			m, _ = Reduce(m, Event{Kind: ManagedLoaded, Token: m.Managed.Request, Path: `C:\saved`, Enabled: tt.accepted})
+			m, _ = Reduce(m, Event{Kind: ManagedLoaded, Token: m.Managed.Request, Path: base, Enabled: true})
 			if m.Managed.Root != "" || m.Managed.Phase != ManagedLocating {
 				t.Fatal("saved directory must not be adopted before inspection")
 			}
-			m, _ = Reduce(m, Event{Kind: ManagedLocated, Token: m.Managed.Request, Path: tt.inspected})
-			if m.Managed.RiskAccepted != tt.want {
-				t.Fatalf("restored consent mismatched inspected root: %+v want=%v", m.Managed, tt.want)
+			m, _ = Reduce(m, Event{Kind: ManagedLocated, Token: m.Managed.Request, Path: tt.path})
+			if m.Managed.RiskAccepted != tt.same {
+				t.Fatalf("restored consent mismatched inspected root: %+v want=%v", m.Managed, tt.same)
 			}
 		})
 	}
+	t.Run("no-version-consent", func(t *testing.T) {
+		m := InitialNormal()
+		m, _ = Reduce(m, Event{Kind: ManagedLoad})
+		m, _ = Reduce(m, Event{Kind: ManagedLoaded, Token: m.Managed.Request, Path: base, Enabled: false})
+		m, _ = Reduce(m, Event{Kind: ManagedLocated, Token: m.Managed.Request, Path: base})
+		if m.Managed.RiskAccepted {
+			t.Fatalf("consent accepted without saved version: %+v", m.Managed)
+		}
+	})
 	m := InitialNormal()
 	m, _ = Reduce(m, Event{Kind: ManagedLoad})
 	m, _ = Reduce(m, Event{Kind: ManagedLoaded, Token: m.Managed.Request, Enabled: true})

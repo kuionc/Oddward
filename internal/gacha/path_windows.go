@@ -9,6 +9,8 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/windows"
 )
@@ -94,4 +96,23 @@ func moveFile(from, to string) error {
 		return err
 	}
 	return windows.MoveFileEx(source, destination, windows.MOVEFILE_WRITE_THROUGH)
+}
+
+func validPathSyntax(path string) error {
+	path = filepath.FromSlash(path)
+	if len(path) < 3 || len(path) > 32768 || !utf8.ValidString(path) || path[1] != ':' || path[2] != '\\' || !((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) {
+		return errors.New("expected an ordinary absolute local Windows path")
+	}
+	for _, part := range strings.Split(path[3:], `\`) {
+		if strings.ContainsAny(part, ":*?<>|\"") || strings.IndexFunc(part, unicode.IsControl) >= 0 || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return errors.New("unsupported gacha path component")
+		}
+		base := strings.ToUpper(strings.SplitN(part, ".", 2)[0])
+		letters := []rune(base)
+		port := len(letters) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && strings.ContainsRune("123456789¹²³", letters[3])
+		if base == "CON" || base == "PRN" || base == "AUX" || base == "NUL" || base == "CONIN$" || base == "CONOUT$" || port {
+			return errors.New("reserved Windows device component")
+		}
+	}
+	return nil
 }

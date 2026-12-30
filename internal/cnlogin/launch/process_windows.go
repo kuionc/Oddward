@@ -25,8 +25,9 @@ import (
 type Options struct {
 	PipeName, AdditionalArguments string
 	ParentEnvironment             []string
-	// IncludeImage uses standard Windows argv[0] framing when an elevated
-	// host starts the game without its environment-losing elevation bootstrap.
+	// IncludeImage prepends argv[0] to the Windows command line. Retail HTGame
+	// expects arguments-only framing (the first token is the UE map path);
+	// enable this only for callers that explicitly need an image prefix.
 	IncludeImage  bool
 	PriorityClass uint32
 	PriorityBoost *bool
@@ -59,8 +60,7 @@ func prepare(ctx context.Context, root string, resolve profileResolver, check fu
 	if !filepath.IsAbs(root) {
 		return nil, ErrFilesMissing
 	}
-	stat, err := os.Stat(filepath.Join(root, `Client\WindowsNoEditor\HT\Binaries\Win64\HTGame.exe`))
-	if err != nil || !stat.Mode().IsRegular() {
+	if _, _, ok := findGameExecutable(root); !ok {
 		return nil, ErrFilesMissing
 	}
 	if err := check(ctx); err != nil {
@@ -69,6 +69,9 @@ func prepare(ctx context.Context, root string, resolve profileResolver, check fu
 	info, err := inspect(ctx, root, resolve)
 	if err != nil {
 		return nil, err
+	}
+	if !info.Patcher.Complete() {
+		return nil, ErrPatcherConfig
 	}
 	gate, err := acquireInstance(name)
 	if err != nil {
@@ -116,12 +119,18 @@ func (p *Prepared) Start(ctx context.Context, o Options) (*Game, error) {
 	if info.Profile != p.info.Profile || info.Bridge != p.info.Bridge {
 		return nil, ErrUnsupportedSDK
 	}
+	if !info.Patcher.Complete() {
+		return nil, ErrPatcherConfig
+	}
 	env := o.ParentEnvironment
 	if env == nil {
 		env = os.Environ()
 	}
-	build := BuildOptions{Root: info.Root, Bridge: info.Bridge, PipeName: o.PipeName, LogDirectory: filepath.Join(p.logParent, "pending"), AdditionalArguments: o.AdditionalArguments, ParentEnvironment: env, Patcher: info.Patcher}
+	build := BuildOptions{Root: info.Root, Bridge: info.Bridge, PipeName: o.PipeName, LogDirectory: filepath.Join(p.logParent, "pending"), AdditionalArguments: o.AdditionalArguments, Layout: info.Layout, ParentEnvironment: env, Patcher: info.Patcher, RequirePatcher: true}
 	if _, err := BuildPlan(build); err != nil {
+		return nil, err
+	}
+	if err := ensurePatcherRuntimeDirs(info); err != nil {
 		return nil, err
 	}
 	logs, err := createPrivateLogs(ctx, p.logParent)

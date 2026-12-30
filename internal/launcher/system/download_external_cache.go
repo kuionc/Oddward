@@ -52,8 +52,8 @@ func (b *GameDownloadBackend) externalDownloadCache(root, selected, key string) 
 }
 
 func downloadPathWithin(parent, child string) bool {
-	relative, err := filepath.Rel(strings.ToUpper(parent), strings.ToUpper(child))
-	return err == nil && relative != ".." && !strings.HasPrefix(relative, `..\`) && !filepath.IsAbs(relative)
+	relative, err := downloadRelativePath(parent, child)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)
 }
 
 // The destination needs an independent file copy for every placement, even
@@ -88,7 +88,7 @@ func (b *GameDownloadBackend) prepareExternalDownload(p *downloadPlan) error {
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(work, p.workRoot) {
+	if !downloadSamePath(work, p.workRoot) {
 		return gameres.ErrPathUnsafe
 	}
 	parent, err := os.OpenRoot(p.externalCache)

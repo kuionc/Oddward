@@ -79,12 +79,22 @@ type shellSignals struct {
 	updateNotesMD       *ui.Signal[string]
 
 	// Input form signals synchronized with Shell's plain form fields.
-	managedPath   *ui.Signal[string]
-	downloadRate  *ui.Signal[string]
-	netProxy      *ui.Signal[uint8]
-	netProxyURL   *ui.Signal[string]
-	netMirror     *ui.Signal[bool]
-	netMirrorURL  *ui.Signal[string]
+	managedPath  *ui.Signal[string]
+	downloadRate *ui.Signal[string]
+	netProxy     *ui.Signal[uint8]
+	netProxyURL  *ui.Signal[string]
+	netMirror    *ui.Signal[bool]
+	netMirrorURL *ui.Signal[string]
+
+	protonPath, protonPrefix, protonWindowsRoot, protonHelper *ui.Signal[string]
+	protonGamescopeMode, protonGamescopeUpscaler              *ui.Signal[string]
+	protonRenderRes, protonOutputRes, protonFPSLimit          *ui.Signal[string]
+	protonExtraArgs, protonGameModeCommand, protonEnvVars     *ui.Signal[string]
+	protonGamescope, protonHDR, protonGameMode, protonMango   *ui.Signal[bool]
+	protonWayland, protonSDL, protonDXVKAsync, protonFSync    *ui.Signal[bool]
+	protonESync, protonPrime, protonDLSSUpgrade, protonDLSS   *ui.Signal[bool]
+	protonReflex, protonCanonical                             *ui.Signal[bool]
+
 	wishLinkPhone *ui.Signal[string]
 	wishLinkCode  *ui.Signal[string]
 	gallerySearch *ui.Signal[string]
@@ -185,12 +195,40 @@ func (s *Shell) ensureSignals() *shellSignals {
 		updateDialogMode:    ui.NewSignal(s.Model.Update.DialogMode),
 		updateNotesMD:       ui.NewSignal(s.updateNotesDisplayMarkdown()),
 
-		managedPath:   ui.NewSignal(s.ManagedPathInput),
-		downloadRate:  ui.NewSignal(s.DownloadForm.Rate),
-		netProxy:      ui.NewSignal(s.NetworkForm.Proxy),
-		netProxyURL:   ui.NewSignal(s.NetworkForm.ProxyURL),
-		netMirror:     ui.NewSignal(s.NetworkForm.Mirror),
-		netMirrorURL:  ui.NewSignal(s.NetworkForm.MirrorPrefix),
+		managedPath:  ui.NewSignal(s.ManagedPathInput),
+		downloadRate: ui.NewSignal(s.DownloadForm.Rate),
+		netProxy:     ui.NewSignal(s.NetworkForm.Proxy),
+		netProxyURL:  ui.NewSignal(s.NetworkForm.ProxyURL),
+		netMirror:    ui.NewSignal(s.NetworkForm.Mirror),
+		netMirrorURL: ui.NewSignal(s.NetworkForm.MirrorPrefix),
+
+		protonPath:              ui.NewSignal(s.ProtonForm.ProtonPath),
+		protonPrefix:            ui.NewSignal(s.ProtonForm.PrefixPath),
+		protonWindowsRoot:       ui.NewSignal(s.ProtonForm.WindowsRoot),
+		protonHelper:            ui.NewSignal(s.ProtonForm.HelperPath),
+		protonGamescopeMode:     ui.NewSignal(s.ProtonForm.GamescopeMode),
+		protonGamescopeUpscaler: ui.NewSignal(s.ProtonForm.GamescopeUpscaler),
+		protonRenderRes:         ui.NewSignal(s.ProtonForm.GamescopeRenderRes),
+		protonOutputRes:         ui.NewSignal(s.ProtonForm.GamescopeOutputRes),
+		protonFPSLimit:          ui.NewSignal(s.ProtonForm.GamescopeFPSLimit),
+		protonExtraArgs:         ui.NewSignal(s.ProtonForm.GamescopeExtraArgs),
+		protonGameModeCommand:   ui.NewSignal(s.ProtonForm.GameModeCommand),
+		protonEnvVars:           ui.NewSignal(s.ProtonForm.CustomEnvVars),
+		protonGamescope:         ui.NewSignal(s.ProtonForm.UseGamescope),
+		protonHDR:               ui.NewSignal(s.ProtonForm.GamescopeHDR),
+		protonGameMode:          ui.NewSignal(s.ProtonForm.UseGameMode),
+		protonMango:             ui.NewSignal(s.ProtonForm.UseMangoHud),
+		protonWayland:           ui.NewSignal(s.ProtonForm.UseWayland),
+		protonSDL:               ui.NewSignal(s.ProtonForm.UseSDLInput),
+		protonDXVKAsync:         ui.NewSignal(s.ProtonForm.UseDXVKAsync),
+		protonFSync:             ui.NewSignal(s.ProtonForm.UseFSync),
+		protonESync:             ui.NewSignal(s.ProtonForm.UseESync),
+		protonPrime:             ui.NewSignal(s.ProtonForm.UsePrimeOffload),
+		protonDLSSUpgrade:       ui.NewSignal(s.ProtonForm.DLSSUpgrade),
+		protonDLSS:              ui.NewSignal(s.ProtonForm.DLSSIndicator),
+		protonReflex:            ui.NewSignal(s.ProtonForm.UseVKReflex),
+		protonCanonical:         ui.NewSignal(s.ProtonForm.UseCanonicalHole),
+
 		wishLinkPhone: ui.NewSignal(s.wishLink.phone),
 		wishLinkCode:  ui.NewSignal(s.wishLink.code),
 		gallerySearch: ui.NewSignal(s.gallery.searchInput),
@@ -350,6 +388,32 @@ func (s *Shell) syncFormSignals() {
 	syncStringSignal(sig.netProxyURL, s.NetworkForm.ProxyURL)
 	syncBoolSignal(sig.netMirror, s.NetworkForm.Mirror)
 	syncStringSignal(sig.netMirrorURL, s.NetworkForm.MirrorPrefix)
+	syncStringSignal(sig.protonPath, s.ProtonForm.ProtonPath)
+	syncStringSignal(sig.protonPrefix, s.ProtonForm.PrefixPath)
+	syncStringSignal(sig.protonWindowsRoot, s.ProtonForm.WindowsRoot)
+	syncStringSignal(sig.protonHelper, s.ProtonForm.HelperPath)
+	syncStringSignal(sig.protonGamescopeMode, s.ProtonForm.GamescopeMode)
+	syncStringSignal(sig.protonGamescopeUpscaler, s.ProtonForm.GamescopeUpscaler)
+	syncStringSignal(sig.protonRenderRes, s.ProtonForm.GamescopeRenderRes)
+	syncStringSignal(sig.protonOutputRes, s.ProtonForm.GamescopeOutputRes)
+	syncStringSignal(sig.protonFPSLimit, s.ProtonForm.GamescopeFPSLimit)
+	syncStringSignal(sig.protonExtraArgs, s.ProtonForm.GamescopeExtraArgs)
+	syncStringSignal(sig.protonGameModeCommand, s.ProtonForm.GameModeCommand)
+	syncStringSignal(sig.protonEnvVars, s.ProtonForm.CustomEnvVars)
+	syncBoolSignal(sig.protonGamescope, s.ProtonForm.UseGamescope)
+	syncBoolSignal(sig.protonHDR, s.ProtonForm.GamescopeHDR)
+	syncBoolSignal(sig.protonGameMode, s.ProtonForm.UseGameMode)
+	syncBoolSignal(sig.protonMango, s.ProtonForm.UseMangoHud)
+	syncBoolSignal(sig.protonWayland, s.ProtonForm.UseWayland)
+	syncBoolSignal(sig.protonSDL, s.ProtonForm.UseSDLInput)
+	syncBoolSignal(sig.protonDXVKAsync, s.ProtonForm.UseDXVKAsync)
+	syncBoolSignal(sig.protonFSync, s.ProtonForm.UseFSync)
+	syncBoolSignal(sig.protonESync, s.ProtonForm.UseESync)
+	syncBoolSignal(sig.protonPrime, s.ProtonForm.UsePrimeOffload)
+	syncBoolSignal(sig.protonDLSSUpgrade, s.ProtonForm.DLSSUpgrade)
+	syncBoolSignal(sig.protonDLSS, s.ProtonForm.DLSSIndicator)
+	syncBoolSignal(sig.protonReflex, s.ProtonForm.UseVKReflex)
+	syncBoolSignal(sig.protonCanonical, s.ProtonForm.UseCanonicalHole)
 	syncStringSignal(sig.wishLinkPhone, s.wishLink.phone)
 	syncStringSignal(sig.wishLinkCode, s.wishLink.code)
 	syncStringSignal(sig.gallerySearch, s.gallery.searchInput)
@@ -483,8 +547,8 @@ func (s *Shell) notifyModelChange(prev, next state.Model) {
 		s.rx.sig.settingsSecDir.Set(settingsSectionDir(prev.SettingsSection, next.SettingsSection))
 	}
 	if prev.SettingsSection != next.SettingsSection || prev.ShowMaintenance != next.ShowMaintenance || prev.CloseToTray != next.CloseToTray ||
-		prev.CheckUpdates != next.CheckUpdates || prev.Network != next.Network || prev.Update != next.Update ||
-		prev.Storage != next.Storage {
+		prev.CheckUpdates != next.CheckUpdates || prev.Network != next.Network || prev.Proton != next.Proton ||
+		prev.Update != next.Update || prev.Storage != next.Storage {
 		mask |= dirtySettings | dirtyChrome | dirtyOverlay
 	}
 	if (prev.Page != next.Page || prev.SettingsSection != next.SettingsSection) &&

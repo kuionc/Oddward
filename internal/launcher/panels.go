@@ -342,6 +342,9 @@ func (s *Shell) settingsWorkspace(sig *shellSignals) {
 
 								return
 							}
+							if s.platformSettingsExtraSection(section) {
+								return
+							}
 							ui.Dynamic(func() {
 								_ = sig.settings.Get()
 								switch section {
@@ -379,17 +382,7 @@ func (s *Shell) launcherSettingsNav() {
 	ui.Column().Key("settings-nav").Style(style.Width(launcherSettingsNavWidth), style.Height(style.Fill), style.NoShrink(true), style.Padding(6, 0, 10, 0), style.Gap(20)).Children(func() {
 		// 分区导航直接放在页面背景上。
 		ui.Column().Key("settings-tabs").Style(style.Width(style.Fill), style.Gap(tabGap)).Role(ui.RoleTabList).Label(Localize("设置分类")).Orientation(ui.Vertical).FocusGroup(ui.Vertical).Children(func() {
-			for _, tab := range []struct {
-				label, icon string
-				section     state.LauncherSettingsSection
-			}{
-				{Localize("常规"), "\uE713", state.SettingsGeneral},
-				{Localize("外观"), "\uE790", state.SettingsAppearance},
-				{Localize("下载与网络"), "\uE774", state.SettingsNetwork},
-				{Localize("文件"), "\uE8B7", state.SettingsFiles},
-				{Localize("通知"), "\uEA8F", state.SettingsNotifications},
-				{Localize("关于"), "\uE946", state.SettingsAbout},
-			} {
+			for _, tab := range s.settingsTabs() {
 				item := tab.section
 				selected := section == item
 				attrs := []style.Attr{

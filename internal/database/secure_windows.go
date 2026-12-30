@@ -409,3 +409,7 @@ func protectFile(path string) error {
 	}
 	return setPrivateHandle(h, false)
 }
+
+// precreateDatabase is a no-op on Windows: CreateFile through SQLite creates the
+// database with the directory's protected DACL.
+func precreateDatabase(path string) error { return nil }

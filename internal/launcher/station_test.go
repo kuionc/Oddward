@@ -179,6 +179,26 @@ func TestRenderStation(t *testing.T) {
 	}
 }
 
+func TestStationWindowDoesNotAutoHideWithoutTrayHost(t *testing.T) {
+	s := NewShell(gameDataFixtureModel())
+	defer s.Dispose()
+	hidden, shown := 0, 0
+	s.HideWindow = func() { hidden++ }
+	s.ShowWindow = func() { shown++ }
+	s.TrayAvailable = func() bool { return false }
+	s.Model.Station.HideOnLaunch = true
+	s.Model.Station.RestoreOnExit = false
+	s.Model.Managed.Phase = state.ManagedStarting
+	s.Dispatch(state.Event{Kind: state.ManagedHostStarted, Token: s.Model.Managed.Request})
+	if hidden != 0 {
+		t.Fatalf("auto-hide stranded the window without a tray host: hidden=%d", hidden)
+	}
+	s.Dispatch(state.Event{Kind: state.ManagedHostExited, Token: s.Model.Managed.Request})
+	if shown != 0 {
+		t.Fatalf("window was not hidden yet tried to restore: shown=%d", shown)
+	}
+}
+
 func TestStationWindowOwnership(t *testing.T) {
 	s := NewShell(gameDataFixtureModel())
 	defer s.Dispose()

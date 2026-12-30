@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
 
@@ -65,7 +66,7 @@ func tagGroupBytes(tags []gameres.TagGroup) int64 {
 // disk (for example downloaded earlier by the game or official launcher). Any
 // regular non-reparse file matching the exact target size and MD5 is added to
 // local.installed so planning reuses it in place instead of re-downloading.
-func scanExistingTagTargets(ctx context.Context, root string, selectedTags []gameres.TagGroup, local downloadLocal) {
+func scanExistingTagTargets(ctx context.Context, root, layout string, selectedTags []gameres.TagGroup, local downloadLocal) {
 	if root == "" || len(selectedTags) == 0 || local.installed == nil {
 		return
 	}
@@ -82,7 +83,8 @@ func scanExistingTagTargets(ctx context.Context, root string, selectedTags []gam
 	seen := map[string]bool{}
 	var toHash []candidate
 	consider := func(path string, obj gameres.Object) {
-		key := strings.ToUpper(path)
+		diskPath := gamelayout.Join(layout, path)
+		key := strings.ToUpper(diskPath)
 		if seen[key] {
 			return
 		}
@@ -90,11 +92,11 @@ func scanExistingTagTargets(ctx context.Context, root string, selectedTags []gam
 		if _, known := local.installed[key]; known {
 			return
 		}
-		info, err := dir.Lstat(path)
+		info, err := dir.Lstat(diskPath)
 		if err != nil || !info.Mode().IsRegular() || downloadReparse(info) || info.Size() != obj.Size {
 			return
 		}
-		toHash = append(toHash, candidate{path: path, obj: obj})
+		toHash = append(toHash, candidate{path: diskPath, obj: obj})
 	}
 	for _, tg := range selectedTags {
 		for _, f := range tg.Files {

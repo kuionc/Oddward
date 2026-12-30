@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 )
 
 // TransactionStatus reads durable evidence without changing game files. Callers
@@ -137,9 +139,40 @@ func (s *Store) Recover(ctx context.Context, root, workRoot string, guard func(c
 	}
 	return s.txnRecoverOne(ctx, r, js[0], guard)
 }
+
+// 日志随用户数据目录保存，提交标记随安装保存。切换数据目录后也必须先恢复原事务。
+const txnActiveMarker = "active-transaction"
+
 func (s *Store) txnReadActive(root, work string) ([]*txnJournal, error) {
-	return s.txnReadAt(root, work, "txn")
+	js, err := s.txnReadAt(root, work, "txn")
+	if err != nil {
+		return nil, err
+	}
+	if err := txnAbsoluteSafe(work); errors.Is(err, os.ErrNotExist) {
+		return js, nil
+	} else if err != nil {
+		return nil, err
+	}
+	r, err := os.OpenRoot(work)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	if err := txnSafe(r, txnActiveMarker, false); errors.Is(err, os.ErrNotExist) {
+		return js, nil
+	} else if err != nil {
+		return nil, err
+	}
+	id, err := stateReadBounded(r, txnActiveMarker)
+	if err != nil {
+		return nil, err
+	}
+	if len(js) != 1 || string(id) != js[0].TxnID {
+		return nil, ErrRecoveryRequired
+	}
+	return js, nil
 }
+
 func (s *Store) txnReadAt(root, work, folder string) ([]*txnJournal, error) {
 	key, err := InstallKey(root)
 	if err != nil {
@@ -198,14 +231,19 @@ func (s *Store) txnReadAt(root, work, folder string) ([]*txnJournal, error) {
 }
 func txnValidateJournal(j *txnJournal, root, work string) error {
 	key, err := InstallKey(root)
-	if err != nil || j.Schema != 2 || j.InstallKey != key || !txnIDValid(j.TxnID) || !strings.EqualFold(filepath.Clean(j.Root), filepath.Clean(root)) || !strings.EqualFold(filepath.Clean(j.WorkRoot), filepath.Clean(work)) || j.CreatedAt.IsZero() || j.Retention < 0 || j.Retention > 168*time.Hour {
+	if err != nil || (j.Schema != 2 && j.Schema != txnJournalSchema) || j.InstallKey != key || !txnIDValid(j.TxnID) || !strings.EqualFold(filepath.Clean(j.Root), filepath.Clean(root)) || !strings.EqualFold(filepath.Clean(j.WorkRoot), filepath.Clean(work)) || j.CreatedAt.IsZero() || j.Retention < 0 || j.Retention > 168*time.Hour {
 		return ErrInvalidState
 	}
 	if j.Kind != "update" && j.Kind != "install" {
 		return ErrInvalidState
 	}
+	if j.Schema >= txnJournalSchema {
+		if j.OfficialMetadata != nil || j.OfficialMetadataPlan != (j.OfficialMetadataDigest != "") {
+			return ErrInvalidState
+		}
+	}
 	switch j.Phase {
-	case "preparing", "staged", "committing", "committed", "rolling_back", "cleanup_pending":
+	case "preparing", "staged", "committing", "committed", "rolling_back", "rolled_back", "cleanup_pending":
 	default:
 		return ErrInvalidState
 	}
@@ -227,6 +265,37 @@ func txnValidateJournal(j *txnJournal, root, work string) error {
 	baseMap := map[string]InstallTarget{}
 	for _, t := range j.Base.Targets {
 		baseMap[t.Path] = t
+	}
+	candidateLayout, candidateHasLayout, err := targetsLayout(j.Candidate.Targets)
+	if err != nil || !candidateHasLayout {
+		return ErrInvalidState
+	}
+	baseLayout, baseHasLayout, err := targetsLayout(j.Base.Targets)
+	if err != nil {
+		return ErrInvalidState
+	}
+	pruneOwned := baseMap
+	if j.CrossLayout {
+		if !baseHasLayout || baseLayout == candidateLayout || j.TargetLayout != candidateLayout {
+			return ErrInvalidState
+		}
+		baselineMap := make(map[string]InstallTarget, len(j.TargetBaseline))
+		for _, t := range j.TargetBaseline {
+			if err := txnTargetValid(t); err != nil {
+				return ErrInvalidState
+			}
+			layout, ok := gamelayout.PathLayout(t.Path)
+			if !ok || layout != candidateLayout {
+				return ErrInvalidState
+			}
+			if _, exists := baselineMap[t.Path]; exists {
+				return ErrInvalidState
+			}
+			baselineMap[t.Path] = t
+		}
+		pruneOwned = baselineMap
+	} else if j.TargetLayout != "" || len(j.TargetBaseline) != 0 {
+		return ErrInvalidState
 	}
 	seen := map[string]bool{}
 	parents := map[string]bool{}
@@ -264,7 +333,7 @@ func txnValidateJournal(j *txnJournal, root, work string) error {
 			}
 		}
 		if e.Prune {
-			if t, ok := baseMap[e.Path]; !ok || t != *e.Old {
+			if t, ok := pruneOwned[e.Path]; !ok || t != *e.Old {
 				return ErrInvalidState
 			}
 			if _, exists := targetMap[e.Path]; exists {
@@ -339,6 +408,9 @@ func (s *Store) txnRecoverOne(ctx context.Context, r *txnRoots, j *txnJournal, g
 		return RecoveryStatus{State: record.State, TxnID: j.TxnID, Action: "discarded"}, nil
 	}
 	if j.Phase == "staged" {
+		if j.Kind == "update" && (j.Schema < txnJournalSchema || txnStagedUpdateMetadataPlanInvalid(r.work, j)) {
+			return s.txnRollback(ctx, r, j, record, guard)
+		}
 		if err := txnValidateBeforeCommit(ctx, r, j, nil); err != nil {
 			return txnRequired(err)
 		}
@@ -347,10 +419,33 @@ func (s *Store) txnRecoverOne(ctx context.Context, r *txnRoots, j *txnJournal, g
 	if j.Phase == "committed" {
 		return txnRequired(errors.New("committed journal without matching publication"))
 	}
+	if j.Phase == "rolled_back" {
+		// The filesystem, created directories and official metadata are already
+		// restored and synced. Only idempotent removal of leftover transaction
+		// evidence remains; metadata backups may be missing by design.
+		if err := guard(ctx); err != nil {
+			return txnRequired(err)
+		}
+		if err := s.txnClear(ctx, r, j, TxnInput{}, false, nil); err != nil {
+			return txnRequired(err)
+		}
+		return RecoveryStatus{State: record.State, TxnID: j.TxnID, Action: "rolled_back"}, nil
+	}
+	return s.txnRollback(ctx, r, j, record, guard)
+}
+func (s *Store) txnRollback(ctx context.Context, r *txnRoots, j *txnJournal, record InstallRecord, guard func(context.Context) error) (RecoveryStatus, error) {
 	// Validate every old and candidate hash before the first rollback mutation.
 	// Missing or conflicting backup evidence keeps the entire journal in place.
 	if err := txnValidateRollback(ctx, r, j); err != nil {
 		return txnRequired(err)
+	}
+	var metadataBackup *OfficialMetadataBackup
+	var err error
+	if j.OfficialMetadataBackup {
+		metadataBackup, err = LoadOfficialMetadataBackup(j.Root, r.work, txnMetadataDir(j))
+		if err != nil {
+			return txnRequired(err)
+		}
 	}
 	if err := guard(ctx); err != nil {
 		return txnRequired(err)
@@ -412,6 +507,21 @@ func (s *Store) txnRecoverOne(ctx context.Context, r *txnRoots, j *txnJournal, g
 		if err := r.install.Remove(j.CreatedDirs[i]); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return txnRequired(err)
 		}
+	}
+	if j.OfficialMetadataBackup {
+		if err := metadataBackup.Restore(); err != nil {
+			return txnRequired(err)
+		}
+	}
+	if err := syncInstallParents(r.install, j); err != nil {
+		return txnRequired(err)
+	}
+	// Persist completion before deleting backups/metadata so a later cleanup
+	// failure can resume as an idempotent purge instead of re-validating
+	// rollback evidence that is intentionally gone.
+	j.Phase = "rolled_back"
+	if err := s.txnSave(j); err != nil {
+		return txnRequired(err)
 	}
 	if err := s.txnClear(ctx, r, j, TxnInput{}, false, nil); err != nil {
 		return txnRequired(err)
@@ -603,7 +713,7 @@ func (s *Store) txnFinishCommitted(ctx context.Context, r *txnRoots, j *txnJourn
 		if err := s.stateWrite(j.InstallKey+"/retained/"+j.TxnID+".json", j, nil); err != nil {
 			return txnRequired(err)
 		}
-		if err := s.txnRemoveJournal(j); err != nil {
+		if err := s.txnRemoveJournal(r.work, j); err != nil {
 			return txnRequired(err)
 		}
 		return RecoveryStatus{State: "ready", TxnID: j.TxnID, Published: true, Action: "retained"}, nil
@@ -617,7 +727,15 @@ func (s *Store) txnFinishCommitted(ctx context.Context, r *txnRoots, j *txnJourn
 	}
 	return RecoveryStatus{State: "ready", TxnID: j.TxnID, Published: true, Action: "cleaned"}, nil
 }
-func (s *Store) txnRemoveJournal(j *txnJournal) error {
+func (s *Store) txnRemoveJournal(work *os.Root, j *txnJournal) error {
+	// 安装已经发布或回滚完成。先清标记，避免只留下无法恢复的孤立标记。
+	if err := work.Remove(txnActiveMarker); err == nil {
+		if err := syncRootDirectory(work, "."); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	r, err := os.OpenRoot(s.stateRoot)
 	if err != nil {
 		return err
@@ -764,11 +882,7 @@ func (s *Store) txnClear(ctx context.Context, r *txnRoots, j *txnJournal, in Txn
 			return err
 		}
 	}
-	for _, dir := range []string{"staged", "backup", "pruned", "rebuild", ""} {
-		name := txnDir(j)
-		if dir != "" {
-			name += "/" + dir
-		}
+	for _, name := range []string{txnMetadataPlanTemp(j), txnMetadataPlanName(j)} {
 		if err := txnSafe(r.work, name, true); err != nil {
 			return err
 		}
@@ -776,7 +890,25 @@ func (s *Store) txnClear(ctx context.Context, r *txnRoots, j *txnJournal, in Txn
 			return txnCleanupIO{err}
 		}
 	}
-	if err := s.txnRemoveJournal(j); err != nil {
+	for _, dir := range []string{"staged", "backup", "pruned", "rebuild", "metadata", ""} {
+		name := txnDir(j)
+		if dir != "" {
+			name += "/" + dir
+		}
+		if err := txnSafe(r.work, name, true); err != nil {
+			return err
+		}
+		var err error
+		if dir == "metadata" {
+			err = r.work.RemoveAll(name)
+		} else {
+			err = r.work.Remove(name)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return txnCleanupIO{err}
+		}
+	}
+	if err := s.txnRemoveJournal(r.work, j); err != nil {
 		return txnCleanupIO{err}
 	}
 	return nil

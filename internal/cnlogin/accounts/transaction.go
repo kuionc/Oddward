@@ -98,7 +98,7 @@ func (t *preparedSave) Commit() error {
 				record = excluded.record,
 				updated_at = excluded.updated_at`,
 			t.account.ID, t.account.Label, t.identity,
-			database.Stamp(t.account.SavedAt), protectionKind, t.data, now); err != nil {
+			database.Stamp(t.account.SavedAt), t.store.protection, t.data, now); err != nil {
 			return mirrorChange{}, fmt.Errorf("accounts: commit: %w", err)
 		}
 		for _, id := range t.obsolete {
@@ -209,6 +209,7 @@ func (s *Store) prepare(a Account, sec Secret, replaceLabel bool) (*preparedSave
 		next = Account{ID: id, Label: label}
 	}
 	next.SavedAt = s.now().UTC().Round(0)
+	next.Protection = s.protection
 	// The record is sealed from the canonical values only: the AAD binds id,
 	// label, saved-at and identity key, so anything derived differently would
 	// not verify when it is read back.

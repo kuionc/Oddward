@@ -78,7 +78,7 @@ func (s *Store) verifyReadEntries(record InstallRecord, requireManifestMatch boo
 	// When verify.json is from an earlier manifest (for example, an install
 	// updated by an older launcher release), keep only entries whose (Path, MD5,
 	// Size) still match the current baseline; verifyMatches still checks live
-	// Size, Mtime and NTFS FileID on disk before trusting any entry.
+	// Size, Mtime and filesystem file ID on disk before trusting any entry.
 	targets := make(map[string]InstallTarget, len(record.Targets))
 	for _, t := range record.Targets {
 		targets[t.Path] = t
@@ -103,15 +103,16 @@ func verifyMatches(r *os.Root, t InstallTarget, e verifyEntry) bool {
 	size, mtime, id, err := verifyFingerprint(f)
 	return err == nil && size == e.Size && mtime.Equal(e.Mtime) && id == e.FileID
 }
-func verifyCheckOfficial(r *os.Root, record InstallRecord) error {
+func verifyCheckOfficial(r *os.Root, layout string, record InstallRecord) error {
 	if record.OfficialDigest == "" {
 		return nil
 	}
-	c, err := stateReadBounded(r, adoptOfficialDir+"config.xml")
+	dir := officialSDKDirRel(layout)
+	c, err := stateReadBounded(r, dir+"config.xml")
 	if err != nil {
 		return fmt.Errorf("%w: official config changed", ErrStaleState)
 	}
-	m, err := stateReadBounded(r, adoptOfficialDir+"ResList.xml")
+	m, err := stateReadBounded(r, dir+"ResList.xml")
 	if adoptOfficialDigest(c, m, err) != record.OfficialDigest {
 		return ErrStaleState
 	}
@@ -138,7 +139,7 @@ func (s *Store) TrustedTargets(ctx context.Context, root string) ([]InstallTarge
 		return nil, err
 	}
 	defer r.Close()
-	if err := verifyCheckOfficial(r, record); err != nil {
+	if err := verifyCheckOfficial(r, recordLayout(record.Root, record.Branch), record); err != nil {
 		return nil, err
 	}
 	doc, _, err := s.verifyReadEntries(record, false)
@@ -211,7 +212,7 @@ func (s *Store) PlanTargets(ctx context.Context, root string) ([]InstallTarget, 
 		return nil, err
 	}
 	defer r.Close()
-	if err := verifyCheckOfficial(r, record); err != nil {
+	if err := verifyCheckOfficial(r, recordLayout(record.Root, record.Branch), record); err != nil {
 		return nil, err
 	}
 	doc, _, err := s.verifyReadEntries(record, false)
@@ -235,7 +236,12 @@ func (s *Store) PlanTargets(ctx context.Context, root string) ([]InstallTarget, 
 		if err != nil || st.Size != t.Size {
 			return nil
 		}
-		if !exists {
+		// Only metadata-only adopted baselines may trust an unverified file by
+		// size. A verified or detected baseline with a missing fingerprint (for
+		// example after a failed VerifyInstallation removed a mismatched entry)
+		// must rehash so a corrupted file cannot be treated as reusable during
+		// repair planning.
+		if !exists && record.VerifyCoverage == "metadata" && record.State == Adopted {
 			usable[i] = true
 			return nil
 		}
@@ -290,7 +296,7 @@ func (s *Store) VerifyInstallation(ctx context.Context, selected string, report 
 		return result, err
 	}
 	defer r.Close()
-	if err := verifyCheckOfficial(r, record); err != nil {
+	if err := verifyCheckOfficial(r, recordLayout(record.Root, record.Branch), record); err != nil {
 		return result, err
 	}
 	if len(record.TargetTags) > 0 {
@@ -569,7 +575,7 @@ func (s *Store) VerifyInstallation(ctx context.Context, selected string, report 
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	if err := verifyCheckOfficial(r, record); err != nil {
+	if err := verifyCheckOfficial(r, recordLayout(record.Root, record.Branch), record); err != nil {
 		return result, err
 	}
 	// Recheck all fingerprints: an early file may change while later files hash.
@@ -659,7 +665,7 @@ func verifyHashFileOpts(ctx context.Context, r *os.Root, target InstallTarget, o
 }
 
 // TargetFingerprintMatches reports whether target currently matches a persisted
-// full-MD5 verification entry (size, mtime, and non-unknown NTFS file ID).
+// full-MD5 verification entry (size, mtime, and non-unknown filesystem file ID).
 func (s *Store) TargetFingerprintMatches(root string, target InstallTarget) bool {
 	if s == nil || root == "" {
 		return false
@@ -673,7 +679,7 @@ func (s *Store) TargetFingerprintMatches(root string, target InstallTarget) bool
 		return false
 	}
 	defer r.Close()
-	if err := verifyCheckOfficial(r, record); err != nil {
+	if err := verifyCheckOfficial(r, recordLayout(record.Root, record.Branch), record); err != nil {
 		return false
 	}
 	doc, err := s.verifyRead(record)

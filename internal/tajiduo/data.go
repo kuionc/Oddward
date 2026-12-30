@@ -33,13 +33,12 @@ func (c *Client) Roles(ctx context.Context, a Access) (RoleList, error) {
 	}
 	var roles []any
 	if m, ok := object(v); ok {
-		b, exists := m["bindRole"]
-		if !exists {
-			return RoleList{}, ErrProtocolChanged
-		}
-		boundID, ok = optionalRole(b)
-		if !ok {
-			return RoleList{}, ErrProtocolChanged
+		// Unbound accounts may omit bindRole or return it as null.
+		if b, exists := m["bindRole"]; exists {
+			boundID, ok = optionalRole(b)
+			if !ok {
+				return RoleList{}, ErrProtocolChanged
+			}
 		}
 		roles, ok = m["roles"].([]any)
 		if !ok {
@@ -70,6 +69,9 @@ func (c *Client) Roles(ctx context.Context, a Access) (RoleList, error) {
 	return out, nil
 }
 func optionalRole(v any) (string, bool) {
+	if v == nil {
+		return "", true
+	}
 	if s, ok := text(v); ok && s == "0" {
 		return "", true
 	}

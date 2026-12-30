@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"runtime"
-	"strings"
 
 	"github.com/nerv-base/Oddward/internal/gamedl"
 	"github.com/nerv-base/Oddward/internal/gameinstall"
@@ -29,6 +28,9 @@ func (b *GameDownloadBackend) MigrateGame(ctx context.Context, source, target st
 			return err
 		}
 	}
+	if err := validateMigrationTarget(source, target); err != nil {
+		return err
+	}
 	if err := gameinstall.CheckMigrationRoots(source, target, b.StateRoot); err != nil {
 		return err
 	}
@@ -39,7 +41,7 @@ func (b *GameDownloadBackend) MigrateGame(ctx context.Context, source, target st
 	if err != nil {
 		return err
 	}
-	if settings.GameRoot != "" && !strings.EqualFold(settings.GameRoot, source) {
+	if settings.GameRoot != "" && !downloadSamePath(settings.GameRoot, source) {
 		return gameinstall.ErrStaleState
 	}
 	if err := b.guard(ctx, true); err != nil {
@@ -91,7 +93,7 @@ func (b *GameDownloadBackend) MigrateGame(ctx context.Context, source, target st
 	if err := guard(); err != nil {
 		return err
 	}
-	if err := store.CopyMigration(ctx, source, target, b.space, progress, guard); err != nil {
+	if err := store.CopyMigration(ctx, source, target, b.prefixForRoot(target), b.space, progress, guard); err != nil {
 		return err
 	}
 	if err := guard(); err != nil {
@@ -102,7 +104,7 @@ func (b *GameDownloadBackend) MigrateGame(ctx context.Context, source, target st
 	defer cancel()
 	changed := false
 	err = b.Settings.Update(saveCtx, func(s *launchsettings.Settings) {
-		if !strings.EqualFold(s.GameRoot, settings.GameRoot) {
+		if !downloadSamePath(s.GameRoot, settings.GameRoot) {
 			changed = true
 			cancel()
 			return
@@ -146,8 +148,19 @@ func (b *GameDownloadBackend) migrationIdle(ctx context.Context, store *gameinst
 	if err != nil {
 		return err
 	}
+	installedVersion := ""
+	if record, rerr := store.ReadInstall(root); rerr == nil {
+		installedVersion = record.Version
+	}
 	for _, task := range records {
 		if task.InstallKey != key || task.State == gamedl.StateDone || task.State == gamedl.StateStale {
+			continue
+		}
+		// Tasks targeting a version older than the published install are
+		// historical leftovers from superseded downloads (for example a task
+		// interrupted before a new game version was installed). They cannot be
+		// resumed and must not block migration.
+		if installedVersion != "" && downloadVersionNewer(installedVersion, task.TargetVersion) {
 			continue
 		}
 		// 已提交的资源和语音包也会留有历史暂存行，预下载以独立记录为准。
@@ -165,13 +178,5 @@ func (b *GameDownloadBackend) migrationIdle(ctx context.Context, store *gameinst
 			return errMigrationBusy
 		}
 	}
-	voice := &VoicePackBackend{DB: b.DB}
-	pending, err := voice.listUnfinishedVoiceTxns(ctx, key)
-	if err != nil {
-		return err
-	}
-	if len(pending) > 0 {
-		return errMigrationBusy
-	}
-	return nil
+	return migrationVoicePending(ctx, b.DB, key)
 }

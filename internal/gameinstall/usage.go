@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 	"github.com/nerv-base/Oddward/internal/voicepack"
 )
@@ -80,7 +81,12 @@ func MeasureUsage(ctx context.Context, root string, record *InstallRecord) (logi
 	}
 	defer dirRoot.Close()
 
-	classifier, err := loadUsageClassifier(dirRoot, record)
+	branch := ""
+	if record != nil {
+		branch = record.Branch
+	}
+	layout := gamelayout.Detect(root, branch)
+	classifier, err := loadUsageClassifier(dirRoot, record, layout)
 	if err != nil {
 		return logical, allocated, err
 	}
@@ -125,7 +131,7 @@ func MeasureUsage(ctx context.Context, root string, record *InstallRecord) (logi
 // 1. 已接管安装记录中的 TargetTags 与 baseTag 目标；
 // 2. 官方 NTELauncher/UserData/Patcher/PatcherSDK/ResList.xml 中尚未被记录覆盖的标签；
 // 3. 游戏目录内 Client/WindowsNoEditor/HT/Content/PatchPaks/resconfig.data 解密后的语音清单。
-func loadUsageClassifier(dirRoot *os.Root, record *InstallRecord) (usageClassifier, error) {
+func loadUsageClassifier(dirRoot *os.Root, record *InstallRecord, layout string) (usageClassifier, error) {
 	c := usageClassifier{
 		tags: make(map[string]string),
 	}
@@ -146,18 +152,24 @@ func loadUsageClassifier(dirRoot *os.Root, record *InstallRecord) (usageClassifi
 		c.hasTags = len(c.tags) > 0
 	}
 
-	if manifestData, err := readUsageMetaFile(dirRoot, adoptOfficialDir+"ResList.xml", usageManifestMaxBytes); err == nil {
+	manifestRel := gamelayout.PatcherSDKRel(layout) + "/ResList.xml"
+	manifestData, manifestReadErr := readUsageMetaFile(dirRoot, manifestRel, usageManifestMaxBytes)
+	if errors.Is(manifestReadErr, os.ErrNotExist) && layout != gamelayout.Flat {
+		manifestData, manifestReadErr = readUsageMetaFile(dirRoot, adoptOfficialDir+"ResList.xml", usageManifestMaxBytes)
+	}
+	if manifestReadErr == nil {
 		if _, manifest, perr := adoptParseManifest(manifestData); perr == nil {
 			mergeManifestUsageTags(c.tags, manifest)
 			if len(c.tags) > 0 {
 				c.hasTags = true
 			}
 		}
-	} else if errors.Is(err, ErrUnsafeTarget) {
-		return usageClassifier{}, err
+	} else if errors.Is(manifestReadErr, ErrUnsafeTarget) {
+		return usageClassifier{}, manifestReadErr
 	}
 
-	if resCfgData, err := readUsageMetaFile(dirRoot, voicepack.ResConfigRelPath, usageResConfigMaxBytes); err == nil {
+	resCfgRel := gamelayout.Join(layout, voicepack.ResConfigRelPath)
+	if resCfgData, err := readUsageMetaFile(dirRoot, resCfgRel, usageResConfigMaxBytes); err == nil {
 		if cat, perr := voicepack.ParseResConfig(resCfgData); perr == nil {
 			voiceSet := make(map[string]bool)
 			for _, lang := range voicepack.AllLanguages() {
@@ -312,7 +324,13 @@ func normalizeUsagePath(raw string) string {
 	if s == "" {
 		return ""
 	}
-	return strings.ToUpper(s)
+	s = strings.ToUpper(s)
+	for _, prefix := range []string{"FHD/CLIENT/", "HD/CLIENT/"} {
+		if strings.HasPrefix(s, prefix) {
+			return "CLIENT/" + strings.TrimPrefix(s, prefix)
+		}
+	}
+	return s
 }
 
 func isMovieLayout(upper string) bool {

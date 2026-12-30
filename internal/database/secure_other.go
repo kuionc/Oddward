@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build !windows
+//go:build !windows && !linux
 
 package database
 
@@ -58,3 +58,6 @@ func (db *DB) protectFiles() error { return nil }
 // protectFile is a no-op outside Windows: the private DACL re-applied to the
 // database and mirror files is a Windows security feature.
 func protectFile(path string) error { return nil }
+
+// precreateDatabase is a no-op on the non-Linux fallback.
+func precreateDatabase(path string) error { return nil }

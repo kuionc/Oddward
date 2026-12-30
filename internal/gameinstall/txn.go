@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
 )
 
@@ -51,7 +52,7 @@ type TxnProgress struct {
 	FilesDone, FilesTotal int
 }
 
-// VerifiedBlobStamp carries a caller-verified NTFS handle identity for a
+// VerifiedBlobStamp carries a caller-verified filesystem handle identity for a
 // staged source blob (produced by gamedl's stamp-checked cache). Commit checks
 // the live handle identity under the installation lease before trusting MD5;
 // any mismatch falls back to full MD5 verification.
@@ -64,6 +65,8 @@ type VerifiedBlobStamp struct {
 	IndexLow     uint32
 	MtimeUnix    int64
 	ChangeTime   int64
+	Dev          uint64
+	Ino          uint64
 }
 
 // TxnInput requires the caller to hold the same gamedl.Acquire(WorkRoot) lease
@@ -85,8 +88,12 @@ type TxnInput struct {
 	// ResumeCommit needs only destination evidence and never reopens SourceRoot.
 	// With SourceRoot set, RequiredFreeBytes is the destination reserve; Commit
 	// adds only the byte sizes of copies not already verified in staged/final.
-	SourceRoot       string
-	Candidate        InstallRecord
+	SourceRoot string
+	Candidate  InstallRecord
+	// TargetBaseline supplies ownership for a cross-layout quality switch.
+	// Base.Targets continue to describe the other quality tree and are never
+	// pruned or rewritten in that transaction.
+	TargetBaseline   []InstallTarget
 	Files, Bootstrap []TxnFile
 	// RebuildCleanup lists exact intermediate identities eligible for post-publish
 	// deletion. Source must be under WorkRoot/rebuild; unrelated files survive.
@@ -110,6 +117,17 @@ type TxnInput struct {
 	// OnCommitStart runs after all baseline and candidate source verifications
 	// pass and before any source blob is moved or journal/install state mutates.
 	OnCommitStart func() error
+	// BeforePublish runs after candidate files are placed, verified and durably
+	// synced, but before the ready install record is published. Returning an
+	// error rolls the transaction back so the previous install stays usable.
+	// SnapshotOfficialMetadata persists an official metadata backup into the
+	// transaction journal before BeforePublish writes any metadata.
+	SnapshotOfficialMetadata bool
+	BeforePublish            func(context.Context) error
+	// OfficialMetadata is the durable, replayable form of the official
+	// metadata update used by download commits. When set, the journal stores it
+	// before staging and recovery replays it instead of relying on callbacks.
+	OfficialMetadata *OfficialMetadataUpdate
 	// Progress reports live candidate verification progress during Commit.
 	Progress func(TxnProgress)
 	// ExternalCopied 只上报已经校验并移入暂存区的独立副本。
@@ -123,6 +141,8 @@ type RecoveryStatus struct {
 	State, TxnID, Action             string
 	LaunchBlocked, Resume, Published bool
 }
+
+const txnJournalSchema = 3
 
 type txnEntry struct {
 	Path        string         `json:"path"`
@@ -144,14 +164,27 @@ type txnJournal struct {
 	Kind           string          `json:"kind"`
 	Base           InstallRecord   `json:"base"`
 	Candidate      InstallRecord   `json:"candidate"`
+	CrossLayout    bool            `json:"crossLayout,omitempty"`
+	TargetLayout   string          `json:"targetLayout,omitempty"`
+	TargetBaseline []InstallTarget `json:"targetBaseline,omitempty"`
 	Phase          string          `json:"phase"`
 	Files          []txnEntry      `json:"files"`
 	RebuildCleanup []InstallTarget `json:"rebuildCleanup,omitempty"`
 	CreatedDirs    []string        `json:"createdDirs,omitempty"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	PublishedAt    time.Time       `json:"publishedAt,omitempty"`
-	RetainUntil    time.Time       `json:"retainUntil,omitempty"`
-	Retention      time.Duration   `json:"retention"`
+	// OfficialMetadataBackup records a durable snapshot under
+	// txn/<id>/metadata. Unpublished recovery restores it; published recovery
+	// keeps the new metadata regardless of caller return values.
+	OfficialMetadataBackup bool `json:"officialMetadataBackup,omitempty"`
+	// OfficialMetadata is the legacy schema 2 inline form. Schema 3 journals
+	// store only a marker and digest; the replayable plan lives in the
+	// transaction directory.
+	OfficialMetadata       *OfficialMetadataUpdate `json:"officialMetadata,omitempty"`
+	OfficialMetadataPlan   bool                    `json:"officialMetadataPlan,omitempty"`
+	OfficialMetadataDigest string                  `json:"officialMetadataDigest,omitempty"`
+	CreatedAt              time.Time               `json:"createdAt"`
+	PublishedAt            time.Time               `json:"publishedAt,omitempty"`
+	RetainUntil            time.Time               `json:"retainUntil,omitempty"`
+	Retention              time.Duration           `json:"retention"`
 }
 type txnStop struct{ error }
 
@@ -176,6 +209,7 @@ func txnBaseMatches(j *txnJournal, r InstallRecord) bool {
 }
 func txnJournalName(j *txnJournal) string  { return j.InstallKey + "/txn/" + j.TxnID + ".json" }
 func txnDir(j *txnJournal) string          { return "txn/" + j.TxnID }
+func txnMetadataDir(j *txnJournal) string  { return txnDir(j) + "/metadata" }
 func txnStage(j *txnJournal, i int) string { return fmt.Sprintf("%s/staged/%d", txnDir(j), i) }
 func txnBackup(j *txnJournal, i int) string {
 	kind := "backup"
@@ -221,9 +255,37 @@ func (s *Store) Commit(ctx context.Context, in TxnInput) (RecoveryStatus, error)
 			if _, err = s.txnFinish(ctx, roots, j, TxnInput{}, nil); err != nil {
 				return txnRequired(err)
 			}
-		} else if j.TxnID == in.TxnID && txnBaseMatches(j, record) && (j.Kind == "install" || j.Phase == "staged") {
+		} else if j.TxnID == in.TxnID && txnBaseMatches(j, record) && (j.Kind == "install" || j.Phase == "staged" && j.Schema >= txnJournalSchema) {
 			if !txnSameTargets(j.Candidate.Targets, in.Candidate.Targets) || !txnSameTags(j.Candidate, in.Candidate) || j.Candidate.ListHash != in.Candidate.ListHash || j.Candidate.ManifestDigest != in.Candidate.ManifestDigest || j.Candidate.Version != in.Candidate.Version || j.Candidate.Branch != in.Candidate.Branch {
 				return txnRequired(errors.New("resume candidate changed"))
+			}
+			if in.OfficialMetadata != nil {
+				if err := in.OfficialMetadata.Validate(in.Candidate); err != nil {
+					return txnRequired(err)
+				}
+				if j.Schema >= txnJournalSchema {
+					if !j.OfficialMetadataPlan {
+						digest, err := txnWriteMetadataPlan(roots.work, j, in.OfficialMetadata)
+						if err != nil {
+							txnDiscardMetadataPlan(roots.work, j)
+							return txnRequired(err)
+						}
+						j.OfficialMetadataPlan = true
+						j.OfficialMetadataDigest = digest
+						if err := s.txnSave(j); err != nil {
+							// The journal may have been renamed into place before a
+							// directory sync failure, so it can already reference the
+							// plan. Keep the plan; a later recovery either applies it
+							// or rolls back the staged update.
+							return txnRequired(err)
+						}
+					}
+				} else if j.OfficialMetadata == nil {
+					j.OfficialMetadata = in.OfficialMetadata
+					if err := s.txnSave(j); err != nil {
+						return txnRequired(err)
+					}
+				}
 			}
 			if j.Kind == "install" {
 				if err := txnValidateFreshResume(ctx, roots, j); err != nil {
@@ -296,10 +358,18 @@ func (s *Store) Commit(ctx context.Context, in TxnInput) (RecoveryStatus, error)
 	if err := txnCheckSpace(ctx, in, roots, ledger); err != nil {
 		return RecoveryStatus{}, err
 	}
-	j := &txnJournal{Schema: 2, TxnID: in.TxnID, InstallKey: in.Candidate.InstallKey, Root: in.Root, WorkRoot: in.WorkRoot, Base: base, Candidate: in.Candidate, Kind: "update", Phase: "preparing", CreatedAt: time.Now().UTC(), Retention: in.BackupRetention}
+	if in.OfficialMetadata != nil {
+		if err := in.OfficialMetadata.Validate(in.Candidate); err != nil {
+			return RecoveryStatus{}, err
+		}
+	}
+	j := &txnJournal{Schema: txnJournalSchema, TxnID: in.TxnID, InstallKey: in.Candidate.InstallKey, Root: in.Root, WorkRoot: in.WorkRoot, Base: base, Candidate: in.Candidate, Kind: "update", Phase: "preparing", CreatedAt: time.Now().UTC(), Retention: in.BackupRetention}
 	if fresh {
 		j.Kind = "install"
 		j.Base = InstallRecord{}
+		if in.OfficialMetadata != nil && (len(in.Bootstrap) == 0 || in.OfficialMetadata.Layout != gamelayout.Flat) {
+			return RecoveryStatus{}, ErrInvalidState
+		}
 	}
 	j.Candidate.State = "ready"
 	if !fresh {
@@ -312,7 +382,24 @@ func (s *Store) Commit(ctx context.Context, in TxnInput) (RecoveryStatus, error)
 	if fresh {
 		j.Candidate.BaseVersion = ""
 	}
+	if in.OfficialMetadata != nil {
+		digest, err := txnWriteMetadataPlan(roots.work, j, in.OfficialMetadata)
+		if err != nil {
+			// No journal exists yet on the initial commit path, so the plan is
+			// provably unreferenced and safe to discard.
+			txnDiscardMetadataPlan(roots.work, j)
+			return RecoveryStatus{}, err
+		}
+		j.OfficialMetadataPlan = true
+		j.OfficialMetadataDigest = digest
+	}
 	if err := s.txnPrepare(ctx, roots, j, in, ledger); err != nil {
+		if j.OfficialMetadataPlan {
+			// txnPrepare runs before the journal is first persisted; discard the
+			// unreferenced plan so retries start from clean evidence. Staged files
+			// (if any) remain in the unjournaled transaction directory.
+			txnDiscardMetadataPlan(roots.work, j)
+		}
 		return RecoveryStatus{}, err
 	}
 	if fresh {
@@ -386,6 +473,25 @@ func txnValidateInput(in TxnInput) error {
 	if len(in.Files) == 0 || len(in.Files) != len(in.Candidate.Targets) || len(in.Bootstrap) > 2 {
 		return ErrInvalidState
 	}
+	baseLayout, baseHasLayout, err := targetsLayout(in.Candidate.Targets)
+	if err != nil {
+		return err
+	}
+	baselineSeen := map[string]bool{}
+	for _, t := range in.TargetBaseline {
+		if err := txnTargetValid(t); err != nil {
+			return err
+		}
+		got, ok := gamelayout.PathLayout(t.Path)
+		if !ok || !baseHasLayout || got != baseLayout {
+			return ErrInvalidState
+		}
+		key := strings.ToUpper(t.Path)
+		if baselineSeen[key] {
+			return ErrInvalidState
+		}
+		baselineSeen[key] = true
+	}
 	all := append(append([]TxnFile{}, in.Files...), in.Bootstrap...)
 	seen := map[string]bool{}
 	for i, f := range all {
@@ -455,8 +561,33 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 		}
 		rebuildSeen[key] = true
 	}
-	for _, t := range j.Base.Targets {
-		old[strings.ToUpper(t.Path)] = t
+	baseLayout, baseHasLayout, err := targetsLayout(j.Base.Targets)
+	if err != nil {
+		return err
+	}
+	candidateLayout, candidateHasLayout, err := targetsLayout(in.Candidate.Targets)
+	if err != nil {
+		return err
+	}
+	crossLayout := baseHasLayout && candidateHasLayout && baseLayout != candidateLayout
+	if !crossLayout {
+		if len(in.TargetBaseline) > 0 {
+			return ErrInvalidState
+		}
+		for _, t := range j.Base.Targets {
+			old[strings.ToUpper(t.Path)] = t
+		}
+	} else {
+		j.CrossLayout = true
+		j.TargetLayout = candidateLayout
+		j.TargetBaseline = append([]InstallTarget(nil), in.TargetBaseline...)
+		for _, t := range in.TargetBaseline {
+			key := strings.ToUpper(t.Path)
+			if _, exists := old[key]; exists {
+				return ErrInvalidState
+			}
+			old[key] = t
+		}
 	}
 	// Seed install-side stamps from verify.json so verified reused and old files
 	// need only a fresh handle/link/mtime/FileID check instead of full rehashing.
@@ -480,7 +611,7 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 			if serr != nil || changeTime != tb.ChangeTime || !st.valid() {
 				continue
 			}
-			if st.VolumeSerial == tb.VolumeSerial && st.IndexHigh == tb.IndexHigh && st.IndexLow == tb.IndexLow && st.Size == tb.Size && st.MtimeUnix == tb.MtimeUnix {
+			if st.VolumeSerial == tb.VolumeSerial && st.IndexHigh == tb.IndexHigh && st.IndexLow == tb.IndexLow && st.Dev == tb.Dev && st.Ino == tb.Ino && st.Size == tb.Size && st.MtimeUnix == tb.MtimeUnix {
 				ledger.put(st, tb.MD5)
 			}
 		}
@@ -591,7 +722,14 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 	if len(j.Base.TargetTags) > 0 {
 		policy = ResourcePolicy(in.Root)
 	}
-	for _, t := range j.Base.Targets {
+	pruneOwned := j.Base.Targets
+	if crossLayout {
+		// Never infer that the other quality tree disappeared just because this
+		// transaction targets another layout. Only obsolete files owned by the
+		// target quality baseline may be pruned.
+		pruneOwned = in.TargetBaseline
+	}
+	for _, t := range pruneOwned {
 		if !targetSet[strings.ToUpper(t.Path)] && !j.Base.ExcludesTarget(policy, t.Path) {
 			pruneCandidates = append(pruneCandidates, t)
 		}
@@ -794,7 +932,7 @@ func (s *Store) txnPrepare(ctx context.Context, r *txnRoots, j *txnJournal, in T
 	}
 
 	// Phase C: stage verified candidates into txn/<id>/staged/*. Same-volume
-	// renames preserve NTFS FileID so post-rename verification hits the ledger.
+	// renames preserve filesystem file identity so post-rename verification hits the ledger.
 	stagedDir := txnDir(j) + "/staged"
 	stagedDirReady := false
 	for i, e := range j.Files {
@@ -851,6 +989,15 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 	if err != nil || !txnBaseMatches(j, current) {
 		return txnRequired(errors.New("baseline publication changed before commit"))
 	}
+	var metadataPlan *OfficialMetadataUpdate
+	if j.Schema >= txnJournalSchema && j.OfficialMetadataPlan {
+		metadataPlan, err = txnLoadMetadataPlan(r.work, j)
+		if err != nil {
+			return txnRequired(err)
+		}
+	} else if j.OfficialMetadata != nil {
+		metadataPlan = j.OfficialMetadata
+	}
 	if err := txnCheckSpace(ctx, in, r, ledger); err != nil {
 		return blocked, err
 	}
@@ -859,6 +1006,12 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 	}
 	j.Phase = "committing"
 	if err := s.txnSave(j); err != nil {
+		return blocked, err
+	}
+	if err := officialAtomicWrite(r.work, txnActiveMarker, []byte(j.TxnID)); err != nil {
+		return blocked, err
+	}
+	if err := syncRootDirectory(r.work, "."); err != nil {
 		return blocked, err
 	}
 	for _, dir := range []string{"backup", "pruned"} {
@@ -904,6 +1057,9 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 				return blocked, err
 			}
 		}
+	}
+	if err := syncTxnBackupDirs(r.work, j); err != nil {
+		return blocked, err
 	}
 	if err := txnCheckpoint(in, "after-all-backups"); err != nil {
 		return blocked, err
@@ -958,6 +1114,43 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 	}
 	if err := in.Guard(ctx); err != nil {
 		return blocked, err
+	}
+	if err := syncTxnBackupDirs(r.work, j); err != nil {
+		return blocked, err
+	}
+	if err := syncInstallParents(r.install, j); err != nil {
+		return blocked, err
+	}
+	if j.Kind == "update" && (in.SnapshotOfficialMetadata || metadataPlan != nil) && !j.OfficialMetadataBackup {
+		backup, err := BackupOfficialMetadata(j.Root)
+		if err != nil {
+			return blocked, err
+		}
+		if err := backup.Persist(r.work, txnMetadataDir(j)); err != nil {
+			return blocked, err
+		}
+		j.OfficialMetadataBackup = true
+		if err := s.txnSave(j); err != nil {
+			return blocked, err
+		}
+	}
+	if j.Kind == "install" && (metadataPlan != nil || hasRuntimeComponents(r)) {
+		if err := finishFreshInstall(ctx, r, j, in, metadataPlan); err != nil {
+			return blocked, err
+		}
+	} else if metadataPlan != nil {
+		if err := metadataPlan.Apply(ctx, j.Root, j.Candidate); err != nil {
+			return blocked, err
+		}
+	} else if in.BeforePublish != nil {
+		if err := in.BeforePublish(ctx); err != nil {
+			return blocked, err
+		}
+	}
+	if j.OfficialMetadataBackup {
+		if err := syncOfficialMetadataParents(r.install); err != nil {
+			return blocked, err
+		}
 	}
 	j.Candidate.PublishedAt = time.Now().UTC()
 	if err := s.writeInstallCheckpoint(ctx, j.Candidate, func() error { return txnCheckpoint(in, "before-install-rename") }); err != nil {

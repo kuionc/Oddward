@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -30,12 +29,16 @@ type GameDownloadBackend struct {
 		limit int64
 		pause bool
 	}
-	DB             *database.DB
-	StateRoot      string
-	Settings       *launchsettings.Store
-	Client         *http.Client
-	Version        string
-	roots          []string
+	DB        *database.DB
+	StateRoot string
+	Settings  *launchsettings.Store
+	Client    *http.Client
+	Version   string
+	roots     []string
+	// PrefixForRoot supplies the selected Proton prefix for Linux quality
+	// switch preflight so bridge pointers use the actual drive mapping.
+	PrefixForRoot  func(root string) string
+	checkpoint     func(string) error
 	processes      func(context.Context) (downloadProcesses, error)
 	patchSample    func() patchPressure
 	free           func(string) (int64, error)
@@ -61,11 +64,13 @@ func NewGameDownloadBackend(db *database.DB, stateRoot string, settings *launchs
 
 type downloadPlan struct {
 	root, key, id      string
+	layout             string
 	kind               state.DownloadKind
 	delivery           gameDelivery
 	syncedTags         []gameres.TagGroup
 	plan               gameres.Plan
 	base               gameinstall.InstallRecord
+	targetBaseline     []gameinstall.InstallTarget
 	need, free, margin int64
 	preload            *gameinstall.PreloadRecord
 	workRoot           string
@@ -99,7 +104,7 @@ func (b *GameDownloadBackend) metadata() remoteDownloads {
 func (b *GameDownloadBackend) getPlan(root string) *downloadPlan {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.plans[strings.ToUpper(root)]
+	return b.plans[downloadPathKey(root)]
 }
 func (b *GameDownloadBackend) putPlan(root string, plan *downloadPlan) {
 	b.mu.Lock()
@@ -108,10 +113,10 @@ func (b *GameDownloadBackend) putPlan(root string, plan *downloadPlan) {
 		b.plans = make(map[string]*downloadPlan)
 	}
 	if plan == nil {
-		delete(b.plans, strings.ToUpper(root))
+		delete(b.plans, downloadPathKey(root))
 		return
 	}
-	b.plans[strings.ToUpper(root)] = plan
+	b.plans[downloadPathKey(root)] = plan
 }
 
 // ForgetInstallDraft 由首装对话框在切换目录或放弃规划时调用。
@@ -129,7 +134,7 @@ func invalidPlan(err error) bool {
 func (b *GameDownloadBackend) forgetPlan(root string, plan *downloadPlan) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	key := strings.ToUpper(root)
+	key := downloadPathKey(root)
 	if b.plans[key] == plan {
 		delete(b.plans, key)
 	}
@@ -367,6 +372,8 @@ func downloadMessage(err error) string {
 		return "请退出游戏后提交更新"
 	case errors.Is(err, errDownloadProcessCheck):
 		return "无法确认游戏进程状态，请稍后重试"
+	case errors.Is(err, errLaunchStateUnknown):
+		return "无法确认安装更新状态，已阻止启动"
 	case errors.Is(err, errDownloadMetadata):
 		return "无法验证官方资源清单，请稍后重试"
 	case errors.Is(err, gameinstall.ErrRecoveryRequired):

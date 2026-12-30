@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 func safeRelative(path string) bool {
@@ -22,15 +21,6 @@ func safeRelative(path string) bool {
 		}
 	}
 	return true
-}
-func reparse(info os.FileInfo) bool {
-	if info.Mode()&os.ModeSymlink != 0 {
-		return true
-	}
-	if data, ok := info.Sys().(*syscall.Win32FileAttributeData); ok {
-		return data.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0
-	}
-	return false
 }
 func safeRootPath(path string) error {
 	absolute, err := filepath.Abs(path)
