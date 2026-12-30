@@ -5,7 +5,9 @@ package accounts
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"sort"
 
 	"github.com/nerv-base/Oddward/internal/database"
@@ -34,7 +36,7 @@ type preparedMigration struct {
 // rolls the whole transaction back, leaving the persistent store exactly as it
 // was. It returns a map from each entry's SourceID to its persistent account
 // id.
-func (s *Store) MigrateAccounts(entries []MigrationAccount, lastSourceID string) (map[string]string, error) {
+func (s *Store) MigrateAccounts(ctx context.Context, entries []MigrationAccount, lastSourceID string) (map[string]string, error) {
 	labels := make([]string, len(entries))
 	for i, entry := range entries {
 		if err := entry.Secret.validate(); err != nil {
@@ -51,10 +53,11 @@ func (s *Store) MigrateAccounts(entries []MigrationAccount, lastSourceID string)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ctx := context.Background()
-	if err := s.checkDir(); err != nil {
+	lock, err := s.accountLock(ctx, "lock")
+	if err != nil {
 		return nil, err
 	}
+	defer lock.Release()
 	recs, _, err := s.storedRecords(ctx)
 	if err != nil {
 		return nil, err
@@ -150,7 +153,7 @@ func (s *Store) MigrateAccounts(entries []MigrationAccount, lastSourceID string)
 	}
 
 	change := mirrorChange{write: make(map[string][]byte, len(prepared)+3)}
-	err = s.writeTx(ctx, func(ctx context.Context, tx *sql.Tx) (mirrorChange, error) {
+	err = s.writeMigrationLocked(ctx, func(ctx context.Context, tx *sql.Tx) (mirrorChange, error) {
 		now := database.Stamp(s.now())
 		if wrapped, err := s.pendingSubjectKey(); err != nil {
 			return mirrorChange{}, err
@@ -205,4 +208,54 @@ func (s *Store) MigrateAccounts(entries []MigrationAccount, lastSourceID string)
 	}
 	s.forgetPendingSubjectKey()
 	return migrated, nil
+}
+
+// 后端切换失败时内存账号必须仍是唯一来源。持有账号目录锁直到镜像和数据库
+// 都写入成功，镜像或 SQL 提交出错时恢复这一批次涉及的旧文件。
+func (s *Store) writeMigrationLocked(ctx context.Context, write func(context.Context, *sql.Tx) (mirrorChange, error)) error {
+	files, err := s.mirrorSnapshot()
+	if err != nil {
+		return err
+	}
+	var undo []string
+	previous := make(map[string][]byte)
+	err = s.db.Tx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		change, err := write(ctx, tx)
+		if err != nil {
+			return err
+		}
+		names := make([]string, 0, len(change.write)+len(change.remove)+1)
+		for name := range change.write {
+			names = append(names, name)
+		}
+		names = append(names, change.remove...)
+		names = append(names, mirrorIndexName)
+		for _, name := range names {
+			data, err := s.readFile(name, MaxRecordSize)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			previous[name] = data
+		}
+		change.applyTo(files)
+		index, err := mirrorIndexBytes(files)
+		if err != nil {
+			return err
+		}
+		if err := s.db.RecordMirror(ctx, tx, accountsDomain, s.mirrorPath(mirrorIndexName), database.Digest(index)); err != nil {
+			return err
+		}
+		undo = names
+		return s.publishMirrors(change, files)
+	})
+	if err != nil {
+		for _, name := range undo {
+			data, existed := previous[name]
+			err = errors.Join(err, database.RestoreMirror(s.mirrorPath(name), data, existed))
+		}
+	}
+	return err
 }

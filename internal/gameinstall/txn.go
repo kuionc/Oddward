@@ -367,7 +367,7 @@ func (s *Store) Commit(ctx context.Context, in TxnInput) (RecoveryStatus, error)
 	if fresh {
 		j.Kind = "install"
 		j.Base = InstallRecord{}
-		if in.OfficialMetadata != nil {
+		if in.OfficialMetadata != nil && (len(in.Bootstrap) == 0 || in.OfficialMetadata.Layout != gamelayout.Flat) {
 			return RecoveryStatus{}, ErrInvalidState
 		}
 	}
@@ -1008,6 +1008,12 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 	if err := s.txnSave(j); err != nil {
 		return blocked, err
 	}
+	if err := officialAtomicWrite(r.work, txnActiveMarker, []byte(j.TxnID)); err != nil {
+		return blocked, err
+	}
+	if err := syncRootDirectory(r.work, "."); err != nil {
+		return blocked, err
+	}
 	for _, dir := range []string{"backup", "pruned"} {
 		name := txnDir(j) + "/" + dir
 		if err := txnSafe(r.work, name, true); err != nil {
@@ -1115,7 +1121,7 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 	if err := syncInstallParents(r.install, j); err != nil {
 		return blocked, err
 	}
-	if (in.SnapshotOfficialMetadata || metadataPlan != nil) && !j.OfficialMetadataBackup {
+	if j.Kind == "update" && (in.SnapshotOfficialMetadata || metadataPlan != nil) && !j.OfficialMetadataBackup {
 		backup, err := BackupOfficialMetadata(j.Root)
 		if err != nil {
 			return blocked, err
@@ -1128,7 +1134,11 @@ func (s *Store) txnCommit(ctx context.Context, r *txnRoots, j *txnJournal, in Tx
 			return blocked, err
 		}
 	}
-	if metadataPlan != nil {
+	if j.Kind == "install" && (metadataPlan != nil || hasRuntimeComponents(r)) {
+		if err := finishFreshInstall(ctx, r, j, in, metadataPlan); err != nil {
+			return blocked, err
+		}
+	} else if metadataPlan != nil {
 		if err := metadataPlan.Apply(ctx, j.Root, j.Candidate); err != nil {
 			return blocked, err
 		}

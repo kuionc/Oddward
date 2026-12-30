@@ -101,6 +101,43 @@ func TestCheckLocalPathRejectsSymlinksAndLinks(t *testing.T) {
 	}
 }
 
+func TestScanFollowsSelectedProtonPrefix(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	var prefix string
+	svc, err := NewService(openTestDB(t), ServiceOptions{
+		PicturesDirOverride: root,
+		ArchiveDirOverride:  filepath.Join(root, "Archive"),
+		PrefixForRoot: func(gameRoot string) string {
+			if gameRoot != root {
+				t.Fatalf("扫描使用了错误的游戏目录 %q", gameRoot)
+			}
+			return prefix
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	for _, sub := range []string{"pfx", ""} {
+		prefix = t.TempDir()
+		pictures := filepath.Join(prefix, sub, "drive_c", "users", "steamuser", "Pictures", "NevernessToEverness")
+		writeTestFile(t, filepath.Join(pictures, "shot.png"), makePNGBytes(t, 40, 24, 1))
+		if report, _, err := svc.SyncAndScan(ctx, root); err != nil || report.FilesSeen != 1 {
+			t.Fatalf("扫描 %q 得到 %d 个文件 %v", sub, report.FilesSeen, err)
+		}
+		sources, err := svc.store.ListSources(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, src := range sources {
+			if src.Enabled != (src.RootPath == pictures) {
+				t.Fatalf("切换前缀后来源状态错误 %+v", src)
+			}
+		}
+	}
+}
+
 func TestDiscoverProtonExportSources(t *testing.T) {
 	ctx := context.Background()
 	prefix := t.TempDir()

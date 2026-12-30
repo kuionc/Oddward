@@ -14,8 +14,7 @@ import (
 // pieces. Tests replace it with a local server.
 var componentVersionURL = launcherfiles.VersionURL
 
-// componentsStageDir keeps downloaded launcher components outside the game
-// root until the game transaction has been published.
+// 首装提交前，运行组件保存在安装工作目录。
 func componentsStageDir(root string) string {
 	return filepath.Join(downloadWork(root), "components")
 }
@@ -70,31 +69,4 @@ func (b *GameDownloadBackend) stageRuntimeComponents(ctx context.Context, root s
 		return fmt.Errorf("下载运行组件失败：%w", err)
 	}
 	return nil
-}
-
-// publishRuntimeComponents moves the staged components under the game root and
-// points the game at the SDK bridge. It runs only after the installation
-// transaction has been published.
-func publishRuntimeComponents(root, prefix string) error {
-	stage := componentsStageDir(root)
-	staged := filepath.Join(stage, "NTELauncher")
-	if _, err := os.Stat(staged); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	target := launcherfiles.LauncherDir(root)
-	if _, err := os.Stat(target); err != nil {
-		if !os.IsNotExist(err) {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			return err
-		}
-		if err := os.Rename(staged, target); err != nil {
-			return err
-		}
-	}
-	return launcherfiles.WritePointerWithPrefix(root, prefix)
 }

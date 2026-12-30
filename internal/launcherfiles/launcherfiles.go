@@ -334,25 +334,28 @@ func downloadFile(ctx context.Context, client *http.Client, base string, f File,
 	if md5Hex(data) != f.MD5 {
 		return fmt.Errorf("launcher components: %s: checksum mismatch", f.Path)
 	}
+	return writeRuntimeFile(target, ".oddward-component-*", data)
+}
+
+// 组件和桥接指针都在同目录写入并同步，完整写入后再替换目标。
+func writeRuntimeFile(target, pattern string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".oddward-component-*")
+	tmp, err := os.CreateTemp(filepath.Dir(target), pattern)
 	if err != nil {
 		return err
 	}
 	name := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return err
+	if _, err = tmp.Write(data); err == nil {
+		err = tmp.Sync()
 	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		_ = os.Remove(name)
 		return err
 	}
 	if err := os.Rename(name, target); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return err
 	}
 	return nil
@@ -387,33 +390,11 @@ func WritePointerWithPrefix(root, prefix string) error {
 }
 
 func writePointer(root, prefix string) error {
-	pointer := pointerPath(root)
-	if err := os.MkdirAll(filepath.Dir(pointer), 0700); err != nil {
-		return err
-	}
 	text, err := bridgePointerFor(root, prefix)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(pointer), ".oddward-pointer-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	if _, err := tmp.WriteString(text); err != nil {
-		tmp.Close()
-		os.Remove(name)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(name)
-		return err
-	}
-	if err := os.Rename(name, pointer); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
+	return writeRuntimeFile(pointerPath(root), ".oddward-pointer-*", []byte(text))
 }
 
 func pointerMatches(root, prefix string) bool {

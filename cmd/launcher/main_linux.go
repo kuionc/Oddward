@@ -397,7 +397,6 @@ func main() {
 	// Warm the off-thread tray host probe early so the first window close does
 	// not see an unknown host and skip auto-hide. This never blocks startup.
 	go trayHostAvailable()
-	go trayHostProbeState.watch(context.Background())
 
 	var cfg linuxLaunchConfig
 	var protonFlag, prefixFlag, windowsRootFlag, helperFlag, wrapperFlag string
@@ -592,8 +591,8 @@ func main() {
 	// selected key backend, persistent store and Tajiduo wiring initialize in a
 	// background worker after window creation, then upgrade this session.
 	accountStore := newLinuxAccountSession(accounts.NewMemoryStore())
-	accountCtx, cancelAccounts := context.WithCancel(ctx)
-	defer cancelAccounts()
+	windowCtx, cancelWindow := context.WithCancel(ctx)
+	defer cancelWindow()
 	accountBackendRuntime := newLinuxAccountBackendRuntime(accountPreferencePath, accountBackendFlag, accountBackendEnv, accountStore.StorageKind())
 
 	feed := news.NewClient()
@@ -660,7 +659,7 @@ func main() {
 		candidate, galleryErr := system.NewGalleryBackendWithOptions(db, system.GalleryBackendOptions{
 			DataRoot:      dataDir,
 			ThumbCacheDir: filepath.Join(cacheRoot, "cache", "gallery", "thumbnails"),
-			ProtonPrefix:  protonRuntime.currentPrefix(cfg.gameRoot),
+			PrefixForRoot: protonRuntime.currentPrefix,
 		})
 		if galleryErr != nil {
 			log.Printf("gallery backend unavailable: %v", galleryErr)
@@ -1179,13 +1178,23 @@ func main() {
 		installLinuxWindowControls(w, mainShell)
 		mainShell.TrayAvailable = trayHostAvailable
 		installTray(w, mainShell)
+		go trayHostProbeState.watch(windowCtx, func() {
+			if windowCtx.Err() != nil {
+				return
+			}
+			mygo.RunOnMain(func() {
+				if windowCtx.Err() == nil {
+					restoreAfterTrayLoss(w, mainShell)
+				}
+			})
+		})
 		mainShell.RequestFrame = w.Invalidate
 		// Source starts async reads only after RequestFrame is bound so results
 		// always wake the UI thread.
 		mainShell.Source = announcements
 		w.Invalidate()
 		installLinuxWindowClose(w, mainShell, func() {
-			cancelAccounts()
+			cancelWindow()
 			mainShell.Dispose()
 		})
 		// Probe availability off the UI thread after the window is created;
@@ -1194,9 +1203,15 @@ func main() {
 		// Persistent account initialization also runs after the window exists:
 		// opening the key backend can wait on an unlock prompt or a slow CLI.
 		if persist && db != nil {
-			startLinuxPersistentAccounts(accountCtx, func(callCtx context.Context) (*accounts.Store, error) {
+			startLinuxPersistentAccounts(windowCtx, func(callCtx context.Context) (*accounts.Store, error) {
 				return openLinuxPersistentAccounts(callCtx, db, dataDir, backendChoice, passwordPromptFor(exe), log.Printf)
 			}, func(store *accounts.Store) {
+				if err := accountStore.upgrade(windowCtx, store); err != nil {
+					if windowCtx.Err() == nil && !errors.Is(err, errMemorySessionSelected) {
+						log.Printf("account store upgrade failed, keeping memory session: %v", err)
+					}
+					return
+				}
 				var tajiduoBackend *system.TajiduoBackend
 				if wishArchives != nil {
 					if checkInRecords, checkErr := checkin.Open(db, filepath.Join(dataDir, "checkin")); checkErr != nil {
@@ -1209,14 +1224,7 @@ func main() {
 					}
 				}
 				mygo.RunOnMain(func() {
-					if accountCtx.Err() != nil {
-						if tajiduoBackend != nil {
-							tajiduoBackend.Close()
-						}
-						return
-					}
-					if err := accountStore.upgrade(store); err != nil {
-						log.Printf("account store upgrade failed, keeping memory session: %v", err)
+					if windowCtx.Err() != nil {
 						if tajiduoBackend != nil {
 							tajiduoBackend.Close()
 						}
@@ -1236,7 +1244,7 @@ func main() {
 		}
 	})
 	mygo.App.OnWindowAllClosed(func() {
-		cancelAccounts()
+		cancelWindow()
 		mygo.App.Quit()
 	})
 	if err := mygo.App.Run(); err != nil {

@@ -17,6 +17,31 @@ import (
 
 const txnPrefix = "Client/WindowsNoEditor/"
 
+func TestInterruptedCommitBlocksOtherStateDirectory(t *testing.T) {
+	s, in, _ := txnFixture(t)
+	ctx := t.Context()
+	stop := errors.New("模拟写入中断")
+	in.Checkpoint = func(point string) error {
+		if point == "after-first-placement" {
+			return stop
+		}
+		return nil
+	}
+	if _, err := s.Commit(ctx, in); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	other := newStore(t, dbtest.Open(t), t.TempDir())
+	if status, err := other.TransactionStatus(ctx, in.Root, in.WorkRoot); !status.LaunchBlocked || !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("其他数据目录未阻止启动 %v, %v", status, err)
+	}
+	if _, err := s.Recover(ctx, in.Root, in.WorkRoot, in.Guard); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := other.TransactionStatus(ctx, in.Root, in.WorkRoot); status.LaunchBlocked || err != nil {
+		t.Fatalf("回滚后仍阻止启动 %v, %v", status, err)
+	}
+}
+
 func txnName(name string) string {
 	if filepath.Base(name) == name {
 		return txnPrefix + name

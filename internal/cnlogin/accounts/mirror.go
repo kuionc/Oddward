@@ -59,6 +59,15 @@ type mirrorChange struct {
 	remove []string
 }
 
+func (c mirrorChange) applyTo(files map[string][]byte) {
+	for name, data := range c.write {
+		files[name] = data
+	}
+	for _, name := range c.remove {
+		delete(files, name)
+	}
+}
+
 func (s *Store) mirrorPath(name string) string { return filepath.Join(s.dir, name) }
 
 // isMirrorName reports whether name is one of the legacy files this store keeps
@@ -178,12 +187,7 @@ func (s *Store) writeTxLocked(ctx context.Context, write func(context.Context, *
 		if change, err = write(ctx, tx); err != nil {
 			return err
 		}
-		for name, data := range change.write {
-			files[name] = data
-		}
-		for _, name := range change.remove {
-			delete(files, name)
-		}
+		change.applyTo(files)
 		index, err := mirrorIndexBytes(files)
 		if err != nil {
 			return err

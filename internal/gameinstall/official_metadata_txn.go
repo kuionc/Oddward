@@ -3,10 +3,15 @@ package gameinstall
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/launch"
 	"github.com/nerv-base/Oddward/internal/gamelayout"
 	"github.com/nerv-base/Oddward/internal/gameres"
+	"github.com/nerv-base/Oddward/internal/launcherfiles"
 )
 
 // OfficialMetadataUpdate is the serializable description of the official
@@ -55,9 +60,96 @@ func (u *OfficialMetadataUpdate) Apply(ctx context.Context, root string, candida
 		if err := VerifyOfficialLayoutForSwitch(root, u.Layout, u.Branch, u.Config.UpdateBranch); err != nil {
 			return err
 		}
-		if err := launch.ValidateLayoutLaunchWithPrefix(root, u.Layout, u.LaunchPrefix); err != nil {
+		return launch.ValidateLayoutLaunchWithPrefix(root, u.Layout, u.LaunchPrefix)
+	}
+	return nil
+}
+
+// 旧版首装没有元数据计划，用组件目录区分启动器安装和纯资源事务。
+func hasRuntimeComponents(r *txnRoots) bool {
+	_, staged := r.work.Lstat("components/NTELauncher")
+	_, installed := r.install.Lstat("NTELauncher")
+	return !errors.Is(staged, os.ErrNotExist) || !errors.Is(installed, os.ErrNotExist)
+}
+
+func finishFreshInstall(ctx context.Context, r *txnRoots, j *txnJournal, in TxnInput, plan *OfficialMetadataUpdate) error {
+	prefix := ""
+	if plan != nil {
+		if plan.Layout != gamelayout.Flat {
+			return ErrInvalidState
+		}
+		prefix = plan.LaunchPrefix
+	}
+	if err := installRuntimeComponents(r, j.Root, in, prefix); err != nil {
+		return err
+	}
+	if plan != nil {
+		if err := plan.Apply(ctx, j.Root, j.Candidate); err != nil {
+			return err
+		}
+	} else {
+		// 旧版首装日志只保存了校验过的引导文件，恢复时据此补齐启动配置。
+		data, err := stateReadBounded(r.install, "Client/WindowsNoEditor/PatcherConfig/Patch_Windows.json")
+		if err != nil {
+			return err
+		}
+		var cfg struct {
+			Branch       string `json:"branchName"`
+			UpdateBranch string `json:"updateBranchName"`
+		}
+		if json.Unmarshal(data, &cfg) != nil || cfg.Branch != j.Candidate.Branch {
+			return ErrInvalidState
+		}
+		if err := syncOfficialPatcherConfig(r.install, gamelayout.Flat, cfg.Branch, cfg.UpdateBranch, false); err != nil {
 			return err
 		}
 	}
-	return nil
+	if err := syncOfficialMetadataParents(r.install); err != nil {
+		return err
+	}
+	return launch.ValidateLayoutLaunchWithPrefix(j.Root, gamelayout.Flat, prefix)
+}
+
+// 首装可以在移动组件和写入桥接指针之间中断。续提时重新核对组件并重写指针。
+func installRuntimeComponents(r *txnRoots, root string, in TxnInput, prefix string) error {
+	const staged = "components/NTELauncher"
+	if err := txnSafe(r.work, staged, false); err == nil {
+		if _, err := r.install.Lstat("NTELauncher"); err == nil {
+			return ErrInvalidState
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := r.install.Rename(r.workRel+"/"+staged, "NTELauncher"); err != nil {
+			return err
+		}
+		if err := txnCheckpoint(in, "after-runtime-rename"); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := syncExistingRootDirs(r.work, map[string]bool{"components": true}); err != nil {
+		return err
+	}
+	dirs := map[string]bool{}
+	for _, file := range launcherfiles.Required {
+		name := "NTELauncher" + file
+		stamp, err := txnStatStamp(r.install, name)
+		if err != nil {
+			return err
+		}
+		if stamp.Size == 0 {
+			return ErrInvalidState
+		}
+		addSyncDirAncestors(dirs, path.Dir(name))
+	}
+	pointer := gamelayout.PointerRel(gamelayout.Flat)
+	if err := txnSafe(r.install, pointer, true); err != nil {
+		return err
+	}
+	if err := launcherfiles.WritePointerWithPrefix(root, prefix); err != nil {
+		return err
+	}
+	addSyncDirAncestors(dirs, path.Dir(pointer))
+	return syncRootDirectories(r.install, dirs)
 }

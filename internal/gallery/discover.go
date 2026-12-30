@@ -242,7 +242,15 @@ func discoverProtonExports(ctx context.Context, prefix string) []Source {
 	if err != nil {
 		return nil
 	}
-	usersDir := filepath.Join(cleanPrefix, "drive_c", "users")
+	var sources []Source
+	for _, dir := range []string{cleanPrefix, filepath.Join(cleanPrefix, "pfx")} {
+		users := filepath.Join(dir, "drive_c", "users")
+		sources = append(sources, discoverProfileExports(ctx, users)...)
+	}
+	return sources
+}
+
+func discoverProfileExports(ctx context.Context, usersDir string) []Source {
 	cleanUsers, err := checkLocalPath(ctx, usersDir, true, false)
 	if err != nil {
 		return nil

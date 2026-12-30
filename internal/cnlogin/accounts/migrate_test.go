@@ -121,6 +121,78 @@ func assertDuplicatesIntact(t *testing.T, s *Store, seeded seededDuplicate) {
 	}
 }
 
+func TestMigrateAccountsRejectsBrokenMirrorBeforeCommit(t *testing.T) {
+	s, dir, _ := newTestStore(t)
+	index := filepath.Join(dir, mirrorIndexName)
+	if err := os.Remove(index); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(index, 0700); err != nil {
+		t.Fatal(err)
+	}
+	batch := []MigrationAccount{{SourceID: "memory", Account: Account{Label: "模拟账号"}, Secret: sampleSecret(1)}}
+	if _, err := s.MigrateAccounts(t.Context(), batch, "memory"); err == nil {
+		t.Fatal("镜像索引不能写入时仍迁移成功")
+	}
+	if list, _, err := s.ListBasic(t.Context()); err != nil || len(list) != 0 {
+		t.Fatalf("迁移报错后落盘 %d 个账号 %v", len(list), err)
+	}
+	if err := os.Remove(index); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MigrateAccounts(t.Context(), batch, "memory"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrateAccountsRestoresMirrorsOnCommitFailure(t *testing.T) {
+	s, dir, _ := newTestStore(t)
+	ctx := t.Context()
+	old := sampleSecret(1)
+	saved, err := s.Save(Account{Label: "已有账号"}, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 外键延迟到提交时检查，确保故障发生在发布镜像后。
+	for _, stmt := range []string{
+		`CREATE TABLE reject_migration (account TEXT REFERENCES accounts(id) DEFERRABLE INITIALLY DEFERRED)`,
+		`CREATE TRIGGER reject_after_mirror AFTER INSERT ON accounts BEGIN INSERT INTO reject_migration VALUES ('missing'); END`,
+	} {
+		if _, err := s.db.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	index := filepath.Join(dir, mirrorIndexName)
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := []MigrationAccount{{SourceID: "new", Account: Account{Label: "新账号"}, Secret: sampleSecret(2)}}
+	if _, err := s.MigrateAccounts(ctx, batch, "new"); err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+		t.Fatalf("未触发提交失败 %v", err)
+	}
+	files, err := s.mirrorSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := mirrorIndexBytes(files)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("账号镜像没有恢复 %v", err)
+	}
+	if raw, err := os.ReadFile(index); err != nil || !bytes.Equal(before, raw) {
+		t.Fatalf("镜像索引没有恢复 %v", err)
+	}
+	if list, _, err := s.ListBasic(ctx); err != nil || len(list) != 1 || list[0].ID != saved.ID {
+		t.Fatalf("迁移失败后原账号状态异常 %v", err)
+	}
+	if _, err := s.db.Exec(ctx, "DROP TRIGGER reject_after_mirror"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MigrateAccounts(ctx, batch, "new"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMigrateAccountsSuccessReplacesDuplicateAndRemovesObsoleteAttachment(t *testing.T) {
 	s, dir, _ := newTestStore(t)
 	oldSecret := sampleSecret(11)
@@ -131,7 +203,7 @@ func TestMigrateAccountsSuccessReplacesDuplicateAndRemovesObsoleteAttachment(t *
 	newSecret := sampleSecret(12)
 	migratedSecret := oldSecret
 	migratedSecret.ChannelToken = "token-migrated-shared"
-	results, err := s.MigrateAccounts([]MigrationAccount{
+	results, err := s.MigrateAccounts(t.Context(), []MigrationAccount{
 		{SourceID: "mem-old", Account: Account{Label: "迁移标签"}, Secret: migratedSecret},
 		{SourceID: "mem-new", Account: Account{Label: "新账号"}, Secret: newSecret},
 	}, "mem-old")
@@ -207,7 +279,7 @@ func TestMigrateAccountsRollsBackOnSecondAccountFailure(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'injected second account failure'); END;`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.MigrateAccounts(entries, "mem-new"); err == nil {
+	if _, err := s.MigrateAccounts(t.Context(), entries, "mem-new"); err == nil {
 		t.Fatal("MigrateAccounts succeeded despite injected second account failure")
 	}
 	assertDuplicatesIntact(t, s, seeded)
@@ -220,7 +292,7 @@ func TestMigrateAccountsRollsBackOnSecondAccountFailure(t *testing.T) {
 	if _, err := s.db.Exec(t.Context(), `DROP TRIGGER inject_migrate_fail`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.MigrateAccounts(entries, "mem-new"); err != nil {
+	if _, err := s.MigrateAccounts(t.Context(), entries, "mem-new"); err != nil {
 		t.Fatalf("retry MigrateAccounts: %v", err)
 	}
 	if n := countRows(t, s, `SELECT count(*) FROM accounts`); n != 2 {
@@ -248,7 +320,7 @@ func TestMigrateAccountsRollsBackOnLastUpdateFailure(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'injected last failure'); END;`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.MigrateAccounts(entries, "mem-old"); err == nil {
+	if _, err := s.MigrateAccounts(t.Context(), entries, "mem-old"); err == nil {
 		t.Fatal("MigrateAccounts succeeded despite injected last update failure")
 	}
 	assertDuplicatesIntact(t, s, seeded)
@@ -261,7 +333,7 @@ func TestMigrateAccountsRollsBackOnLastUpdateFailure(t *testing.T) {
 	if _, err := s.db.Exec(t.Context(), `DROP TRIGGER inject_migrate_fail`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.MigrateAccounts(entries, "mem-old"); err != nil {
+	if _, err := s.MigrateAccounts(t.Context(), entries, "mem-old"); err != nil {
 		t.Fatalf("retry MigrateAccounts: %v", err)
 	}
 	if n := countRows(t, s, `SELECT count(*) FROM accounts`); n != 1 {
@@ -288,7 +360,7 @@ func TestMigrateAccountsEnforcesMaxAccountsAcrossBatch(t *testing.T) {
 	if before != MaxAccounts-1 {
 		t.Fatalf("seeded accounts = %d, want %d", before, MaxAccounts-1)
 	}
-	_, err := s.MigrateAccounts([]MigrationAccount{
+	_, err := s.MigrateAccounts(t.Context(), []MigrationAccount{
 		{SourceID: "mem-1", Account: Account{Label: "新账号一"}, Secret: sampleSecret(301)},
 		{SourceID: "mem-2", Account: Account{Label: "新账号二"}, Secret: sampleSecret(302)},
 	}, "mem-1")

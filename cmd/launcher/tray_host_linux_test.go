@@ -20,6 +20,9 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/godbus/dbus/v5/prop"
+
+	"github.com/nerv-base/Oddward/internal/launcher"
 )
 
 // startTestTrayBus launches a private dbus-daemon so tray host tests exercise
@@ -493,13 +496,20 @@ func TestTrayHostProbeNotifyDiscardsInFlightProbe(t *testing.T) {
 	}
 }
 
-func acquireTestTrayWatcher(t *testing.T) {
+func acquireTestTrayWatcher(t *testing.T) *prop.Properties {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	conn, err := dialTrayBus(ctx)
 	if err != nil {
 		t.Fatalf("dial test bus for watcher: %v", err)
+	}
+	props, err := prop.Export(conn, "/StatusNotifierWatcher", prop.Map{
+		statusNotifierWatcherName: {"IsStatusNotifierHostRegistered": {Value: true, Emit: prop.EmitTrue}},
+	})
+	if err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
 	}
 	reply, err := conn.RequestName(statusNotifierWatcherName, dbus.NameFlagDoNotQueue)
 	if err != nil {
@@ -511,6 +521,46 @@ func acquireTestTrayWatcher(t *testing.T) {
 		t.Fatalf("request watcher name reply = %v, want primary owner", reply)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	return props
+}
+
+func TestTrayWatcherLosingLastPanelSignalsWindowRestore(t *testing.T) {
+	startTestTrayBus(t)
+	props := acquireTestTrayWatcher(t)
+	panel := func(registered bool) {
+		props.SetMust(statusNotifierWatcherName, "IsStatusNotifierHostRegistered", registered)
+	}
+	panel(false)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if probeTrayHost(ctx) {
+		t.Fatal("仅有 Watcher 时不能隐藏窗口")
+	}
+	panel(true)
+	p := newTrayHostProbe(probeTrayHost)
+	lost := make(chan struct{}, 1)
+	p.onLost = func() { lost <- struct{}{} }
+	stop, done := startTestTrayWatch(t, p, func() bool { return p.available })
+	defer stop()
+	w := &fakeLinuxLauncherWindow{visible: true}
+	shell := &launcher.Shell{TrayAvailable: p.Available}
+	installLinuxWindowControls(w, shell)
+	shell.Minimize()
+	if !w.hidden {
+		t.Fatal("面板可用时没有隐藏到托盘")
+	}
+	panel(false)
+	select {
+	case <-lost:
+		restoreAfterTrayLoss(w, shell)
+		if !w.visible || !w.focused {
+			t.Fatal("托盘面板退出后未恢复窗口")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("托盘丢失后未请求恢复窗口")
+	}
+	stop()
+	<-done
 }
 
 func newFakeClockProbe(start time.Time) (*trayHostProbe, func(time.Duration), <-chan struct{}) {

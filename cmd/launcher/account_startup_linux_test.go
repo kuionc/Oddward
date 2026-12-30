@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nerv-base/Oddward/internal/cnlogin/accounts"
+	"github.com/nerv-base/Oddward/internal/cnlogin/session"
 	"github.com/nerv-base/Oddward/internal/database"
 )
 
@@ -156,6 +157,49 @@ func TestOpenLinuxPersistentAccountsAbortsHangingSecretService(t *testing.T) {
 	}
 }
 
+func TestLinuxAccountEmptyUpgradeSkipsFileLock(t *testing.T) {
+	dir := t.TempDir()
+	_, store := openPersistentAccountStoreForTest(t, dir)
+	lock, err := database.AcquireLock(t.Context(), filepath.Join(dir, "accounts", "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	s := newLinuxAccountSession(accounts.NewMemoryStore())
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := s.upgrade(ctx, store); err != nil || ctx.Err() != nil {
+		t.Fatalf("空账号升级等待文件锁 %v, %v", err, ctx.Err())
+	}
+}
+
+func TestLinuxMemoryNoticeKeepsSessionInMemory(t *testing.T) {
+	_, store := openPersistentAccountStoreForTest(t, t.TempDir())
+	s := newLinuxAccountSession(accounts.NewMemoryStore())
+	if ack, err := s.NoticeAcknowledged(session.NoticeRevision); err != nil || ack {
+		t.Fatalf("首次告知 %v, %v", ack, err)
+	}
+	if err := s.upgrade(t.Context(), store); !errors.Is(err, errMemorySessionSelected) {
+		t.Fatalf("显示告知后切换了后端 %v", err)
+	}
+	if err := s.AcceptNotice(session.NoticeRevision); err != nil {
+		t.Fatal(err)
+	}
+	id := commitMemoryAccount(t, s, "临时账号", "uid-1", "token-1")
+	if err := s.upgrade(t.Context(), store); !errors.Is(err, errMemorySessionSelected) {
+		t.Fatalf("接受告知后切换了后端 %v", err)
+	}
+	if list, _, err := store.ListBasic(t.Context()); err != nil || len(list) != 0 {
+		t.Fatalf("内存模式持久化了 %d 个账号 %v", len(list), err)
+	}
+	if err := s.Remove(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Unlock(id); !errors.Is(err, accounts.ErrNotFound) {
+		t.Fatalf("删除后仍可读取账号 %v", err)
+	}
+}
+
 func TestLinuxAccountSessionUpgradesFromMemoryToPersistent(t *testing.T) {
 	session := newLinuxAccountSession(accounts.NewMemoryStore())
 	if session.StorageKind() != "memory" {
@@ -179,7 +223,7 @@ func TestLinuxAccountSessionUpgradesFromMemoryToPersistent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session.upgrade(store)
+	session.upgrade(t.Context(), store)
 	if session.StorageKind() != "secret-service" {
 		t.Fatalf("upgraded storage kind = %q", session.StorageKind())
 	}
@@ -212,7 +256,7 @@ func TestLinuxAccountSessionUpgradeDuringPreparedSaveKeepsAccount(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := session.upgrade(store); err != nil {
+	if err := session.upgrade(t.Context(), store); err != nil {
 		closeFn()
 		t.Fatal(err)
 	}
@@ -267,7 +311,7 @@ func TestLinuxAccountSessionUpgradeMigratesMemoryCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := session.upgrade(store); err != nil {
+	if err := session.upgrade(t.Context(), store); err != nil {
 		closeFn()
 		t.Fatal(err)
 	}
@@ -336,7 +380,7 @@ func (s *faultAccountStore) Remove(id string) error {
 	return s.Store.Remove(id)
 }
 
-func (s *faultAccountStore) MigrateAccounts(entries []accounts.MigrationAccount, last string) (map[string]string, error) {
+func (s *faultAccountStore) MigrateAccounts(ctx context.Context, entries []accounts.MigrationAccount, last string) (map[string]string, error) {
 	if s.failCommitAt > 0 {
 		return nil, errors.New("injected commit failure")
 	}
@@ -346,7 +390,7 @@ func (s *faultAccountStore) MigrateAccounts(entries []accounts.MigrationAccount,
 		}
 		return nil, s.setLastErr
 	}
-	return s.Store.MigrateAccounts(entries, last)
+	return s.Store.MigrateAccounts(ctx, entries, last)
 }
 
 func commitMemoryAccount(t *testing.T, session *linuxAccountSession, label, uid, token string) string {
@@ -378,7 +422,7 @@ func TestLinuxAccountSessionUpgradeResolvesOldMemoryIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeFn()
-	if err := session.upgrade(store); err != nil {
+	if err := session.upgrade(t.Context(), store); err != nil {
 		t.Fatal(err)
 	}
 	list, last, err := session.ListBasic(ctx)
@@ -428,7 +472,7 @@ func TestLinuxAccountSessionUpgradeCommitFailureRollsBackAndKeepsMemory(t *testi
 	}
 	defer closeFn()
 	faults := &faultAccountStore{Store: store, failCommitAt: 2}
-	if err := session.upgrade(faults); err == nil {
+	if err := session.upgrade(t.Context(), faults); err == nil {
 		t.Fatal("upgrade succeeded despite second commit failure")
 	}
 	if session.StorageKind() != "memory" {
@@ -449,7 +493,7 @@ func TestLinuxAccountSessionUpgradeCommitFailureRollsBackAndKeepsMemory(t *testi
 	}
 	// A later clean upgrade must succeed from the untouched memory store.
 	faults.failCommitAt = 0
-	if err := session.upgrade(faults); err != nil {
+	if err := session.upgrade(t.Context(), faults); err != nil {
 		t.Fatalf("retry upgrade failed: %v", err)
 	}
 	if session.StorageKind() != "secret-service" {
@@ -476,7 +520,7 @@ func TestLinuxAccountSessionUpgradeSetLastFailureLeavesNoPartialMigration(t *tes
 	defer closeFn()
 	setLastErr := errors.New("injected setlast failure")
 	faults := &faultAccountStore{Store: store, setLastErr: setLastErr}
-	err = session.upgrade(faults)
+	err = session.upgrade(t.Context(), faults)
 	if !errors.Is(err, setLastErr) {
 		t.Fatalf("upgrade error = %v, want setlast failure", err)
 	}
@@ -512,7 +556,7 @@ func TestLinuxAccountSessionUpgradeCleanupFailureDoesNotMaskOriginalError(t *tes
 	setLastErr := errors.New("injected setlast failure")
 	removeErr := errors.New("injected cleanup failure")
 	faults := &faultAccountStore{Store: store, setLastErr: setLastErr, removeErr: removeErr}
-	err = session.upgrade(faults)
+	err = session.upgrade(t.Context(), faults)
 	if !errors.Is(err, setLastErr) {
 		t.Fatalf("upgrade error %v does not preserve original failure", err)
 	}
@@ -600,7 +644,7 @@ func TestLinuxAccountSessionUpgradeFailurePreservesExistingAccountAndRetries(t *
 			if _, err := db.Exec(ctx, tc.trigger); err != nil {
 				t.Fatal(err)
 			}
-			if err := session.upgrade(store); err == nil {
+			if err := session.upgrade(t.Context(), store); err == nil {
 				t.Fatal("upgrade succeeded despite injected failure")
 			}
 			if session.StorageKind() != "memory" {
@@ -645,7 +689,7 @@ func TestLinuxAccountSessionUpgradeFailurePreservesExistingAccountAndRetries(t *
 			if _, err := db.Exec(ctx, `DROP TRIGGER inject_migration_failure`); err != nil {
 				t.Fatal(err)
 			}
-			if err := session.upgrade(store); err != nil {
+			if err := session.upgrade(t.Context(), store); err != nil {
 				t.Fatalf("retry upgrade failed: %v", err)
 			}
 			if session.StorageKind() != "secret-service" {
@@ -714,7 +758,7 @@ func TestLinuxAccountSessionUpgradeWaitsForResolvedOperation(t *testing.T) {
 	<-entered
 
 	upgradeDone := make(chan error, 1)
-	go func() { upgradeDone <- session.upgrade(store) }()
+	go func() { upgradeDone <- session.upgrade(t.Context(), store) }()
 	select {
 	case err := <-upgradeDone:
 		t.Fatalf("upgrade completed while a resolved operation still held the old store: %v", err)

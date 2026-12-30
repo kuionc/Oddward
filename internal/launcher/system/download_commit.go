@@ -224,7 +224,7 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		report(state.Event{Kind: state.DownloadCommitStart})
 		return nil
 	}
-	if snapshotMetadata {
+	if snapshotMetadata || p.kind == state.DownloadInstall {
 		input.OfficialMetadata = &gameinstall.OfficialMetadataUpdate{
 			Layout:       p.layout,
 			Branch:       p.delivery.Branch,
@@ -294,19 +294,8 @@ func (b *GameDownloadBackend) commitDownload(ctx context.Context, req launcher.D
 		}
 		return event, err
 	}
-	// The installation record is committed, but the success event may only be
-	// published once every remaining step succeeded: a failure here must surface
-	// as a recovery requirement instead of writing the version into the UI.
-	if p.kind == state.DownloadInstall {
-		if p.externalCache != "" && b.StateRoot != "" {
-			copies.checkpoint(ctx, b.StateRoot, operationHistoryKey("copy", p))
-		}
-		if err := publishRuntimeComponents(p.root, b.prefixForRoot(p.root)); err != nil {
-			return event, err
-		}
-		if err := gameinstall.SyncOfficialMetadataForLayout(ctx, p.root, p.layout, p.delivery.Config, p.delivery.Manifest, p.delivery.Branch, p.delivery.XML, p.syncedTags); err != nil {
-			return event, err
-		}
+	if p.kind == state.DownloadInstall && p.externalCache != "" && b.StateRoot != "" {
+		copies.checkpoint(ctx, b.StateRoot, operationHistoryKey("copy", p))
 	}
 	if p.kind == state.DownloadPreload {
 		if err = b.preloadCommitted(ctx, p); err != nil {

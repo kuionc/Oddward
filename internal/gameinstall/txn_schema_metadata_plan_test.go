@@ -282,7 +282,7 @@ func TestTxnMetadataPlanMissingOrCorruptRollsBackOnResumeOrRecover(t *testing.T)
 	}
 }
 
-func TestTxnFreshInstallRejectsOfficialMetadata(t *testing.T) {
+func TestTxnFreshInstallRejectsOfficialMetadataWithoutBootstrap(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "fresh")
 	work := filepath.Join(root, ".oddward")
 	if err := os.MkdirAll(work, 0700); err != nil {

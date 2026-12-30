@@ -18,6 +18,13 @@ type linuxLauncherWindow interface {
 	IsMinimized() bool
 }
 
+func restoreAfterTrayLoss(w linuxLauncherWindow, s *launcher.Shell) {
+	if !s.Model.Closed && !w.IsVisible() && !s.TrayUsable() {
+		s.WindowOperated()
+		s.ShowWindow()
+	}
+}
+
 func installLinuxWindowControls(w linuxLauncherWindow, s *launcher.Shell) {
 	s.Minimize = func() {
 		// Wayland has no minimize request, so a native call is a no-op under

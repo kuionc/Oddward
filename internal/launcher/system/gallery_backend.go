@@ -29,8 +29,8 @@ type GalleryBackendOptions struct {
 	// ThumbCacheDir is the disk thumbnail cache directory. Empty keeps the
 	// historical <DataRoot>/cache/gallery/thumbnails location.
 	ThumbCacheDir string
-	// ProtonPrefix optionally scans exported media under drive_c/users/*.
-	ProtonPrefix string
+	// 每次扫描都按当前游戏目录读取生效的 Proton 前缀。
+	PrefixForRoot func(string) string
 }
 
 // NewGalleryBackend constructs the production gallery adapter backed by Oddward's
@@ -55,7 +55,7 @@ func NewGalleryBackendWithOptions(db *database.DB, opts GalleryBackendOptions) (
 	svc, err := gallery.NewService(db, gallery.ServiceOptions{
 		DataRoot:      opts.DataRoot,
 		ThumbCacheDir: thumbDir,
-		ProtonPrefix:  opts.ProtonPrefix,
+		PrefixForRoot: opts.PrefixForRoot,
 	})
 	if err != nil {
 		return nil, err

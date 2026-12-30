@@ -23,9 +23,8 @@ type ServiceOptions struct {
 	PicturesDirOverride string
 	VideosDirOverride   string
 	ArchiveDirOverride  string
-	// ProtonPrefix optionally scans exported media under the selected Proton
-	// prefix's Windows user profile directories.
-	ProtonPrefix   string
+	// 每次扫描时解析游戏当前使用的 Proton 前缀。
+	PrefixForRoot  func(string) string
 	WatcherOptions WatcherOptions
 }
 
@@ -217,13 +216,17 @@ func (s *Service) RebuildIndex(ctx context.Context, gameRoot string) (ScanReport
 }
 
 func (s *Service) syncSourcesLocked(ctx context.Context, gameRoot string, cfg Settings) ([]Source, error) {
+	var prefix string
+	if s.opts.PrefixForRoot != nil {
+		prefix = s.opts.PrefixForRoot(gameRoot)
+	}
 	discovered, err := DiscoverSources(ctx, DiscoveryOptions{
 		GameRoot:            gameRoot,
 		AutoDiscoverGame:    cfg.AutoDiscoverGame,
 		ContentRootOverride: s.opts.ContentRootOverride,
 		PicturesDirOverride: s.opts.PicturesDirOverride,
 		VideosDirOverride:   s.opts.VideosDirOverride,
-		ProtonPrefix:        s.opts.ProtonPrefix,
+		ProtonPrefix:        prefix,
 	})
 	if err != nil {
 		return nil, err

@@ -35,6 +35,7 @@ type trayHostProbe struct {
 	watchToken uint64
 	watchSeq   uint64
 	probe      func(context.Context) bool
+	onLost     func()
 	timeout    time.Duration
 	refresh    time.Duration
 	now        func() time.Time
@@ -97,13 +98,13 @@ func (p *trayHostProbe) finishProbe(gen uint64, ok bool) {
 	if gen != p.generation || !p.probing {
 		return
 	}
-	p.known = true
-	p.available = ok
-	p.checked = p.now()
-	p.probing = false
+	p.publishLocked(ok)
 }
 
 func (p *trayHostProbe) publishLocked(available bool) {
+	if p.available && !available && p.onLost != nil {
+		go p.onLost()
+	}
 	p.generation++
 	p.probing = false
 	p.known = true
@@ -225,24 +226,27 @@ func dialTrayBus(ctx context.Context) (*dbus.Conn, error) {
 	}
 }
 
-// probeTrayHost reports whether a StatusNotifierWatcher currently owns the
-// session bus name. Every connection step and the name query share one bounded
-// context; a bus that accepts a socket but never replies times out as false.
+// 只有实际注册了托盘面板才能隐藏窗口。Watcher 可能早于面板启动，也可能一直驻留。
 func probeTrayHost(ctx context.Context) bool {
 	conn, err := dialTrayBus(ctx)
 	if err != nil {
 		return false
 	}
 	defer conn.Close()
-	var owned bool
-	call := conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, statusNotifierWatcherName)
-	if call.Err != nil {
+	return trayPanelRegistered(ctx, conn)
+}
+
+func trayPanelRegistered(ctx context.Context, conn *dbus.Conn) bool {
+	query, cancel := context.WithTimeout(ctx, trayHostProbeTimeout)
+	defer cancel()
+	watcher := conn.Object(statusNotifierWatcherName, "/StatusNotifierWatcher")
+	var value dbus.Variant
+	if err := watcher.CallWithContext(query, "org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart,
+		statusNotifierWatcherName, "IsStatusNotifierHostRegistered").Store(&value); err != nil {
 		return false
 	}
-	if err := call.Store(&owned); err != nil {
-		return false
-	}
-	return owned
+	registered, _ := value.Value().(bool)
+	return registered
 }
 
 func trayWatcherNameOwnerChanged(sig *dbus.Signal) (available, relevant bool) {
@@ -261,7 +265,10 @@ func trayWatcherNameOwnerChanged(sig *dbus.Signal) (available, relevant bool) {
 // watch follows NameOwnerChanged for the watcher name and pushes changes into
 // the probe cache immediately. It reconnects with a bounded delay; callers run
 // it off the UI thread and cancel it when the launcher exits.
-func (p *trayHostProbe) watch(ctx context.Context) {
+func (p *trayHostProbe) watch(ctx context.Context, onLost func()) {
+	p.mu.Lock()
+	p.onLost = onLost
+	p.mu.Unlock()
 	for ctx.Err() == nil {
 		if err := p.watchConnection(ctx); err != nil && ctx.Err() == nil {
 			p.connectionFailed()
@@ -305,28 +312,25 @@ func (p *trayHostProbe) watchConnection(ctx context.Context) error {
 	conn.Signal(signals)
 	defer conn.RemoveSignal(signals)
 
-	queryCtx, cancelQuery := context.WithTimeout(ctx, trayHostProbeTimeout)
-	var owned bool
-	call := conn.BusObject().CallWithContext(queryCtx, "org.freedesktop.DBus.NameHasOwner", 0, statusNotifierWatcherName)
-	cancelQuery()
-	if call.Err != nil {
-		return call.Err
-	}
-	if err := call.Store(&owned); err != nil {
-		return err
-	}
-	token := p.startWatching(owned)
+	token := p.startWatching(trayPanelRegistered(ctx, conn))
 	defer p.stopWatching(token)
+	// 部分桌面关闭最后一个面板时保留 Watcher 名称且没有注销信号。
+	refresh := time.NewTicker(2 * time.Second)
+	defer refresh.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-conn.Context().Done():
+			return conn.Context().Err()
+		case <-refresh.C:
+			p.notifyWatching(token, trayPanelRegistered(ctx, conn))
 		case sig, ok := <-signals:
 			if !ok {
 				return errors.New("tray host signal channel closed")
 			}
 			if available, relevant := trayWatcherNameOwnerChanged(sig); relevant {
-				p.notifyWatching(token, available)
+				p.notifyWatching(token, available && trayPanelRegistered(ctx, conn))
 			}
 		}
 	}

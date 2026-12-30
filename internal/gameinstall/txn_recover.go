@@ -139,9 +139,40 @@ func (s *Store) Recover(ctx context.Context, root, workRoot string, guard func(c
 	}
 	return s.txnRecoverOne(ctx, r, js[0], guard)
 }
+
+// 日志随用户数据目录保存，提交标记随安装保存。切换数据目录后也必须先恢复原事务。
+const txnActiveMarker = "active-transaction"
+
 func (s *Store) txnReadActive(root, work string) ([]*txnJournal, error) {
-	return s.txnReadAt(root, work, "txn")
+	js, err := s.txnReadAt(root, work, "txn")
+	if err != nil {
+		return nil, err
+	}
+	if err := txnAbsoluteSafe(work); errors.Is(err, os.ErrNotExist) {
+		return js, nil
+	} else if err != nil {
+		return nil, err
+	}
+	r, err := os.OpenRoot(work)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	if err := txnSafe(r, txnActiveMarker, false); errors.Is(err, os.ErrNotExist) {
+		return js, nil
+	} else if err != nil {
+		return nil, err
+	}
+	id, err := stateReadBounded(r, txnActiveMarker)
+	if err != nil {
+		return nil, err
+	}
+	if len(js) != 1 || string(id) != js[0].TxnID {
+		return nil, ErrRecoveryRequired
+	}
+	return js, nil
 }
+
 func (s *Store) txnReadAt(root, work, folder string) ([]*txnJournal, error) {
 	key, err := InstallKey(root)
 	if err != nil {
@@ -682,7 +713,7 @@ func (s *Store) txnFinishCommitted(ctx context.Context, r *txnRoots, j *txnJourn
 		if err := s.stateWrite(j.InstallKey+"/retained/"+j.TxnID+".json", j, nil); err != nil {
 			return txnRequired(err)
 		}
-		if err := s.txnRemoveJournal(j); err != nil {
+		if err := s.txnRemoveJournal(r.work, j); err != nil {
 			return txnRequired(err)
 		}
 		return RecoveryStatus{State: "ready", TxnID: j.TxnID, Published: true, Action: "retained"}, nil
@@ -696,7 +727,15 @@ func (s *Store) txnFinishCommitted(ctx context.Context, r *txnRoots, j *txnJourn
 	}
 	return RecoveryStatus{State: "ready", TxnID: j.TxnID, Published: true, Action: "cleaned"}, nil
 }
-func (s *Store) txnRemoveJournal(j *txnJournal) error {
+func (s *Store) txnRemoveJournal(work *os.Root, j *txnJournal) error {
+	// 安装已经发布或回滚完成。先清标记，避免只留下无法恢复的孤立标记。
+	if err := work.Remove(txnActiveMarker); err == nil {
+		if err := syncRootDirectory(work, "."); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	r, err := os.OpenRoot(s.stateRoot)
 	if err != nil {
 		return err
@@ -869,7 +908,7 @@ func (s *Store) txnClear(ctx context.Context, r *txnRoots, j *txnJournal, in Txn
 			return txnCleanupIO{err}
 		}
 	}
-	if err := s.txnRemoveJournal(j); err != nil {
+	if err := s.txnRemoveJournal(r.work, j); err != nil {
 		return txnCleanupIO{err}
 	}
 	return nil

@@ -26,12 +26,12 @@ import (
 // they settle and rebind themselves to the active store; accounts already
 // committed to the memory store are migrated before the swap.
 type linuxAccountSession struct {
-	mu    sync.RWMutex
-	store linuxAccountStore
+	mu             sync.RWMutex
+	store          linuxAccountStore
+	memorySelected bool
 	// saveMu serializes save preparation/commit/rollback with upgrade so an
 	// account cannot land in a store while it is being replaced.
 	saveMu sync.Mutex
-	memory map[string]accounts.Secret
 	// aliases maps account IDs created by the memory fallback to the persistent
 	// IDs that replaced them during upgrade, so cached old references keep
 	// working for unlock/select/rename/remove.
@@ -43,7 +43,7 @@ type linuxAccountSession struct {
 }
 
 func newLinuxAccountSession(store linuxAccountStore) *linuxAccountSession {
-	return &linuxAccountSession{store: store, memory: make(map[string]accounts.Secret)}
+	return &linuxAccountSession{store: store}
 }
 
 func (s *linuxAccountSession) current() linuxAccountStore {
@@ -52,19 +52,14 @@ func (s *linuxAccountSession) current() linuxAccountStore {
 	return s.store
 }
 
-func (s *linuxAccountSession) rememberMemory(account accounts.Account, secret accounts.Secret) {
-	if s.memory == nil {
-		s.memory = make(map[string]accounts.Secret)
-	}
-	s.memory[account.ID] = secret
-}
+var errMemorySessionSelected = errors.New("accounts: memory session selected")
 
 // upgrade activates the persistent store once initialization completes. Any
 // account saved during the memory fallback is migrated in one database
 // transaction first, preserving the remembered selection; pending saves rebase
 // themselves at Commit. If migration fails the memory store stays active so a
 // successful login is never reported as saved against an invisible store.
-func (s *linuxAccountSession) upgrade(store linuxAccountStore) error {
+func (s *linuxAccountSession) upgrade(ctx context.Context, store linuxAccountStore) error {
 	if store == nil {
 		return errors.New("accounts: persistent store unavailable")
 	}
@@ -72,6 +67,12 @@ func (s *linuxAccountSession) upgrade(store linuxAccountStore) error {
 	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.memorySelected {
+		return errMemorySessionSelected
+	}
 	if s.store == store {
 		return nil
 	}
@@ -81,15 +82,24 @@ func (s *linuxAccountSession) upgrade(store linuxAccountStore) error {
 		if err != nil {
 			return err
 		}
+		if len(list) == 0 {
+			s.store = store
+			return nil
+		}
 		memoryLast, err := memoryStore.Last()
 		if err != nil {
 			return err
 		}
 		entries := make([]accounts.MigrationAccount, 0, len(list))
+		defer func() {
+			for i := range entries {
+				entries[i].Secret.Wipe()
+			}
+		}()
 		for _, current := range list {
-			secret, ok := s.memory[current.ID]
-			if !ok {
-				return errors.New("accounts: memory account has no staged secret to migrate")
+			secret, err := memoryStore.Unlock(current.ID)
+			if err != nil {
+				return err
 			}
 			entries = append(entries, accounts.MigrationAccount{
 				SourceID: current.ID,
@@ -98,12 +108,12 @@ func (s *linuxAccountSession) upgrade(store linuxAccountStore) error {
 			})
 		}
 		migrator, ok := store.(interface {
-			MigrateAccounts([]accounts.MigrationAccount, string) (map[string]string, error)
+			MigrateAccounts(context.Context, []accounts.MigrationAccount, string) (map[string]string, error)
 		})
 		if !ok {
 			return fmt.Errorf("accounts: persistent store does not support atomic migration")
 		}
-		migrated, err := migrator.MigrateAccounts(entries, memoryLast)
+		migrated, err := migrator.MigrateAccounts(ctx, entries, memoryLast)
 		if err != nil {
 			return err
 		}
@@ -116,10 +126,6 @@ func (s *linuxAccountSession) upgrade(store linuxAccountStore) error {
 					s.aliases[oldID] = newID
 				}
 			}
-		}
-		for id, secret := range s.memory {
-			secret.Wipe()
-			delete(s.memory, id)
 		}
 	}
 	s.store = store
@@ -208,9 +214,6 @@ func (p *linuxPreparedSave) Commit() error {
 			return err
 		}
 		p.account = p.pending.Account()
-		if _, ok := p.source.(*accounts.MemoryStore); ok {
-			p.session.rememberMemory(p.account, p.secret)
-		}
 	}
 	p.secret.Wipe()
 	p.committed, p.done = true, true
@@ -301,16 +304,20 @@ func (s *linuxAccountSession) Prepare(a accounts.Account, sec accounts.Secret) (
 	}, nil
 }
 
+// 登录告知必须和后续保存使用同一后端。用户看到内存告知后，本次运行不再升级。
+func (s *linuxAccountSession) noticeStore() linuxAccountStore {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, s.memorySelected = s.store.(*accounts.MemoryStore)
+	return s.store
+}
+
 func (s *linuxAccountSession) NoticeAcknowledged(revision int) (bool, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.store.NoticeAcknowledged(revision)
+	return s.noticeStore().NoticeAcknowledged(revision)
 }
 
 func (s *linuxAccountSession) AcceptNotice(revision int) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.store.AcceptNotice(revision)
+	return s.noticeStore().AcceptNotice(revision)
 }
 
 var (
