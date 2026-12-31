@@ -86,6 +86,60 @@ func TestHomeStaminaCardOnlyWithLinkedRole(t *testing.T) {
 	}
 }
 
+func TestHomeStaminaPopoverGeometry(t *testing.T) {
+	m := normalFixture(state.ManagedReady)
+	m.CheckIn.Linked = true
+	m.CheckIn.Loaded = true
+	m.CheckIn.Role = state.CheckInRole{
+		RoleID: "218020980063", Name: "小小绫波丽", Level: 57, WorldLevel: 6,
+		Stamina: 320, StaminaMax: 320,
+		CityStamina: 92, CityStaminaMax: 120,
+		DayValue: 100, WeekRemain: 2, CharCount: 23,
+		FetchedAt: time.Now(),
+	}
+	s := NewShell(m)
+	defer s.Dispose()
+	tt := ui.NewTester(s.View, 1280, 720)
+	if err := tt.Click("查看体力与活跃度"); err != nil {
+		t.Fatalf("click stamina pill: %v", err)
+	}
+	tt.Advance(200 * time.Millisecond)
+
+	popover, ok := tt.Find("体力和活跃度，本性像素 320/320，已满")
+	if !ok {
+		t.Fatal("stamina popover missing")
+	}
+	const tol float32 = 0.5
+	inRect := func(inner, outer ui.Rect) bool {
+		return inner.X >= outer.X-tol && inner.Y >= outer.Y-tol &&
+			inner.X+inner.W <= outer.X+outer.W+tol && inner.Y+inner.H <= outer.Y+outer.H+tol
+	}
+	for _, tile := range []struct{ title, value string }{
+		{Localize("今日活跃度"), "100 / 100"},
+		{Localize("周本剩余"), "2 / 3"},
+	} {
+		capsule, ok := tt.AccessByRole(ui.RoleGroup, tile.title)
+		if !ok {
+			t.Fatalf("stamina stat capsule %q missing", tile.title)
+		}
+		if !inRect(capsule.Bounds, popover) {
+			t.Fatalf("stamina stat capsule %q leaves popover: capsule=%+v popover=%+v", tile.title, capsule.Bounds, popover)
+		}
+		for _, label := range []string{tile.title, tile.value} {
+			text, ok := tt.AccessByRole(ui.RoleText, label)
+			if !ok {
+				t.Fatalf("stamina stat text %q missing", label)
+			}
+			if !inRect(text.Bounds, capsule.Bounds) {
+				t.Fatalf("stamina stat text %q leaves its capsule: text=%+v capsule=%+v", label, text.Bounds, capsule.Bounds)
+			}
+			if !inRect(text.Bounds, popover) {
+				t.Fatalf("stamina stat text %q leaves popover: text=%+v popover=%+v", label, text.Bounds, popover)
+			}
+		}
+	}
+}
+
 func TestHomeStaminaCardShowsCorrectionNotes(t *testing.T) {
 	m := normalFixture(state.ManagedReady)
 	m.CheckIn.Linked = true

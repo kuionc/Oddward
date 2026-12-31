@@ -296,6 +296,63 @@ func TestHomePlayTimePillPopoverAndMutualExclusion(t *testing.T) {
 	}
 }
 
+func TestHomePlayTimePopoverGeometry(t *testing.T) {
+	m := normalFixture(state.ManagedReady)
+	s := NewShell(m)
+	defer s.Dispose()
+	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.Local)
+	s.now = now
+	s.SetPlayTimeSnapshot(samplePlayTimeSnapshot(now, false))
+
+	tt := ui.NewTester(s.View, 1280, 720)
+	if err := tt.Click("查看游戏时长"); err != nil {
+		t.Fatalf("click playtime pill: %v", err)
+	}
+	tt.Advance(260 * time.Millisecond)
+
+	popover, ok := tt.Find("游戏时长概览")
+	if !ok {
+		t.Fatal("playtime popover missing")
+	}
+	noteLabel := Localize("仅统计通过 Oddward 启动的会话")
+	note, ok := tt.Find(noteLabel)
+	if !ok {
+		t.Fatal("playtime popover footnote missing")
+	}
+	const tol float32 = 0.5
+	if note.X < popover.X-tol || note.Y < popover.Y-tol || note.X+note.W > popover.X+popover.W+tol || note.Y+note.H > popover.Y+popover.H+tol {
+		t.Fatalf("playtime footnote leaves popover: note=%+v popover=%+v", note, popover)
+	}
+	chart, ok := tt.Find(Localize("近 7 天"))
+	if !ok {
+		t.Fatal("playtime mini chart missing")
+	}
+	if note.Y < chart.Y+chart.H-tol {
+		t.Fatalf("playtime footnote overlaps mini chart: note=%+v chart=%+v", note, chart)
+	}
+	weekdayLabels := map[string]bool{}
+	for _, d := range []string{"一", "二", "三", "四", "五", "六", "日", "今"} {
+		weekdayLabels[Localize(d)] = true
+	}
+	seen := 0
+	for _, a := range tt.AccessAll() {
+		if a.Role != ui.RoleText || !weekdayLabels[a.Name] {
+			continue
+		}
+		if a.Bounds.X < popover.X || a.Bounds.X+a.Bounds.W > popover.X+popover.W ||
+			a.Bounds.Y < popover.Y || a.Bounds.Y+a.Bounds.H > popover.Y+popover.H {
+			continue
+		}
+		seen++
+		if a.Bounds.Y+a.Bounds.H > note.Y+tol {
+			t.Fatalf("playtime footnote overlaps weekday label %q: label=%+v note=%+v", a.Name, a.Bounds, note)
+		}
+	}
+	if seen == 0 {
+		t.Fatal("playtime popover shows no weekday labels")
+	}
+}
+
 func TestPlayTimeDialogChartsCalendarDeleteAndExport(t *testing.T) {
 	now := time.Date(2026, 12, 16, 18, 0, 0, 0, time.Local)
 	snap := samplePlayTimeSnapshot(now, true)
