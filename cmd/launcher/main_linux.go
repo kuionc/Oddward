@@ -366,11 +366,6 @@ func main() {
 	if handled, code := loginuinative.Run(os.Args[1:]); handled {
 		os.Exit(code)
 	}
-	log.SetFlags(log.Ltime | log.Lmicroseconds)
-	// Warm the off-thread tray host probe early so the first window close does
-	// not see an unknown host and skip auto-hide. This never blocks startup.
-	go trayHostAvailable()
-
 	var cfg linuxLaunchConfig
 	var protonFlag, prefixFlag, windowsRootFlag, helperFlag, wrapperFlag string
 	var extraEnv envList
@@ -391,6 +386,15 @@ func main() {
 	flag.StringVar(&wrapperFlag, "wrapper", firstNonEmpty(os.Getenv("ODDWARD_WRAPPER")), "optional wrapper executable before Proton, e.g. gamescope or mangohud")
 	flag.Var(&wrapperArgs, "wrapper-arg", "one argument token for the wrapper executable (repeatable)")
 	flag.Parse()
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	activation := newLauncherActivationController()
+	mygo.App.OnSecondInstance(func([]string, string) { activation.Activate() })
+	log.SetFlags(log.Ltime | log.Lmicroseconds)
+	// Warm the off-thread tray host probe early so the first window close does
+	// not see an unknown host and skip auto-hide. This never blocks startup.
+	go trayHostAvailable()
 
 	if cfg.gameRoot != "" {
 		if abs, err := filepath.Abs(cfg.gameRoot); err == nil {
@@ -1168,9 +1172,11 @@ func main() {
 		mainShell.Source = announcements
 		w.Invalidate()
 		installLinuxWindowClose(w, mainShell, func() {
+			activation.Detach(w)
 			cancelWindow()
 			mainShell.Dispose()
 		})
+		activation.Attach(w, mainShell.WindowOperated)
 		// Probe availability off the UI thread after the window is created;
 		// a hanging Bitwarden CLI or D-Bus service must not delay first paint.
 		mainShell.Dispatch(state.Event{Kind: state.AccountBackendDetect})

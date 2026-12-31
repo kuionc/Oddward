@@ -70,6 +70,11 @@ func main() {
 	demo := flag.Bool("demo", false, "explicit memory-only game-state preview; normal entry does not simulate launch")
 	loginUI := flag.String("login-ui", os.Getenv("ODDWARD_LOGIN_UI"), "optional explicit path to a login window helper; defaults to built-in MyGo (--cnlogin-ui)")
 	flag.Parse()
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	activation := newLauncherActivationController()
+	mygo.App.OnSecondInstance(func([]string, string) { activation.Activate() })
 	settingsPath, cachePath, err := nativeDataPaths(*dataDir)
 	if err != nil {
 		log.Fatal(err)
@@ -674,6 +679,7 @@ func main() {
 			}
 		})
 		w.OnClosed(func() {
+			activation.Detach(w)
 			offLock()
 			offUnlock()
 			if offDisplay != nil {
@@ -681,6 +687,7 @@ func main() {
 			}
 			s.Dispose()
 		})
+		activation.Attach(w, s.WindowOperated)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
