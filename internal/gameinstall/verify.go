@@ -101,7 +101,7 @@ func verifyMatches(r *os.Root, t InstallTarget, e verifyEntry) bool {
 	}
 	defer f.Close()
 	size, mtime, id, err := verifyFingerprint(f)
-	return err == nil && size == e.Size && mtime.Equal(e.Mtime) && id == e.FileID
+	return err == nil && size == e.Size && mtime.Equal(e.Mtime) && persistedFileIDMatch(e.FileID, id)
 }
 func verifyCheckOfficial(r *os.Root, layout string, record InstallRecord) error {
 	if record.OfficialDigest == "" {
@@ -716,7 +716,7 @@ func (s *Store) txnSeedVerifyInto(install *os.Root, record InstallRecord, ledger
 		if err != nil || !st.valid() {
 			continue
 		}
-		if st.Size == e.Size && st.MtimeUnix == e.Mtime.UTC().UnixNano() && st.fileID() == e.FileID {
+		if st.Size == e.Size && st.MtimeUnix == e.Mtime.UTC().UnixNano() && persistedFileIDMatch(e.FileID, st.fileID()) {
 			ledger.put(st, e.MD5)
 		}
 	}

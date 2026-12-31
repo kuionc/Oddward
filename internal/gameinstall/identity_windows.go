@@ -39,6 +39,15 @@ func verifyFingerprint(f *os.File) (int64, time.Time, string, error) {
 	return size, mtime, id, nil
 }
 
+// persistedFileIDMatch keeps the exact volume serial number and file ID
+// comparison used by persisted Windows records.
+func persistedFileIDMatch(stored, current string) bool {
+	if stored == "" || current == "" {
+		return false
+	}
+	return stored == current
+}
+
 func verifyFileID(f *os.File) (string, error) {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err != nil {
