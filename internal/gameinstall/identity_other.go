@@ -9,6 +9,15 @@ import (
 	"time"
 )
 
+// persistedFileIDMatch preserves the exact comparison semantics (including
+// "unknown") on platforms without a native persistent file identity.
+func persistedFileIDMatch(stored, current string) bool {
+	if stored == "" || current == "" {
+		return false
+	}
+	return stored == current
+}
+
 func verifyFileID(f *os.File) (string, error) { return "unknown", nil }
 
 func verifyFingerprint(f *os.File) (int64, time.Time, string, error) {

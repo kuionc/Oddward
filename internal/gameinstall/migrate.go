@@ -90,7 +90,9 @@ func (s *Store) migrationJournal(source, target string) (migrationJournal, error
 		return j, ErrInvalidState
 	}
 	j.Token, j.Publishing = saved.Token, saved.Publishing
-	if j != saved {
+	if j.Source != saved.Source || j.Target != saved.Target ||
+		!persistedFileIDMatch(saved.SourceID, j.SourceID) ||
+		!persistedFileIDMatch(saved.TargetID, j.TargetID) {
 		return j, ErrStaleState
 	}
 	return j, nil

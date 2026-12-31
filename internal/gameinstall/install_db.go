@@ -270,7 +270,7 @@ func (s *Store) ReadInstall(root string) (InstallRecord, error) {
 	if err != nil {
 		return InstallRecord{}, fmt.Errorf("%w: root identity unavailable: %v", ErrStaleState, err)
 	}
-	if record.RootFileID != "" && record.RootFileID != "unknown" && record.RootFileID != id {
+	if record.RootFileID != "" && record.RootFileID != "unknown" && !persistedFileIDMatch(record.RootFileID, id) {
 		return InstallRecord{}, fmt.Errorf("%w: root identity changed", ErrStaleState)
 	}
 	if record.OfficialDigest != "" {
