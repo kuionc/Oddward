@@ -315,7 +315,7 @@ const (
 	checkinInset               float32 = 32
 	checkinBottomInset         float32 = 28
 	checkinHeaderTop           float32 = 72
-	checkinBodyTop             float32 = 136
+	checkinBodyTop             float32 = 144
 	checkinBodyGap             float32 = 16
 	checkinCardPadding         float32 = 20
 	checkinCardRadius          float32 = 20
@@ -370,7 +370,7 @@ const (
 	galleryCanvasZoomMax        float32 = 1.85
 	// PlayTime pill, popover and statistics dialog layout constants.
 	homePlayTimeWidth         float32 = 344
-	homePlayTimeHeight        float32 = 304
+	homePlayTimeHeight        float32 = 320
 	homePlayTimeInset         float32 = 16
 	homePlayTimePillHeight    float32 = 36
 	homePlayTimeChartH        float32 = 46

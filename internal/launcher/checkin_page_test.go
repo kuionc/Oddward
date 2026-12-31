@@ -4,6 +4,7 @@ package launcher
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -59,6 +60,39 @@ func TestCheckInPageUnlinkedAccountOffersNoWrite(t *testing.T) {
 	}
 	if tt.HasText("本性像素") {
 		t.Fatal("there is no game data to show before a link exists")
+	}
+}
+
+func TestCheckInSourceLineClearsContentCard(t *testing.T) {
+	s := NewShell(settled(state.Ready))
+	defer s.Dispose()
+	tt := ui.NewTester(s.View, 1280, 720)
+	if clickFailed(tt, "每日签到") {
+		t.Fatal("check-in page unreachable")
+	}
+	loadCheckInPage(t, s, linkedCheckInPayload("preview-account"))
+	tt.Frame()
+
+	prefix := Localize("已关联塔吉多") + " · " + Localize("今日")
+	var source ui.Rect
+	foundSource := false
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleText && strings.HasPrefix(a.Name, prefix) {
+			source = a.Bounds
+			foundSource = true
+			break
+		}
+	}
+	if !foundSource {
+		t.Fatal("check-in source line missing")
+	}
+	card, ok := tt.AccessByRole(ui.RoleGroup, Localize("游戏账号与塔吉多关联"))
+	if !ok {
+		t.Fatal("first check-in content card missing")
+	}
+	const tol float32 = 0.5
+	if source.Y+source.H > card.Bounds.Y+tol {
+		t.Fatalf("check-in source line overlaps the first content card: source=%+v card=%+v", source, card.Bounds)
 	}
 }
 

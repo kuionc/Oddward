@@ -14,7 +14,7 @@ import (
 
 const (
 	homeStaminaWidth      float32 = 336
-	homeStaminaHeight     float32 = 252
+	homeStaminaHeight     float32 = 300
 	homeStaminaInset      float32 = 16
 	homeStaminaInner      float32 = homeStaminaWidth - 2*homeStaminaInset
 	homeStaminaPillHeight float32 = 36
@@ -300,7 +300,7 @@ func (s *Shell) homeStaminaCity(role state.CheckInRole) {
 
 func (s *Shell) homeStaminaStats(role state.CheckInRole) {
 	tile := func(title, val string) {
-		ui.Column().Style(style.Grow(1), style.Basis(0), style.Padding(8, 10), style.Radius(12), style.Background(style.RGBA(255, 255, 255, .05)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .07)), style.Gap(2)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.NoShrink(true), style.Padding(8, 10), style.Radius(12), style.Background(style.RGBA(255, 255, 255, .05)), style.BorderWidth(1), style.BorderColor(style.RGBA(255, 255, 255, .07)), style.Gap(2)).Label(title).Children(func() {
 			ui.Text(title).Style(style.FontSize(10), style.TextColor(muted), style.SingleLine(true))
 			mono(val, 14).Style(style.FontWeight(700), style.TextColor(paper))
 		})
@@ -309,7 +309,7 @@ func (s *Shell) homeStaminaStats(role state.CheckInRole) {
 	if role.WeekRemainMissing {
 		week = Localize("未同步")
 	}
-	ui.Row().Style(style.Width(style.Fill), style.Gap(8)).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.NoShrink(true)).Children(func() {
 		tile(Localize("今日活跃度"), fmt.Sprintf("%d / 100", role.DayValue))
 		tile(Localize("周本剩余"), week)
 	})

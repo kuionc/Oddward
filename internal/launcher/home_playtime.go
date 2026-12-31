@@ -231,7 +231,7 @@ func (s *Shell) homePlayTimeMiniChart(toneText style.Color) {
 			maxDur = d.Duration
 		}
 	}
-	ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Gap(5)).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Gap(5)).Label(Localize("近 7 天")).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
 			ui.Text(Localize("近 7 天趋势")).Style(style.FontSize(10.5), style.TextColor(muted), style.Grow(1), style.SingleLine(true))
 			mono(state.FormatPlayTimeShort(weekTotal), 11).Style(style.FontWeight(600), style.TextColor(paper.Alpha(.84)))
