@@ -82,7 +82,7 @@ CI 在独立挂载和网络命名空间内离线测试四种场景。验包脚�
 
 ### Linux 原生包
 
-在构件目录校验 `sha256sum -c SHA256SUMS.txt` 后，按发行版任选一个包安装。原生包要求系统 GTK ≥ 4.14 和 Vulkan 加载器，安装后以普通用户运行 `oddward`。游戏和用户数据由用户管理，卸载程序包会移除启动器、助手、图标、桌面入口和随包文档。
+在构件目录校验 `sha256sum -c SHA256SUMS.txt` 后，按发行版任选一个包安装。原生包要求系统 GTK ≥ 4.6 和 Vulkan 加载器，安装后以普通用户运行 `oddward`。游戏和用户数据由用户管理，卸载程序包会移除启动器、助手、图标、桌面入口和随包文档。
 
 | 发行版 | 安装或用新包升级 |
 |---|---|
@@ -106,7 +106,7 @@ bash scripts/verify-linux-native.sh "$version"
 
 ### 开发构建
 
-仅编译二进制时，运行环境需自行提供 GTK 4：
+仅编译二进制时，运行环境需自行提供 GTK 4.6 或更新版本。使用屏幕阅读器时需要 GTK 4.14 或更新版本。
 
 ```bash
 export PATH=/path/to/go1.27.3/bin:$PATH
@@ -152,10 +152,21 @@ pwsh -File scripts/update-icons.ps1
 
 ## 常规检查
 
+Windows 使用项目脚本运行全量检查。
+
 ```powershell
 pwsh -File scripts/go.ps1 test -count=1 ./...
 pwsh -File scripts/go.ps1 vet ./...
 pwsh -File scripts/go.ps1 mod tidy -diff
+```
+
+Linux 使用 Go 1.27.3。无桌面环境也可以运行界面测试，中文按钮的像素断言需要中日韩字体。Ubuntu 可用 `sudo apt install libpangocairo-1.0-0 fonts-dejavu-core fonts-noto-cjk` 准备渲染环境。
+
+```bash
+export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
+go test -count=1 ./...
+go vet ./...
+go mod tidy -diff
 ```
 
 窗口回归需要可交互的 Windows 桌面；CI 的无游戏构建不能替代真实游戏环境检查。
